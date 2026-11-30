@@ -8,24 +8,37 @@ sao ambientes diferentes e nao podem ser tratados como equivalentes.
 
 | Ambiente | Empresas | Fluxos executados |
 | --- | --- | --- |
-| Auxiliar Armazem | Origem Firebird 1 -> SuperDunga 1 | Somente `EST007` e `EST026`, nas cargas completa e incremental |
-| Auxiliar Emporio | Origem Firebird 1 -> SuperDunga 4 | Somente `EST007` e `EST026`, nas cargas completa e incremental |
+| Auxiliar Armazem | Origem Firebird 1 -> SuperDunga 1 | `EST007` e `EST026` por padrao; demais espelhos auxiliares mediante carga selecionada |
+| Auxiliar Emporio | Origem Firebird 1 -> SuperDunga 4 | `EST007` e `EST026` por padrao; demais espelhos auxiliares mediante carga selecionada |
 | Principal Armazem | Firebird 1 / SuperDunga 1 | Integracao geral Firebird -> SuperDunga e retorno das conciliacoes ao Firebird |
 | Principal Emporio | Firebird 1 -> SuperDunga 4 e Firebird 6 -> SuperDunga 5 | Integracao geral Firebird -> SuperDunga e retorno das conciliacoes ao Firebird |
 
 ## Servidores auxiliares
 
-O pacote `docs/integracao_firebird/auxiliar` e exclusivo da rotina de cupons e
-notas fiscais.
+O pacote `docs/integracao_firebird/auxiliar` espelha dados de leitura dos
+servidores auxiliares no SuperDunga, separado dos servidores principais.
 
-O `sincronizar_auxiliar.ps1` processa somente:
+Por padrao, o `sincronizar_auxiliar.ps1` continua processando somente:
 
 - `est007_auxiliar`, com origem em `EST007`;
 - `est026_auxiliar`, com origem em `EST026`.
 
+Uma carga completa controlada pode selecionar explicitamente `est008_auxiliar`,
+`est027_auxiliar`, `cr001_auxiliar` e `bnc001_auxiliar` via `-Tables`. O agente
+descobre a chave primaria na origem e interrompe a carga se ela nao for numerica
+ou divergir da chave ja instalada no destino. Os dados sao gravados apenas em
+`armazem_*_auxiliar`; a empresa original fica em `empresa_firebird_origem`.
+As quatro tabelas novas espelham todos os registros da empresa, sem assumir
+filtros de venda ou pagamento que ainda nao foram validados.
+
+Validar primeiro o esquema e a chave em cada servidor auxiliar e fazer a primeira
+carga separadamente. O agente usa o mapeamento existente; no Emporio, informar
+`-FirebirdCompany 1` para limitar a primeira carga a empresa 4 do SuperDunga.
+As novas tabelas nao entram nos agendamentos existentes nem no modo incremental.
+
 Esses servidores nao executam:
 
-- sincronizacao de `CR001` ou das demais tabelas financeiras;
+- sincronizacao das tabelas financeiras operacionais (sem sufixo `_auxiliar`);
 - sincronizacao geral de estoque, produtos ou cadastros;
 - envio de conciliacoes de recebiveis para o Firebird;
 - atualizacao de `CHAVEINTEGRACAO`, `CMCONTADOR` ou `DTVENC` em `CR001`.

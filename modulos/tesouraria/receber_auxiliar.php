@@ -40,6 +40,10 @@ try {
     $tables = [
         'est007_auxiliar' => ['name' => 'armazem_est007_auxiliar', 'key' => 'VENDACONTADOR'],
         'est026_auxiliar' => ['name' => 'armazem_est026_auxiliar', 'key' => 'NFCONTADOR'],
+        'est008_auxiliar' => ['name' => 'armazem_est008_auxiliar', 'key' => null],
+        'est027_auxiliar' => ['name' => 'armazem_est027_auxiliar', 'key' => null],
+        'cr001_auxiliar' => ['name' => 'armazem_cr001_auxiliar', 'key' => null],
+        'bnc001_auxiliar' => ['name' => 'armazem_bnc001_auxiliar', 'key' => null],
     ];
     if (!isset($tables[$table])) {
         throw new InvalidArgumentException('Tabela auxiliar invalida');
@@ -59,10 +63,33 @@ try {
     }
     $tableName = $tables[$table]['name'];
     $keyColumn = $tables[$table]['key'];
+    $chaveDinamica = $keyColumn === null;
+    $keyColumns = $chaveDinamica ? ($input['keys'] ?? null) : [$keyColumn];
+    if (!is_array($keyColumns) || !listaAuxiliar($keyColumns) || !$keyColumns || count($keyColumns) > 7) {
+        throw new InvalidArgumentException('Chave auxiliar invalida');
+    }
+    foreach ($keyColumns as $key) {
+        if (!is_string($key) || $key === 'EMPRESA' || !preg_match('/^[A-Z][A-Z0-9_]{0,63}$/D', $key)) {
+            throw new InvalidArgumentException('Campo invalido na chave auxiliar');
+        }
+    }
+    if (count(array_unique($keyColumns)) !== count($keyColumns)) {
+        throw new InvalidArgumentException('Campo repetido na chave auxiliar');
+    }
     $action = (string)($input['action'] ?? '');
     if ($action === 'ping') {
         responderAuxiliar(200, ['status' => 'ok', 'source' => $source, 'table' => $table, 'company' => $company]);
     }
+    if ($chaveDinamica && $action === 'delta_batch') {
+        throw new InvalidArgumentException('Incremental ainda nao habilitada para esta tabela');
+    }
+    $verifyKey = static function () use ($pdo_master, $tableName, $keyColumns): void {
+        $index = $pdo_master->query("SHOW INDEX FROM $tableName WHERE Key_name='uniq_auxiliar' AND Non_unique=0")->fetchAll(PDO::FETCH_ASSOC);
+        usort($index, static function ($a, $b) { return (int)$a['Seq_in_index'] <=> (int)$b['Seq_in_index']; });
+        if (array_column($index, 'Column_name') !== array_merge(['EMPRESA'], $keyColumns)) {
+            throw new RuntimeException('Chave do Firebird diverge da chave instalada no espelho');
+        }
+    };
     $syncId = (string)($input['sync_id'] ?? '');
     if (!preg_match('/^[a-f0-9-]{36}$/D', $syncId)) {
         throw new InvalidArgumentException('sync_id invalido');
@@ -78,7 +105,7 @@ try {
             $name = (string)($field['name'] ?? '');
             $type = (string)($field['type'] ?? '');
             if (!preg_match('/^[A-Z][A-Z0-9_]{0,63}$/D', $name) || isset($columns[$name]) ||
-                !preg_match('/^(?:SMALLINT|INT|BIGINT|DOUBLE|TINYINT|DATE|TIME|DATETIME|TEXT|LONGTEXT|DECIMAL\([1-9][0-9]?,[0-9]{1,2}\))$/D', $type)) {
+                !preg_match('/^(?:SMALLINT|INT|BIGINT|DOUBLE|TINYINT|DATE|TIME(?:\(4\))?|DATETIME(?:\(4\))?|TEXT|LONGTEXT|DECIMAL\([1-9][0-9]?,[0-9]{1,2}\))$/D', $type)) {
                 throw new InvalidArgumentException('Campo ou tipo invalido no esquema auxiliar');
             }
             $columns[$name] = $type;
@@ -86,8 +113,10 @@ try {
         if (($columns['EMPRESA'] ?? '') !== 'INT' && ($columns['EMPRESA'] ?? '') !== 'SMALLINT') {
             throw new InvalidArgumentException('EMPRESA deve ser numerica');
         }
-        if (!in_array($columns[$keyColumn] ?? '', ['INT', 'BIGINT'], true)) {
-            throw new InvalidArgumentException("$keyColumn deve ser numerico");
+        foreach ($keyColumns as $key) {
+            if (!in_array($columns[$key] ?? '', $chaveDinamica ? ['SMALLINT', 'INT', 'BIGINT'] : ['INT', 'BIGINT'], true)) {
+                throw new InvalidArgumentException("$key deve ser numerico");
+            }
         }
         $metadata = ['empresa_firebird_origem', 'sync_id', 'excluido_firebird', 'data_exclusao_firebird', 'motivo_sync', 'ultima_presenca_firebird'];
         foreach ($columns as $name => $_type) {
@@ -96,16 +125,20 @@ try {
             }
         }
         $definitions = [];
-        foreach ($columns as $name => $type) $definitions[] = "`$name` $type NULL";
+        foreach ($columns as $name => $type) {
+            $nullability = $chaveDinamica && ($name === 'EMPRESA' || in_array($name, $keyColumns, true)) ? 'NOT NULL' : 'NULL';
+            $definitions[] = "`$name` $type $nullability";
+        }
         $definitions[] = 'empresa_firebird_origem INT NOT NULL';
         $definitions[] = 'sync_id CHAR(36) NULL';
         $definitions[] = "excluido_firebird CHAR(1) NOT NULL DEFAULT 'N'";
         $definitions[] = 'data_exclusao_firebird DATETIME NULL';
         $definitions[] = 'motivo_sync VARCHAR(100) NULL';
         $definitions[] = 'ultima_presenca_firebird DATETIME NULL';
-        $definitions[] = "UNIQUE KEY uniq_auxiliar (EMPRESA, $keyColumn)";
+        $definitions[] = 'UNIQUE KEY uniq_auxiliar (`EMPRESA`,`' . implode('`,`', $keyColumns) . '`)';
         $definitions[] = 'KEY idx_auxiliar_sync (EMPRESA, sync_id)';
         $pdo_master->exec("CREATE TABLE IF NOT EXISTS $tableName (" . implode(',', $definitions) . ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC');
+        if ($chaveDinamica) $verifyKey();
         $present = $pdo_master->query("SHOW COLUMNS FROM $tableName")->fetchAll(PDO::FETCH_COLUMN);
         foreach ($columns as $name => $type) {
             if (!in_array($name, $present, true)) {
@@ -140,15 +173,24 @@ try {
         $writeColumns = array_merge($dataColumns, ['empresa_firebird_origem', 'sync_id', 'excluido_firebird', 'data_exclusao_firebird', 'motivo_sync', 'ultima_presenca_firebird']);
         $quoted = implode(',', array_map(static function ($c) { return "`$c`"; }, $writeColumns));
         $placeholders = implode(',', array_fill(0, count($writeColumns), '?'));
-        $unchanged = $action === 'delta_batch' ? ['EMPRESA', $keyColumn, 'sync_id'] : ['EMPRESA', $keyColumn];
+        if ($chaveDinamica) $verifyKey();
+        $unchanged = array_merge(['EMPRESA'], $keyColumns, $action === 'delta_batch' ? ['sync_id'] : []);
         $updates = implode(',', array_map(static function ($c) { return "`$c`=VALUES(`$c`)"; }, array_diff($writeColumns, $unchanged)));
         $stmt = $pdo_master->prepare("INSERT INTO $tableName ($quoted) VALUES ($placeholders) ON DUPLICATE KEY UPDATE $updates");
         $seen = [];
         foreach ($rows as $row) {
-            if (!is_array($row) || (int)($row['EMPRESA'] ?? 0) !== $fbCompany || (int)($row[$keyColumn] ?? 0) <= 0) {
+            if (!is_array($row) || (int)($row['EMPRESA'] ?? 0) !== $fbCompany || (!$chaveDinamica && (int)($row[$keyColumn] ?? 0) <= 0)) {
                 throw new InvalidArgumentException('Registro auxiliar de outra empresa ou sem chave');
             }
-            $key = (int)$row[$keyColumn];
+            $parts = [];
+            foreach ($keyColumns as $column) {
+                $value = $row[$column] ?? null;
+                if ($chaveDinamica && !is_int($value)) {
+                    throw new InvalidArgumentException("Registro auxiliar sem chave inteira: $column");
+                }
+                $parts[] = (int)$value;
+            }
+            $key = implode(':', $parts);
             if (isset($seen[$key])) throw new InvalidArgumentException('Chave duplicada no lote');
             $seen[$key] = true;
             $values = [];

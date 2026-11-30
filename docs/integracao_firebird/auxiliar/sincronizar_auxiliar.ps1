@@ -7,7 +7,9 @@ param(
     [string]$Client = 'C:\Program Files\Firebird\Firebird_4_0\fbclient.dll',
     [string]$Python = '',
     [ValidateSet('', '1', '6')]
-    [string]$FirebirdCompany = ''
+    [string]$FirebirdCompany = '',
+    [ValidateSet('est026_auxiliar', 'est007_auxiliar', 'est008_auxiliar', 'est027_auxiliar', 'cr001_auxiliar', 'bnc001_auxiliar')]
+    [string[]]$Tables = @('est026_auxiliar', 'est007_auxiliar')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +19,9 @@ $logDir = Join-Path $env:APPDATA 'SuperDungaAuxiliar\logs'
 $log = Join-Path $logDir ('sync-' + (Get-Date -Format 'yyyy-MM-dd') + '.log')
 
 try {
+    if ($Mode -eq 'Incremental' -and @($Tables | Where-Object { $_ -notin @('est026_auxiliar', 'est007_auxiliar') }).Count) {
+        throw 'As novas tabelas auxiliares aceitam somente carga completa nesta etapa.'
+    }
     try {
         $wait = if ($Mode -eq 'Completa') { 300000 } else { 0 }
         $acquired = $mutex.WaitOne($wait)
@@ -57,7 +62,7 @@ try {
     }
 
     "$(Get-Date -Format s) Inicio: $Source $Mode" | Tee-Object -FilePath $log -Append
-    foreach ($table in @('est026_auxiliar', 'est007_auxiliar')) {
+    foreach ($table in $Tables) {
         $operation = if ($Mode -eq 'Incremental') { '--incremental-table' } else { '--sync-table' }
         $arguments = @('-u', $script, $operation, $table, '--page-size', '50')
         if ($FirebirdCompany) { $arguments += @('--company', $FirebirdCompany) }

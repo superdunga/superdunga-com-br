@@ -56,6 +56,42 @@ class AuxiliaryApiTests(unittest.TestCase):
         self.assertIn("NFCONTADOR > ?", cursor.execute.call_args.args[0])
         self.assertEqual(cursor.execute.call_args.args[1], (1, 10))
 
+    @patch.object(est007_api, "firebird_connection")
+    def test_composite_key_pagination_keeps_items_from_same_sale(self, connect):
+        cursor = connect.return_value.cursor.return_value
+        cursor.description = [("EMPRESA",), ("ITEMVENDACONTADOR",), ("VENDACONTA",)]
+        cursor.fetchall.side_effect = [
+            [("EMPRESA",), ("ITEMVENDACONTADOR",), ("VENDACONTA",)],
+            [(1, 30, 2)],
+        ]
+        response = self.client.get("/dados/est008_auxiliar?empresa=1&cursor=30,1&limite=1")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["rows"][0]["VENDACONTA"], 2)
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("ITEMVENDACONTADOR = ? AND VENDACONTA > ?", sql)
+        self.assertEqual(params, (1, 30, 30, 1))
+
+    @patch.object(est007_api, "firebird_connection")
+    def test_est027_discovers_schema_and_key(self, connect):
+        cursor = connect.return_value.cursor.return_value
+        cursor.fetchall.side_effect = [
+            [("EMPRESA", 8, 0, 4, None, 0, None),
+             ("IDITEM", 8, 0, 4, None, 0, None),
+             ("QTDE", 16, 1, 8, 18, -8, None),
+             ("REGSTAMP", 35, 0, 8, None, 0, None)],
+            [("EMPRESA",), ("IDITEM",)],
+        ]
+        response = self.client.get("/schema/est027_auxiliar")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["keys"], ["IDITEM"])
+        self.assertEqual([f["type"] for f in response.json["fields"]],
+                         ["INT", "INT", "DECIMAL(18,8)", "DATETIME(4)"])
+
+    def test_new_tables_are_not_incremental(self):
+        for table in ("est008_auxiliar", "est027_auxiliar", "cr001_auxiliar", "bnc001_auxiliar"):
+            with self.assertRaisesRegex(RuntimeError, "Incremental"):
+                est007_api.sync_incremental(table, 1, 50)
+
     @patch.dict(os.environ, {"AUXILIAR_SYNC_TOKEN": "test-token"})
     @patch("requests.Session")
     @patch.object(est007_api.app, "test_client")
