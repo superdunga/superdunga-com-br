@@ -27,7 +27,7 @@ foreach ($arquivo in $arquivos) {
         !(Test-Path -LiteralPath $arquivo.Instalado -PathType Leaf)) {
         throw "Arquivo ausente: $($arquivo.Nome). Nenhum arquivo foi alterado."
     }
-    & $python -B -c 'from pathlib import Path; import sys; p = Path(sys.argv[1]); compile(p.read_bytes(), str(p), "exec")' $arquivo.Fonte
+    & $python -B -c 'from pathlib import Path; import sys; p = Path(sys.argv[1]); compile(p.read_bytes(), str(p), sys.argv[2])' $arquivo.Fonte exec
     if ($LASTEXITCODE -ne 0) { throw "Script invalido: $($arquivo.Nome)." }
 }
 $backup = Join-Path $pasta ('backup-' + [Guid]::NewGuid().ToString('N'))
