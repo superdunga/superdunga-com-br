@@ -58,6 +58,16 @@ $opcoes = [
 ];
 
 $opcoes = filtrarOpcoesPorModulo($pdo_master, $empresaId, $opcoes);
+
+if ($empresaId === 1 && ($_SESSION['nivel'] ?? '') === 'MASTER') {
+    $opcoes[] = [
+        'titulo' => 'Integração de Vendas',
+        'descricao' => 'IVB do Armazém',
+        'href' => 'integracao_vendas.php',
+        'icone' => 'IVB',
+        'botao' => 'btn-primary',
+    ];
+}
 ?>
 
 <section class="mb-4">
