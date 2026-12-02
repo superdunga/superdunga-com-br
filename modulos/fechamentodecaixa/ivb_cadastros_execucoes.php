@@ -8,9 +8,9 @@ function ivbCadExecAtivo(int $empresa): bool
     return ivbEmpresaEnv($empresa, 'IVB_CADASTROS_EXECUCAO') === 'S';
 }
 
-function ivbCadExecAbrir(PDO $db, int $empresa, string $previa, int $operador): bool
+function ivbCadExecAbrir(PDO $db, int $empresa, string $pedido, int $operador): bool
 {
-    if ($operador <= 0 || trim($previa) === '' || !ivbCadExecAtivo($empresa)) {
+    if ($operador <= 0 || !preg_match('/^[a-f0-9]{32}$/D', $pedido) || !ivbCadExecAtivo($empresa)) {
         return false;
     }
     $padrao = ivbConfigPadroes(ivbConfigDefinicao($empresa)['ivb']);
@@ -23,26 +23,14 @@ function ivbCadExecAbrir(PDO $db, int $empresa, string $previa, int $operador): 
     $campos = ['EmpOrigem','EmpDestino','IntegraCadastros','ImportProduto','ImportTributacao','ImportCFOP',
         'ImportClientes','ImportFomaPagamento','ImportCidade','ImportFornecedor','ImportVendedor',
         'ImportTPRecebimento','ImportTPPagamento','ImportConhTransporte','ImportFuncionarios','ImportCaixaBanco','ImportTipoMovimetacao'];
-    $q = $db->prepare('SELECT resultado FROM ivb_previa_ultima_leitura WHERE empresa_id=? AND usuario_id=? AND pedido_id=?');
-    $q->execute([$empresa,$operador,$previa]);
-    $p = json_decode((string)$q->fetchColumn(), true);
-    if (($p['empresa'] ?? null) !== $empresa || !is_array($p['tabelas'] ?? null)) {
-        throw new RuntimeException('Gere uma nova previa.');
-    }
-    $ctx = ['config'=>array_intersect_key($config,array_flip($campos)), 'esperados'=>[]];
-    foreach ($p['tabelas'] as $t=>$linhas) {
-        foreach ($linhas as $r) {
-            if (!isset($r['regstamp_origem'])) { throw new RuntimeException('Atualize o agente de previa e gere uma nova previa.'); }
-            $ctx['esperados'][] = [$t,$r['chave'],$r['regstamp_origem']];
-        }
-    }
+    $ctx = ['config'=>array_intersect_key($config,array_flip($campos))];
     $json = json_encode($ctx, JSON_UNESCAPED_UNICODE);
     if (!is_string($json)) { throw new RuntimeException('Contexto invalido.'); }
     $q = $db->prepare("INSERT INTO ivb_cadastros_execucoes
         (id,empresa,chave,ativo,modo,operador,etapa,contexto,inicio,alterado)
         VALUES(?,?,?,1,'manual',?,'preparar',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())");
     try {
-        $q->execute([bin2hex(random_bytes(16)), $empresa, 'm:'.$previa, $operador, $json]);
+        $q->execute([bin2hex(random_bytes(16)), $empresa, 'm:'.$pedido, $operador, $json]);
         return true;
     } catch (PDOException $e) {
         if ((int)($e->errorInfo[1] ?? 0) === 1062 || ($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'

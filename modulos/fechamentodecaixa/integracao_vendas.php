@@ -88,10 +88,11 @@ if ($postIvb && isset($_POST['executar_apenas_cadastros'])) {
         http_response_code(403); exit;
     }
     try {
-        $ok = ivbCadExecAbrir($pdo_master, $empresaId, (string)$_POST['executar_apenas_cadastros'], $usuarioIvb);
+        $pedidoCad = $_POST['executar_apenas_cadastros'];
+        $ok = is_string($pedidoCad) && ivbCadExecAbrir($pdo_master, $empresaId, $pedidoCad, $usuarioIvb);
         $_SESSION['ivb_empresas'][$empresaId]['aviso_cad'] = $ok ? 'Lote de cadastros solicitado.' : 'Lote já solicitado ou outra execução em andamento.';
     } catch (Throwable $e) {
-        $_SESSION['ivb_empresas'][$empresaId]['aviso_cad'] = 'Não foi possível executar. Confira a configuração e gere uma nova prévia.';
+        $_SESSION['ivb_empresas'][$empresaId]['aviso_cad'] = 'Não foi possível executar. Confira a configuração do IVB.';
     }
     header('Location: integracao_vendas.php?secao=cadastros',true,303); exit;
 }
@@ -250,142 +251,20 @@ require __DIR__ . '/../../layout/header.php';
 <?php endif; ?>
 
 <?php if ($secaoIvb === 'cadastros'): ?>
-<?php ob_start(); ?>
-<?php require_once __DIR__ . '/ivb_execucao_fila.php'; ?>
-<?php if (ivbExecucaoDisponivel($empresaId)): ?>
-    <?php require __DIR__ . '/ivb_producao_painel.php'; ?>
-<?php endif; ?>
-<?php if (isset($painelCadastrosHttps)): ?>
-    <section class="mb-4" aria-labelledby="ivb-cadastros-https-titulo">
-        <h2 class="h5" id="ivb-cadastros-https-titulo">Prévia pelos dois conectores</h2>
-        <?php $situacaoCadastrosHttps = $painelCadastrosHttps['situacao']; ?>
-        <?php if ($situacaoCadastrosHttps === 'indisponivel'): ?>
-            <p class="text-muted">Prévia indisponível neste ambiente.</p>
-        <?php else: ?>
-            <?php if ($avisoCadastrosHttps !== ''): ?>
-                <p role="status"><?= $textoParametroIvb($avisoCadastrosHttps) ?></p>
-            <?php endif; ?>
-            <div class="d-flex flex-wrap gap-2 mb-2">
-                <?php if ($situacaoCadastrosHttps !== 'aguardando'): ?>
-                    <form method="post" action="integracao_vendas.php?secao=cadastros">
-                        <input type="hidden" name="csrf_cadastros_https" value="<?= $textoParametroIvb($_SESSION['ivb_previa_csrf']) ?>">
-                        <button type="submit" name="abrir_previa_cadastros_https" value="1" class="btn btn-outline-primary">Abrir prévia somente leitura</button>
-                    </form>
-                <?php else: ?>
-                    <a class="btn btn-outline-secondary" href="integracao_vendas.php?secao=cadastros">Atualizar resultado</a>
-                <?php endif; ?>
-            </div>
-            <?php if ($situacaoCadastrosHttps === 'aguardando'): ?>
-                <ul class="list-unstyled text-muted mb-0">
-                    <?php foreach (['principal' => 'Principal', 'auxiliar' => 'Auxiliar'] as $ladoCadastros => $nomeCadastros): ?>
-                        <li><?= $textoParametroIvb($nomeCadastros) ?>:
-                            <?= in_array($ladoCadastros, $painelCadastrosHttps['recebidos'], true) ? 'Recebido' : 'Aguardando' ?></li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php elseif ($situacaoCadastrosHttps === 'concluido'): ?>
-                <div class="table-responsive">
-                    <table class="table table-sm align-middle">
-                        <thead>
-                            <tr><th scope="col">Cadastro</th><th scope="col">Incluir</th><th scope="col">Candidatos a atualizar</th><th scope="col">Manter no auxiliar</th></tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($painelCadastrosHttps['tabelas'] as $tabelaCadastros => $linhaCadastros): ?>
-                                <tr>
-                                    <th scope="row">
-                                        <?= $textoParametroIvb($tabelaCadastros) ?>
-                                        <?php if ($linhaCadastros['amostra']): ?>
-                                            <details class="small fw-normal">
-                                                <summary>Amostra de chaves pendentes</summary>
-                                                <ul class="mb-0">
-                                                    <?php foreach ($linhaCadastros['amostra'] as $chaveCadastros): ?>
-                                                        <li><?= $textoParametroIvb($chaveCadastros['chave'] . ': ' . $chaveCadastros['acao']) ?></li>
-                                                    <?php endforeach; ?>
-                                                </ul>
-                                            </details>
-                                        <?php endif; ?>
-                                    </th>
-                                    <td><?= (int)$linhaCadastros['incluir'] ?></td>
-                                    <td><?= (int)$linhaCadastros['atualizar'] ?></td>
-                                    <td><?= (int)$linhaCadastros['sem_acao'] ?></td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            <?php endif; ?>
-        <?php endif; ?>
-    </section>
-<?php endif; ?>
+<section aria-labelledby="executar-cad-titulo">
+    <h2 id="executar-cad-titulo" class="h5 mb-3">Integração de cadastros</h2>
     <?php if (ivbCadExecAtivo($empresaId)): ?>
-        <?php require __DIR__.'/ivb_cadastros_historico_execucao.php'; ?>
-    <?php endif; ?>
-<?php $consultasIvb = trim(ob_get_clean()); ?>
-<section aria-labelledby="previa-titulo" data-empresa="<?= $empresaId ?>">
-    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-        <h2 id="previa-titulo" class="h5 mb-0">Próximo envio de cadastros</h2>
-        <span class="badge text-bg-secondary">Somente leitura</span>
-    </div>
-    <div class="mb-3">
-        <button type="button" id="previa-gerar" class="btn btn-primary"
-                data-csrf="<?= htmlspecialchars($_SESSION['ivb_previa_csrf'], ENT_QUOTES, 'UTF-8') ?>">Gerar prévia</button>
-    </div>
-    <p id="previa-estado" class="text-muted mb-3" role="status">Nenhuma prévia carregada nesta tela.</p>
-    <div id="previa-resultado" hidden>
-        <?php if (ivbCadExecAtivo($empresaId)): ?>
-        <form method="post" action="?secao=cadastros" class="mb-2">
-            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['ivb_previa_csrf'],ENT_QUOTES,'UTF-8') ?>">
-            <button id="previa-executar" name="executar_apenas_cadastros" disabled class="btn btn-success">Executar cadastros</button>
+        <form method="post" action="?secao=cadastros" class="mb-3">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['ivb_previa_csrf'], ENT_QUOTES, 'UTF-8') ?>">
+            <button name="executar_apenas_cadastros" value="<?= bin2hex(random_bytes(16)) ?>" class="btn btn-success">Executar cadastros</button>
         </form>
-        <?php else: ?>
-        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-            <button type="button" disabled class="btn btn-success" aria-describedby="previa-execucao-indisponivel">Executar cadastros</button>
-            <span id="previa-execucao-indisponivel" class="small text-muted">Execução indisponível neste ambiente.</span>
-        </div>
-        <?php endif; ?>
-        <p id="previa-totais" class="fw-semibold mb-1"></p>
-        <p class="small text-muted mb-3">Classificação pela chave do IVB. As descrições identificam os registros; não são uma comparação de todos os campos.</p>
-        <div class="row g-3 mb-3">
-            <div class="col-md-5 col-lg-4">
-                <label class="form-label" for="previa-tabela">Cadastro</label>
-                <select id="previa-tabela" class="form-select">
-                    <option value="">Todos</option>
-                </select>
-            </div>
-            <div class="col-md-4 col-lg-3">
-                <label class="form-label" for="previa-acao">Situação no auxiliar</label>
-                <select id="previa-acao" class="form-select">
-                    <option value="">Todas</option>
-                    <option value="incluir">Novos no auxiliar</option>
-                    <option value="atualizar">Já existentes no auxiliar</option>
-                </select>
-            </div>
-        </div>
-        <div class="table-responsive">
-            <table class="table table-sm table-striped align-middle mb-2">
-                <thead>
-                    <tr>
-                        <th scope="col">Cadastro</th>
-                        <th scope="col">Chave</th>
-                        <th scope="col">Principal</th>
-                        <th scope="col">Auxiliar atual</th>
-                        <th scope="col">Situação no auxiliar</th>
-                    </tr>
-                </thead>
-                <tbody id="previa-registros"></tbody>
-            </table>
-        </div>
-        <div class="d-flex flex-wrap align-items-center gap-2">
-            <button type="button" id="previa-anterior" class="btn btn-sm btn-outline-secondary" aria-label="Página anterior">&lsaquo;</button>
-            <button type="button" id="previa-proxima" class="btn btn-sm btn-outline-secondary" aria-label="Próxima página">&rsaquo;</button>
-            <span id="previa-paginacao" class="small text-muted" role="status"></span>
-        </div>
-    </div>
+        <?php require __DIR__ . '/ivb_cadastros_historico_execucao.php'; ?>
+    <?php else: ?>
+        <button type="button" disabled class="btn btn-success" aria-describedby="execucao-cad-indisponivel">Executar cadastros</button>
+        <span id="execucao-cad-indisponivel" class="small text-muted">Execução indisponível neste ambiente.</span>
+    <?php endif; ?>
 </section>
-<?php if ($consultasIvb !== ''): ?>
-<details class="mt-3"><summary>Outras consultas e controles</summary><?= $consultasIvb ?></details>
-<?php endif; ?>
 <?php require __DIR__ . '/ivb_cadastros_ultima_previa.php'; ?>
-<script src="integracao_vendas_previa.js?v=5" defer></script>
 <?php endif; ?>
 
 <?php if ($secaoIvb === 'vendas'): ?>
