@@ -100,6 +100,14 @@ function numeroCsvContasBanco($valor): string
     return number_format((float)$valor, 2, ',', '');
 }
 
+function joinsEmissaoAcerto(): string
+{
+    return "LEFT JOIN armazem_cp001 cp ON b.TIPODOCORIGEM = 'CP001'
+                AND cp.EMPRESA = b.EMPRESA AND cp.CPCONTADOR = CAST(b.NUMDOCORIGEM AS UNSIGNED)
+            LEFT JOIN armazem_cr001 cr ON b.TIPODOCORIGEM = 'CR001'
+                AND cr.EMPRESA = b.EMPRESA AND cr.CRCONTADOR = CAST(b.NUMDOCORIGEM AS UNSIGNED)";
+}
+
 function exportarAcertoCsv(PDO $pdo, int $empresaId, int $acertoId): void
 {
     $stmtAcerto = $pdo->prepare("
@@ -122,14 +130,16 @@ function exportarAcertoCsv(PDO $pdo, int $empresaId, int $acertoId): void
             ai.tipo_mov,
             ai.valor,
             b.DTMOV,
+            COALESCE(cp.DTCOMPRA, cr.DTEMISSAO) AS data_emissao,
             b.TIPOES,
             b.HISTMOV
         FROM financeiro_acertos_extrato_itens ai
         LEFT JOIN armazem_bnc001 b
             ON b.EMPRESA = ai.empresa_id
            AND b.MOVCONTADOR = ai.movcontador
+        " . joinsEmissaoAcerto() . "
         WHERE ai.acerto_id = ? AND ai.empresa_id = ?
-        ORDER BY b.DTMOV, ai.movcontador
+        ORDER BY ai.movcontador
     ");
     $stmtItens->execute([$acertoId, $empresaId]);
 
@@ -140,7 +150,7 @@ function exportarAcertoCsv(PDO $pdo, int $empresaId, int $acertoId): void
 
     echo "\xEF\xBB\xBF";
     $saidaCsv = fopen('php://output', 'w');
-    fputcsv($saidaCsv, ['Acerto', 'Descricao', 'Conta', 'Data Acerto', 'Mov.', 'Data', 'TipoEs', 'Historico', 'D/C', 'Valor'], ';');
+    fputcsv($saidaCsv, ['Acerto', 'Descricao', 'Conta', 'Data Acerto', 'Mov.', 'Data', 'TipoEs', 'Historico', 'D/C', 'Valor', 'Data de emissao', 'Debito', 'Credito'], ';');
 
     while ($item = $stmtItens->fetch(PDO::FETCH_ASSOC)) {
         $tipoMov = strtoupper((string)$item['tipo_mov']);
@@ -160,6 +170,9 @@ function exportarAcertoCsv(PDO $pdo, int $empresaId, int $acertoId): void
             (string)($item['HISTMOV'] ?? ''),
             $tipoMov,
             numeroCsvContasBanco($valor),
+            dataContasBanco($item['data_emissao'] ?? null),
+            $tipoMov === 'D' ? numeroCsvContasBanco(abs($valor)) : '',
+            $tipoMov === 'C' ? numeroCsvContasBanco($valor) : '',
         ], ';');
     }
 
@@ -816,6 +829,7 @@ if ($mostrarAcertos !== 'nao' && $visao === 'extrato' && $tipoes === '' && $docu
                 ai.tipo_mov,
                 ai.valor,
                 b.DTMOV,
+                COALESCE(cp.DTCOMPRA, cr.DTEMISSAO) AS data_emissao,
                 b.TIPOES,
                 b.HISTMOV,
                 b.NUMDOC,
@@ -825,6 +839,7 @@ if ($mostrarAcertos !== 'nao' && $visao === 'extrato' && $tipoes === '' && $docu
             LEFT JOIN armazem_bnc001 b
                 ON b.EMPRESA = ai.empresa_id
                AND b.MOVCONTADOR = ai.movcontador
+            " . joinsEmissaoAcerto() . "
             WHERE ai.acerto_id IN (" . implode(',', array_fill(0, count($idsAcertos), '?')) . ")
             ORDER BY ai.acerto_id, b.DTMOV, ai.movcontador
         ");
@@ -1568,6 +1583,7 @@ require '../../layout/header.php';
                                 <tr>
                                     <th>Mov.</th>
                                     <th>Data</th>
+                                    <th>Data de emissao</th>
                                     <th>TipoEs</th>
                                     <th>Historico</th>
                                     <th>D/C</th>
@@ -1579,6 +1595,7 @@ require '../../layout/header.php';
                                     <tr>
                                         <td><?= (int)$itemAcerto['movcontador'] ?></td>
                                         <td><?= dataContasBanco($itemAcerto['DTMOV'] ?? null) ?></td>
+                                        <td><?= dataContasBanco($itemAcerto['data_emissao'] ?? null) ?></td>
                                         <td><?= htmlspecialchars((string)($itemAcerto['TIPOES'] ?? '')) ?></td>
                                         <td><?= htmlspecialchars((string)($itemAcerto['HISTMOV'] ?? '')) ?></td>
                                         <td>

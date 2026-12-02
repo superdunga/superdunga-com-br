@@ -57,7 +57,7 @@ def main():
                                 if identidade(cur,lado,caminho) != banco_id:
                                     raise ValueError('Identidade da origem divergente.')
                             con.rollback()
-                            plano = preparar(con,mapa,cfg,empresa=empresa,somente_pendentes=True)
+                            plano = preparar(con,mapa,cfg,empresa=empresa,somente_pendentes=True,views_e1=empresa == 1)
                         if 'esperados' in ctx:
                             conferir_previa(plano['operacoes'],ctx['esperados'])
                         r['plano'] = dados_para_agente(plano,empresa=empresa).decode()
