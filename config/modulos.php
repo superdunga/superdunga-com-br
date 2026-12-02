@@ -8,6 +8,20 @@ define('SISTEMA_MODULOS_CONFIG_CARREGADO', true);
 
 function sistemaModulosPadrao(): array
 {
+    $novos = [
+        ['codigo' => 'fechamento_ivb_configuracao', 'grupo' => 'Fechamento', 'nome' => 'IVB - Configuração', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=configuracao', 'ordem' => 161, 'perfis' => ['MASTER'], 'piloto_ivb' => true],
+        ['codigo' => 'fechamento_ivb_cadastros', 'grupo' => 'Fechamento', 'nome' => 'IVB - Cadastros', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=cadastros', 'ordem' => 162, 'perfis' => ['MASTER', 'OPERADOR'], 'piloto_ivb' => true],
+        ['codigo' => 'fechamento_ivb_vendas', 'grupo' => 'Fechamento', 'nome' => 'IVB - Vendas', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=vendas', 'ordem' => 163, 'perfis' => ['MASTER', 'OPERADOR'], 'piloto_ivb' => true],
+    ];
+    foreach ($novos as &$modulo) {
+        $modulo['padrao_bloqueado'] = true;
+    }
+    return array_merge(sistemaModulosLegados(), $novos);
+}
+
+// Frozen catalog: preserve the defaults in effect before permissions became opt-in.
+function sistemaModulosLegados(): array
+{
     return [
         ['codigo' => 'tesouraria_movimentacao', 'grupo' => 'Tesouraria', 'nome' => 'Movimentacao', 'url' => 'modulos/tesouraria/menu_movimentacao.php', 'ordem' => 10],
         ['codigo' => 'tesouraria_movimentacao_abertura', 'grupo' => 'Tesouraria', 'nome' => 'Abertura de Caixa', 'url' => 'modulos/tesouraria/movimentar.php?fluxo=abertura', 'ordem' => 11],
@@ -92,6 +106,33 @@ function sistemaModulosPadrao(): array
         ['codigo' => 'empresas', 'grupo' => 'Administracao', 'nome' => 'Gerenciar Empresas', 'url' => 'modulos/empresas/listar.php', 'ordem' => 330],
         ['codigo' => 'empresas_modulos', 'grupo' => 'Administracao', 'nome' => 'Modulos da Empresa', 'url' => 'modulos/empresas/modulos.php', 'ordem' => 340],
     ];
+}
+
+function sistemaModuloDefinicao(string $codigo): array
+{
+    static $catalogo;
+    if ($catalogo === null) {
+        $catalogo = array_column(sistemaModulosPadrao(), null, 'codigo');
+    }
+    return $catalogo[$codigo] ?? [];
+}
+
+function moduloAceitaPerfil(string $codigo, string $perfil): bool
+{
+    $def = sistemaModuloDefinicao($codigo);
+    if (!empty($def['somente_master'])) {
+        return $perfil === 'MASTER';
+    }
+    return !isset($def['perfis']) || in_array($perfil, $def['perfis'], true);
+}
+
+function moduloDisponivelNaEmpresa(string $codigo, int $empresa): bool
+{
+    if (empty(sistemaModuloDefinicao($codigo)['piloto_ivb'])) {
+        return true;
+    }
+    require_once __DIR__ . '/../modulos/fechamentodecaixa/ivb_acesso.php';
+    return ivbEmpresaHabilitada($empresa);
 }
 
 function garantirTabelasModulos(PDO $pdo): void
@@ -278,6 +319,9 @@ function empresaTemConfiguracaoModulos(PDO $pdo, int $empresaId): bool
 
 function moduloEmpresaPermitido(PDO $pdo, int $empresaId, string $codigo): bool
 {
+    if (!moduloDisponivelNaEmpresa($codigo, $empresaId)) {
+        return false;
+    }
     garantirTabelasModulos($pdo);
 
     if (($_SESSION['nivel'] ?? '') === 'MASTER' && in_array($codigo, ['usuarios', 'usuarios_permissoes', 'usuarios_permissoes_usuario', 'empresas', 'empresas_modulos'], true)) {
@@ -341,18 +385,12 @@ function moduloPerfilPermitido(PDO $pdo, string $perfil, string $codigo): bool
         return true;
     }
 
-    if ($perfil === '') {
+    if ($perfil === '' || !moduloAceitaPerfil($codigo, $perfil)) {
         return false;
     }
 
     if (!perfilTemConfiguracaoModulos($pdo, $perfil)) {
-        foreach (sistemaModulosPadrao() as $moduloPadrao) {
-            if (($moduloPadrao['codigo'] ?? '') === $codigo && !empty($moduloPadrao['padrao_bloqueado'])) {
-                return false;
-            }
-        }
-
-        return true;
+        return empty(sistemaModuloDefinicao($codigo)['padrao_bloqueado']);
     }
 
     static $cachePermissoes = [];
@@ -429,10 +467,8 @@ function moduloPermitido(PDO $pdo, int $empresaId, string $codigo, ?string $perf
         return true;
     }
 
-    foreach (sistemaModulosPadrao() as $moduloPadrao) {
-        if (($moduloPadrao['codigo'] ?? '') === $codigo && !empty($moduloPadrao['somente_master'])) {
-            return false;
-        }
+    if (!moduloAceitaPerfil($codigo, $perfil)) {
+        return false;
     }
 
     if ($codigo === 'tesouraria_movimentacao') {
@@ -483,7 +519,7 @@ function grupoPermitido(PDO $pdo, int $empresaId, string $grupo, ?string $perfil
 
     $perfil = $perfil ?? ($_SESSION['nivel'] ?? '');
 
-    if ($perfil === 'MASTER') {
+    if ($perfil === 'MASTER' && $grupo !== 'Fechamento') {
         return empresaTemModuloDoGrupo($pdo, $empresaId, $grupo);
     }
 

@@ -10,6 +10,7 @@
     };
     const byId = (name) => document.getElementById('previa-' + name);
     const gerar = byId('gerar');
+    const empresa = Number(gerar?.closest('[data-empresa]')?.dataset.empresa);
     const estado = byId('estado');
     const resultado = byId('resultado');
     const tabela = byId('tabela');
@@ -32,10 +33,10 @@
     }
 
     function lerPrevia(dados) {
-        if (dados?.formato !== 'superdunga-ivb-cadastros-v1' || dados.empresa !== 1 ||
+        if (dados?.formato !== 'superdunga-ivb-cadastros-v1' || dados.empresa !== empresa ||
             typeof dados.gerado_em !== 'string' || !Number.isFinite(Date.parse(dados.gerado_em)) ||
             !dados.tabelas || Object.keys(dados.tabelas).length !== Object.keys(labels).length) {
-            throw new Error('Arquivo incompatível com a prévia do Armazém.');
+            throw new Error('Arquivo incompatível com a prévia da empresa.');
         }
         return Object.keys(labels).flatMap((codigo) => {
             if (!Array.isArray(dados.tabelas[codigo])) {
@@ -108,14 +109,14 @@
             const resposta = await chamarPrevia(id);
             switch (resposta.situacao) {
             case 'pronta': return resposta.previa;
-            case 'falhou': throw new Error(resposta.erro || 'O agente do Armazém não conseguiu gerar a prévia.');
-            case 'pendente': estado.textContent = 'Aguardando o agente do Armazém…'; break;
+            case 'falhou': throw new Error(resposta.erro || 'O conector da empresa não conseguiu gerar a prévia.');
+            case 'pendente': estado.textContent = 'Aguardando o conector da empresa…'; break;
             case 'consultando': estado.textContent = 'Consultando os cadastros no Firebird…'; break;
             default: throw new Error('Resposta inesperada do serviço de prévia.');
             }
             await new Promise((resolve) => setTimeout(resolve, 2500));
         }
-        throw new Error('A prévia não ficou pronta no prazo. Confira se o agente do Armazém está ativo.');
+        throw new Error('A prévia não ficou pronta no prazo. Confira se o conector da empresa está ativo.');
     }
 
     const chaveUltima = 'ivb-previa:ultimo-pedido:' + (gerar.closest('[data-empresa]')?.dataset.empresa || '1');

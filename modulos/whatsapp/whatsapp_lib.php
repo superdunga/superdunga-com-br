@@ -2931,54 +2931,39 @@ function whatsappMensagemResumoDiario(PDO $pdo, int $empresaId = 1, ?DateTime $b
     $vendas = (float)($resumoVendas['vendas'] ?? 0);
 
     $stmt = $pdo->prepare("
-        SELECT SUM(saldo_final) FROM (
-            SELECT
-                DATE(DATE_SUB(b.DTLANC, INTERVAL 7 HOUR)) AS data_operacional,
-                b.CBCONTADOR,
-                SUM(
-                    CASE
-                        WHEN b.TIPOMOV = 'C' THEN b.VALORMOV
-                        WHEN b.TIPOMOV = 'D' THEN -b.VALORMOV
-                        ELSE 0
-                    END
-                ) AS saldo_final
-            FROM armazem_bnc001 b
-            INNER JOIN (
-                SELECT DISTINCT CODCX
-                FROM armazem_zconfig005
-                WHERE CODCX IS NOT NULL
-                  AND EMPRESA = ?
-            ) z ON z.CODCX = b.CBCONTADOR
-            WHERE b.DTLANC BETWEEN ? AND ?
-              AND b.EMPRESA = ?
-              AND COALESCE(b.deletado, 'N') <> 'S'
-            GROUP BY
-                DATE(DATE_SUB(b.DTLANC, INTERVAL 7 HOUR)),
-                b.CBCONTADOR
-        ) x
-    ");
-    $stmt->execute([$empresaId, $inicio, $fim, $empresaId]);
-    $sistema = $stmt->fetchColumn() ?: 0;
-
-    $stmt = $pdo->prepare("
-        SELECT SUM(
+        SELECT COALESCE(SUM(
             CASE
-                WHEN d.tipo = 'entrada' THEN d.quantidade * d.valor_unitario
-                WHEN d.tipo = 'saida' THEN - (d.quantidade * d.valor_unitario)
+                WHEN b.TIPOMOV = 'C' THEN b.VALORMOV
+                WHEN b.TIPOMOV = 'D' THEN -b.VALORMOV
                 ELSE 0
             END
-        )
-        FROM tesouraria_movimentacoes_detalhes d
-        INNER JOIN tesouraria_movimentacoes m
-            ON m.id = d.movimentacao_id
-        WHERE m.data_mov >= ?
-          AND m.data_mov < ?
-          AND m.empresa_id = ?
+        ), 0)
+        FROM armazem_bnc001 b
+        INNER JOIN (
+            SELECT DISTINCT CODCX
+            FROM armazem_zconfig005
+            WHERE CODCX IS NOT NULL
+              AND EMPRESA = ?
+        ) z ON z.CODCX = b.CBCONTADOR
+        LEFT JOIN armazem_est007 v
+          ON v.EMPRESA = b.EMPRESA
+         AND v.VENDACONTADOR = CAST(b.NUMDOCORIGEM AS UNSIGNED)
+         AND UPPER(TRIM(COALESCE(b.TIPODOCORIGEM, ''))) = 'VENDA'
+        WHERE b.EMPRESA = ?
+          AND CASE
+                WHEN UPPER(TRIM(COALESCE(b.TIPODOCORIGEM, ''))) = 'VENDA'
+                     AND v.DTLANC IS NOT NULL
+                    THEN DATE(DATE_SUB(v.DTLANC, INTERVAL 7 HOUR))
+                WHEN DATE(b.DTMOV) <> DATE(b.DTLANC) THEN DATE(b.DTMOV)
+                ELSE DATE(DATE_SUB(b.DTLANC, INTERVAL 7 HOUR))
+              END = ?
+          AND COALESCE(b.deletado, 'N') <> 'S'
     ");
-    $stmt->execute([$inicio, $fim, $empresaId]);
-    $tesouraria = $stmt->fetchColumn() ?: 0;
-
-    $diferenca = $sistema - $tesouraria;
+    $stmt->execute([$empresaId, $empresaId, $dataBase]);
+    $diferencaDinheiro = (float)($stmt->fetchColumn() ?: 0);
+    if (abs($diferencaDinheiro) <= 0.01) {
+        $diferencaDinheiro = 0.0;
+    }
 
     $stmt = $pdo->prepare("
         SELECT
@@ -3056,8 +3041,8 @@ function whatsappMensagemResumoDiario(PDO $pdo, int $empresaId = 1, ?DateTime $b
     $msg = "*Resumo do Dia*\n\n";
     $msg .= $base->format('d/m/Y') . "\n\n";
     $msg .= "Vendas: R$ " . number_format($vendas, 2, ',', '.') . "\n";
-    $msg .= "Saldo do Caixa em Dinheiro: R$ " . number_format($sistema, 2, ',', '.') . "\n";
-    if (abs((float)$diferenca) >= 0.01) {
+    $msg .= "Diferenca do Caixa em Dinheiro: R$ " . number_format($diferencaDinheiro, 2, ',', '.') . "\n";
+    if (abs($diferencaDinheiro) >= 0.01) {
         $msg .= "\nVerificar diferenca no dinheiro\n";
     }
 

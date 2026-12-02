@@ -1,15 +1,15 @@
 <?php
+require_once __DIR__ . '/ivb_acesso.php';
 
 const IVB_PREVIA_TTL = 300;
 const IVB_PREVIA_MAX_BYTES = 20 * 1024 * 1024;
 
-function ivbPreviaDiretorio(): string
+function ivbPreviaDiretorio(int $empresa = 1): string
 {
-    $configurado = (string)getenv('IVB_PREVIA_DIR');
     $paiDoSite = dirname(__DIR__, 3);
     $home = basename($paiDoSite) === 'public_html' ? dirname($paiDoSite) : $paiDoSite;
     $padrao = $home . '/.superdunga/secrets/ivb_previa_empresa1';
-    $dir = realpath($configurado !== '' ? $configurado : $padrao);
+    $dir = realpath(ivbEmpresaPasta($empresa, 'previa', 'IVB_PREVIA_DIR', $padrao));
     $web = realpath($_SERVER['DOCUMENT_ROOT'] ?? '') ?: realpath(__DIR__ . '/../..');
     $app = realpath(__DIR__ . '/../..');
     $normalizar = static function (string $path): string {
@@ -25,15 +25,15 @@ function ivbPreviaDiretorio(): string
     return $dir;
 }
 
-function ivbPreviaFila(callable $operacao): array
+function ivbPreviaFila(callable $operacao, int $empresa = 1): array
 {
     require_once __DIR__ . '/ivb_previa_compartilhada.php';
-    return ivbPreviaFilaRoteada($operacao, 1);
+    return ivbPreviaFilaRoteada($operacao, $empresa);
 }
 
-function ivbPreviaFilaPrivada(callable $operacao): array
+function ivbPreviaFilaPrivada(callable $operacao, int $empresa = 1): array
 {
-    $dir = ivbPreviaDiretorio();
+    $dir = ivbPreviaDiretorio($empresa);
 
     $lock = fopen($dir . '/previa.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX)) {
@@ -48,7 +48,7 @@ function ivbPreviaFilaPrivada(callable $operacao): array
         if (is_file($path)) {
             $conteudo = file_get_contents($path);
             $estado = $conteudo === false ? null : json_decode($conteudo, true, 32);
-            if (!is_array($estado)) {
+            if (!is_array($estado) || ($estado['empresa'] ?? 1) !== $empresa) {
                 throw new RuntimeException('Fila da previa invalida.');
             }
         }
@@ -89,14 +89,14 @@ function ivbPreviaFilaPrivada(callable $operacao): array
     }
 }
 
-function ivbPreviaPedir(?array &$estado, int $agora, bool &$alterar, int $usuario, array $ignorar = []): array
+function ivbPreviaPedir(?array &$estado, int $agora, bool &$alterar, int $usuario, array $ignorar = [], int $empresa = 1): array
 {
     if ($estado && in_array($estado['situacao'], ['pendente', 'consultando'], true)) {
         return $estado['usuario'] === $usuario && ($estado['ignorar'] ?? []) === $ignorar
             ? [202, ['id' => $estado['id']]]
             : [409, ['erro' => 'Já há uma prévia em andamento.']];
     }
-    $estado = ['id' => bin2hex(random_bytes(16)), 'usuario' => $usuario,
+    $estado = ['id' => bin2hex(random_bytes(16)), 'usuario' => $usuario, 'empresa' => $empresa,
         'situacao' => 'pendente', 'expira' => $agora + IVB_PREVIA_TTL, 'ignorar' => $ignorar];
     $alterar = true;
     return [202, ['id' => $estado['id']]];
@@ -125,7 +125,7 @@ function ivbPreviaRetirar(?array &$estado, bool &$alterar, bool $aceitaFiltros =
     $ignorar = $estado['ignorar'] ?? [];
     if ($ignorar && !$aceitaFiltros) {
         $estado['situacao'] = 'falhou';
-        $estado['erro'] = 'Atualize o agente do Armazém para usar os filtros salvos na prévia.';
+        $estado['erro'] = 'Atualize o conector da empresa para usar os filtros salvos na prévia.';
         return [200, ['pedido' => null]];
     }
     $estado['situacao'] = 'consultando';
@@ -138,7 +138,7 @@ function ivbPreviaConcluir(?array &$estado, int $agora, bool &$alterar, array $c
         return [409, ['erro' => 'Pedido de prévia indisponível.']];
     }
     $previa = $corpo['previa'] ?? null;
-    if ($previa !== null && (!is_array($previa) || ($previa['empresa'] ?? null) !== 1 ||
+    if ($previa !== null && (!is_array($previa) || ($previa['empresa'] ?? null) !== ($estado['empresa'] ?? 1) ||
         ($previa['formato'] ?? null) !== 'superdunga-ivb-cadastros-v1' ||
         ($previa['tabelas_ignoradas'] ?? []) !== ($estado['ignorar'] ?? []))) {
         return [422, ['erro' => 'Resposta de prévia inválida.']];

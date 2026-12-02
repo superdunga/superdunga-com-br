@@ -35,6 +35,7 @@
     }
 
     const dados = document.getElementById('div-ivb-catalogo');
+    if (!dados) return;
     const unidades = 100000000n;
     function quantidadeExata(valor) {
         const decimal = /^(\d+)(?:\.(\d{1,8})0*)?$/.exec(String(valor));
@@ -55,10 +56,14 @@
     const botaoValidar = document.getElementById('div-ivb-validar');
     const botaoIntegrar = document.getElementById('div-ivb-integrar');
     const confirmacao = document.getElementById('div-ivb-confirmar-integracao');
+    const confirmarGravacao = document.getElementById('div-ivb-confirmar-gravar');
     const resultado = document.getElementById('div-ivb-validacao');
     const aviso = document.getElementById('div-ivb-validacao-aviso');
     let itemAberto;
     let vendasAptas = [];
+    let loteServidor = null;
+    let revisao = 0;
+    let ocupado = false;
     const elegivel = (item, produto) => produto && produto.codigo !== item.dataset.produto &&
         produto.codigo && produto.saldo >= Number(item.dataset.quantidade);
     const sugere = (item) => ({ codigo: item.dataset.ivbCodigo, descricao: item.dataset.ivbDescricao,
@@ -81,6 +86,8 @@
     }
 
     function atualizar(item) {
+        revisao++;
+        loteServidor = null;
         try {
             sessionStorage.setItem(chave, JSON.stringify(rascunho));
         } catch (_) {
@@ -146,10 +153,6 @@
         return lote.map((venda) => {
             const resposta = (situacao, detalhe) => ({ venda: venda.venda, situacao, detalhe });
             if (venda.venda_auxiliar != null) return resposta('Já integrada', `Venda no auxiliar: ${venda.venda_auxiliar}.`);
-            if (venda.vendas_auxiliares_sem_vinculo?.length) {
-                const ids = venda.vendas_auxiliares_sem_vinculo.map((item) => `#${item.venda_auxiliar}`).join(', ');
-                return resposta('Pendente', `Possível venda direta no auxiliar: ${ids}. Sem vínculo IVB.`);
-            }
             if (!venda.itens_lote?.length) return resposta('Pendente', 'Venda fora dos critérios do lote ou sem itens ativos.');
             const originais = new Map();
             for (const [codigo, quantidade] of venda.itens_lote) {
@@ -198,11 +201,80 @@
         for (const valor of valores) linha.insertCell().textContent = valor;
     }
 
-    botaoValidar.addEventListener('click', () => {
+    async function chamarHomologacao(dados) {
+        const url = new URL(window.location.href);
+        url.search = '?homologacao=1';
+        url.hash = '';
+        const resposta = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json',
+            'X-IVB-CSRF': confirmarGravacao.dataset.csrf }, body: JSON.stringify(dados) });
+        const retorno = await resposta.json();
+        if (!resposta.ok) throw new Error(retorno.erro || 'Homologação indisponível.');
+        return retorno;
+    }
+
+    function detalheServidor(venda) {
+        if (venda.motivo === 'saldo_insuficiente') {
+            return `Saldo insuficiente. Produto ${venda.produto}: disponível ${numero.format(venda.saldo)}, necessário ${numero.format(venda.quantidade)}.`;
+        }
+        if (venda.venda_auxiliar != null) return `Venda na cópia: ${venda.venda_auxiliar}.`;
+        if (venda.motivo) return venda.motivo.replace(/_/g, ' ');
+        return '';
+    }
+
+    async function preverNoServidor(lote) {
+        const selecao = lote.map((venda) => {
+            const escolhas = new Map();
+            for (const [indice, item] of (venda.divergencias || []).entries()) {
+                const codigo = rascunho[`${venda.venda}:${indice}:${item.produto}`]?.codigo || '';
+                if (escolhas.has(item.produto) && escolhas.get(item.produto) !== codigo) {
+                    throw new Error(`Venda ${venda.venda}: use a mesma escolha em todos os itens do produto ${item.produto}.`);
+                }
+                escolhas.set(item.produto, codigo);
+            }
+            return { venda_origem: Number(venda.venda),
+                substituicoes: Object.fromEntries([...escolhas].filter(([original, codigo]) => codigo && codigo !== original)) };
+        });
+        const atual = revisao;
+        const previa = await chamarHomologacao({ acao: 'prever', selecao });
+        if (revisao !== atual) return;
+        loteServidor = previa.lote_id;
+        document.getElementById('div-ivb-validacao-titulo').textContent = 'Prévia de homologação';
+        const linhas = document.getElementById('div-ivb-validacao-linhas');
+        for (const venda of previa.vendas) {
+            const status = { apta: 'Apta na cópia', ja_integrada: 'Já integrada', pendente_revisao: 'Pendente' };
+            const resumo = selecao.find((s) => s.venda_origem === venda.venda_origem)?.substituicoes || {};
+            const trocas = Object.entries(resumo).map(([a, b]) => `${a} → ${b}`).join('; ');
+            inserirLinha(linhas, [venda.venda_origem, status[venda.situacao], detalheServidor(venda) || trocas]);
+            if (venda.situacao === 'apta') vendasAptas.push({ venda: venda.venda_origem, detalhe: trocas || 'Sem substituições.' });
+        }
+        botaoIntegrar.disabled = !vendasAptas.length;
+        aviso.textContent = `${vendasAptas.length} apta(s) para confirmar na cópia.`;
+        resultado.hidden = false;
+    }
+
+    botaoValidar.addEventListener('click', async () => {
+        if (ocupado) return;
         const lote = JSON.parse(document.getElementById('div-ivb-itens-lote').textContent);
         const linhas = document.getElementById('div-ivb-validacao-linhas');
         linhas.replaceChildren();
+        resultado.hidden = true;
         vendasAptas = [];
+        loteServidor = null;
+        botaoIntegrar.disabled = true;
+        if (confirmarGravacao.dataset.csrf) {
+            ocupado = true;
+            botaoValidar.disabled = true;
+            aviso.textContent = 'Conferindo o estoque das cópias…';
+            try {
+                await preverNoServidor(lote);
+            } catch (erro) {
+                aviso.textContent = erro.message;
+            } finally {
+                botaoValidar.disabled = false;
+                ocupado = false;
+            }
+            return;
+        }
         const contagem = { 'Apta na simulação': 0, Pendente: 0, 'Já integrada': 0 };
         for (const venda of simularLote(lote)) {
             contagem[venda.situacao]++;
@@ -220,7 +292,35 @@
         linhas.replaceChildren();
         for (const venda of vendasAptas) inserirLinha(linhas, [venda.venda, venda.detalhe]);
         document.getElementById('div-ivb-confirmar-total').textContent =
-            `${vendasAptas.length} venda(s) apta(s) para o auxiliar do Armazém. Vendas pendentes ou já integradas ficam de fora.`;
+            `${vendasAptas.length} venda(s) apta(s) para o Firebird auxiliar. Vendas pendentes ou já integradas ficam de fora.`;
+        confirmarGravacao.disabled = loteServidor === null;
         confirmacao.showModal();
+    });
+
+    confirmarGravacao.addEventListener('click', async () => {
+        if (ocupado || !loteServidor) return;
+        ocupado = true;
+        botaoValidar.disabled = botaoIntegrar.disabled = confirmarGravacao.disabled = true;
+        confirmacao.close();
+        aviso.textContent = 'Confirmando na cópia…';
+        try {
+            const retorno = await chamarHomologacao({ acao: 'confirmar', lote_id: loteServidor });
+            const linhas = document.getElementById('div-ivb-validacao-linhas');
+            linhas.replaceChildren();
+            const status = { integrada: 'Integrada', ja_integrada: 'Já integrada', pendente_revisao: 'Pendente' };
+            for (const venda of retorno.vendas) {
+                inserirLinha(linhas, [venda.venda_origem, status[venda.situacao], detalheServidor(venda)]);
+            }
+            document.getElementById('div-ivb-validacao-titulo').textContent = 'Resultado da homologação';
+            aviso.textContent = `${retorno.totais.integradas} integradas · ${retorno.totais.pendentes} pendentes · ${retorno.totais.ja_integradas} já integradas`;
+            resultado.hidden = false;
+        } catch (erro) {
+            aviso.textContent = erro.message;
+        } finally {
+            loteServidor = null;
+            vendasAptas = [];
+            ocupado = false;
+            botaoValidar.disabled = false;
+        }
     });
 })();

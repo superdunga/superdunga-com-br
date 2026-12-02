@@ -4,16 +4,41 @@ if ($apiPrevia) {
     ini_set('display_errors', '0');
 }
 require_once __DIR__ . '/../../config/auth.php';
-
-$empresaId = (int)($_SESSION['empresa_id'] ?? 0);
-if ($empresaId !== 1 || ($_SESSION['nivel'] ?? '') !== 'MASTER') {
-    renderizarAcessoNegadoModulo();
-}
-
 require_once __DIR__ . '/../../config/conexao.php';
 require_once __DIR__ . '/../../config/modulos.php';
-if (!grupoPermitido($pdo_master, $empresaId, 'Fechamento')) {
+require_once __DIR__ . '/ivb_acesso.php';
+
+$empresaId = (int)($_SESSION['empresa_id'] ?? 0);
+$perfilIvb = (string)($_SESSION['nivel'] ?? '');
+$usuarioIvb = (int)($_SESSION['usuario_id'] ?? 0);
+$secoesIvb = ivbSecoesPermitidas($pdo_master, $empresaId, $perfilIvb, $usuarioIvb);
+$postIvb = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+$secaoIvb = ivbSecaoRequisitada($secoesIvb, $_GET, $postIvb ? $_POST : []);
+if ($secaoIvb === null) {
     renderizarAcessoNegadoModulo();
+}
+foreach (['ivb_previa_csrf', 'ivb_config_csrf', 'ivb_producao_aviso', 'ivb_config_aviso',
+          'ivb_cadastros_https_aviso', 'ivb_lote_homologacao', 'ivb_relatorio_homologacao'] as $chaveSessaoIvb) {
+    // Keep existing component APIs, but bind each form and flash message to its tenant.
+    $_SESSION[$chaveSessaoIvb] =& $_SESSION['ivb_empresas'][$empresaId][$chaveSessaoIvb];
+}
+require_once __DIR__ . '/ivb_homologacao_web.php';
+if (isset($_GET['homologacao'])) {
+    if ($empresaId !== 1) {
+        http_response_code(404);
+        exit;
+    }
+    ivbHomologacaoWebResponder();
+    exit;
+}
+if (isset($_GET['execucao_ivb'])) {
+    ini_set('display_errors', '0');
+    require_once __DIR__ . '/ivb_execucao_operador.php';
+    $usuario = (int)($_SESSION['usuario_id'] ?? 0);
+    $csrf = (string)($_SESSION['ivb_previa_csrf'] ?? '');
+    session_write_close();
+    ivbExecucaoOperador($empresaId, $secoesIvb, $usuario, $csrf);
+    exit;
 }
 
 if ($apiPrevia) {
@@ -28,20 +53,20 @@ if ($apiPrevia) {
                 exit;
             }
             require_once __DIR__ . '/ivb_configuracao.php';
-            $definicao = require __DIR__ . '/ivb_parametros_armazem.php';
-            [$ignorar, $bloqueio] = ivbConfigPrevia($definicao['ivb'], ivbConfigCarregar($pdo_master, $empresaId));
+            $definicao = ivbConfigDefinicao($empresaId);
+            [$ignorar, $bloqueio] = ivbConfigPrevia($definicao['ivb'], ivbConfigCarregar($pdo_master, $empresaId), $empresaId);
             if ($bloqueio !== '') {
                 ivbPreviaResponder(422, ['erro' => $bloqueio]);
                 exit;
             }
-            $resposta = ivbPreviaFila(static function (&$estado, $agora, &$alterar) use ($usuario, $ignorar): array {
-                return ivbPreviaPedir($estado, $agora, $alterar, $usuario, $ignorar);
-            });
+            $resposta = ivbPreviaFila(static function (&$estado, $agora, &$alterar) use ($usuario, $ignorar, $empresaId): array {
+                return ivbPreviaPedir($estado, $agora, $alterar, $usuario, $ignorar, $empresaId);
+            }, $empresaId);
         } elseif (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' &&
             is_string($_GET['id'] ?? null) && preg_match('/^[a-f0-9]{32}$/D', $_GET['id'])) {
             $resposta = ivbPreviaFila(static function ($estado) use ($usuario): array {
                 return ivbPreviaStatus($estado, $usuario, $_GET['id']);
-            });
+            }, $empresaId);
         } else {
             $resposta = [400, ['erro' => 'Pedido de prévia inválido.']];
         }
@@ -56,14 +81,88 @@ if ($apiPrevia) {
 if (!isset($_SESSION['ivb_previa_csrf'])) {
     $_SESSION['ivb_previa_csrf'] = bin2hex(random_bytes(32));
 }
-$parametrosIvb = require __DIR__ . '/ivb_parametros_armazem.php';
+if ($postIvb && isset($_POST['disparar_ivb_producao'])) {
+    require_once __DIR__ . '/ivb_producao_canal.php';
+    $csrf = $_POST['csrf_ivb_producao'] ?? null;
+    if (!in_array($secaoIvb, ['cadastros', 'vendas'], true)
+        || !ivbProducaoCanalDisparoHabilitado($empresaId) || !is_string($csrf)
+        || !hash_equals($_SESSION['ivb_previa_csrf'], $csrf)) {
+        http_response_code(403);
+        exit;
+    }
+    try {
+        require_once __DIR__ . '/ivb_configuracao.php';
+        $configIvbProducao = ivbConfigCarregar($pdo_master, $empresaId);
+        if (($configIvbProducao['IntegraAuto'] ?? null) !== 'N') {
+            throw new RuntimeException('O disparo manual exige o automatico desligado.');
+        }
+        $padroes = ivbConfigPadroes(ivbConfigDefinicao($empresaId)['ivb']);
+        if (!ivbConfigConexoesConferem($empresaId, array_replace($padroes, $configIvbProducao), $padroes)) {
+            throw new RuntimeException('Os conectores nao correspondem a configuracao da empresa.');
+        }
+        $operadorIvbProducao = (int)($_SESSION['usuario_id'] ?? 0);
+        $fasesDaSecao = $secaoIvb === 'cadastros' ? ['cadastros', 'compras_cte'] : ['vendas_aptas'];
+        [, $respostaIvbProducao] = ivbProducaoCanalTransacao(static function (&$estado, string $dir) use ($operadorIvbProducao, $fasesDaSecao, $empresaId) {
+            $arquivo = $dir . '/lote-manual-aprovado.json';
+            $raw = is_file($arquivo) ? file_get_contents($arquivo, false, null, 0, IVB_PRODUCAO_CANAL_LIMITE + 1) : false;
+            $aprovacao = is_string($raw) && strlen($raw) <= IVB_PRODUCAO_CANAL_LIMITE ? json_decode($raw, true) : null;
+            return is_array($aprovacao) ? ivbProducaoCanalDisparar($estado, $aprovacao, $operadorIvbProducao, time(), $fasesDaSecao, $empresaId)
+                : [422, ['erro' => 'Nenhum lote manual aprovado.']];
+        }, $empresaId);
+        $_SESSION['ivb_producao_aviso'] = $respostaIvbProducao['erro'] ?? 'Etapa enviada ao auxiliar.';
+    } catch (Throwable $erroIvbProducao) {
+        error_log('IVB disparo producao: ' . get_class($erroIvbProducao));
+        $_SESSION['ivb_producao_aviso'] = 'O disparo foi bloqueado. Confira a configuração e a aprovação.';
+    }
+    header('Location: integracao_vendas.php?secao=' . $secaoIvb, true, 303);
+    exit;
+}
+require_once __DIR__ . '/ivb_cadastros_https.php';
+require_once __DIR__ . '/ivb_conector_prontidao.php';
+if ($secaoIvb === 'cadastros' && ivbCadastrosHabilitado($empresaId)) {
+    $avisoCadastrosHttps = $_SESSION['ivb_cadastros_https_aviso'] ?? '';
+    $_SESSION['ivb_cadastros_https_aviso'] = null;
+    try {
+        $configCadastrosHttps = ivbCadastrosConfiguracao($empresaId);
+        if ($configCadastrosHttps === null) {
+            throw new RuntimeException('Credenciais dos conectores indisponiveis.');
+        }
+        $dirCadastrosHttps = $configCadastrosHttps[0];
+        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['abrir_previa_cadastros_https'])) {
+            $csrf = $_POST['csrf_cadastros_https'] ?? null;
+            if (!is_string($csrf) || !hash_equals($_SESSION['ivb_previa_csrf'], $csrf)) {
+                http_response_code(403);
+                exit;
+            }
+            require_once __DIR__ . '/ivb_configuracao.php';
+            $definicao = ivbConfigDefinicao($empresaId);
+            [$ignorar, $bloqueio] = ivbConfigPrevia($definicao['ivb'], ivbConfigCarregar($pdo_master, $empresaId), $empresaId);
+            if ($bloqueio === '') {
+                $identidades = $configCadastrosHttps[3];
+                [, $resposta] = ivbCadastrosFila($dirCadastrosHttps, static function (&$estado, $agora) use ($ignorar, $identidades, $empresaId) {
+                    return ivbCadastrosAbrir($estado, $agora, $ignorar, $identidades, $empresaId);
+                }, $empresaId);
+                $bloqueio = $resposta['erro'] ?? '';
+            }
+            $_SESSION['ivb_cadastros_https_aviso'] = $bloqueio ?: 'Prévia aberta. Aguardando os dois conectores.';
+            header('Location: integracao_vendas.php?secao=cadastros', true, 303);
+            exit;
+        }
+        $painelCadastrosHttps = ivbCadastrosFila($dirCadastrosHttps, 'ivbCadastrosResumo', $empresaId);
+    } catch (Throwable $e) {
+        error_log('IVB: previa de cadastros HTTPS: ' . get_class($e));
+        $painelCadastrosHttps = ['situacao' => 'indisponivel'];
+    }
+}
 require_once __DIR__ . '/ivb_configuracao.php';
+$parametrosIvb = ivbConfigDefinicao($empresaId);
+if ($secaoIvb === 'configuracao') {
 if (!isset($_SESSION['ivb_config_csrf'])) {
     $_SESSION['ivb_config_csrf'] = bin2hex(random_bytes(32));
 }
 $errosIvb = $valoresIvb = [];
 $avisoIvb = $_SESSION['ivb_config_aviso'] ?? '';
-unset($_SESSION['ivb_config_aviso']);
+$_SESSION['ivb_config_aviso'] = null;
 $falhaConfigIvb = '';
 try {
     $valoresIvb = ivbConfigCarregar($pdo_master, $empresaId);
@@ -73,11 +172,13 @@ try {
             http_response_code(403);
             $falhaConfigIvb = 'Sessão inválida. Atualize a página antes de salvar.';
         } else {
-            [$valoresIvb, $errosIvb] = ivbConfigValidar($parametrosIvb['ivb'], (array)($_POST['ivb'] ?? []));
+            [$valoresIvb, $errosIvb] = ivbConfigValidarFormulario(
+                $empresaId, $parametrosIvb['ivb'], (array)($_POST['ivb'] ?? []), $valoresIvb
+            );
             if (!$errosIvb) {
                 ivbConfigSalvar($pdo_master, $empresaId, (int)$_SESSION['usuario_id'], $valoresIvb);
                 $_SESSION['ivb_config_aviso'] = 'Parâmetros salvos no SuperDunga.';
-                header('Location: integracao_vendas.php#configuracao', true, 303);
+                header('Location: integracao_vendas.php?secao=configuracao', true, 303);
                 exit;
             }
             http_response_code(422);
@@ -86,6 +187,7 @@ try {
 } catch (Throwable $e) {
     error_log('IVB: falha na configuracao: ' . get_class($e));
     $falhaConfigIvb = 'Não foi possível acessar ou salvar os parâmetros. Nenhuma configuração foi confirmada.';
+}
 }
 $textoParametroIvb = static function (string $texto): string {
     return htmlspecialchars($texto, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -96,29 +198,111 @@ require __DIR__ . '/../../layout/header.php';
 <section class="mb-3">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
         <div>
-            <h1 class="h3 fw-bold mb-1">Integração de Vendas</h1>
-            <p class="text-muted mb-0">IVB do Armazém</p>
+            <h1 class="h3 fw-bold mb-1"><?= $textoParametroIvb($secoesIvb[$secaoIvb] ?? 'Integração de Vendas') ?></h1>
+            <p class="text-muted mb-0"><?= $textoParametroIvb($empresaNome ?: 'Empresa ' . $empresaId) ?></p>
         </div>
         <div class="d-flex flex-wrap gap-2">
-            <a href="menu_fechamento.php" class="btn btn-outline-secondary">Voltar ao fechamento</a>
+            <?php if ($secaoIvb !== ''): ?>
+                <a href="integracao_vendas.php" class="btn btn-outline-secondary">Voltar à integração</a>
+            <?php else: ?>
+                <a href="menu_fechamento.php" class="btn btn-outline-secondary">Voltar ao fechamento</a>
+            <?php endif; ?>
         </div>
     </div>
 </section>
 
-<ul id="ivb-abas" class="nav nav-tabs mb-3" role="tablist" aria-label="Integração de Vendas">
-    <?php foreach (['configuracao' => 'Configuração', 'cadastros' => 'Cadastros', 'vendas' => 'Vendas'] as $abaIvb => $rotuloAbaIvb): ?>
-        <?php $abaInicialIvb = $abaIvb === 'configuracao'; ?>
-        <li class="nav-item" role="presentation">
-            <button type="button" id="ivb-aba-<?= $abaIvb ?>" class="nav-link<?= $abaInicialIvb ? ' active' : '' ?>"
-                    data-bs-toggle="tab" data-bs-target="#ivb-painel-<?= $abaIvb ?>" role="tab"
-                    aria-controls="ivb-painel-<?= $abaIvb ?>" aria-selected="<?= $abaInicialIvb ? 'true' : 'false' ?>"<?= $abaInicialIvb ? '' : ' tabindex="-1"' ?>><?= $rotuloAbaIvb ?></button>
-        </li>
+<?php if ($secaoIvb === ''): ?>
+<div class="row g-3">
+    <?php foreach ($secoesIvb as $chaveSecao => $rotuloSecao): ?>
+        <div class="col-sm-6 col-lg-4">
+            <div class="card module-card h-100 shadow-sm">
+                <div class="card-body d-flex flex-column gap-3">
+                    <h2 class="h6 fw-bold mb-0"><?= $textoParametroIvb($rotuloSecao) ?></h2>
+                    <a class="btn btn-outline-primary mt-auto" id="ivb-secao-<?= $chaveSecao ?>"
+                       href="integracao_vendas.php?secao=<?= $chaveSecao ?>"
+                       aria-label="Acessar <?= $textoParametroIvb($rotuloSecao) ?>">Acessar</a>
+                </div>
+            </div>
+        </div>
     <?php endforeach; ?>
-</ul>
+</div>
+<script>
+(() => {
+    const secao = window.location.hash === '#divergencias-ivb' ? 'vendas' : window.location.hash.slice(1);
+    const link = document.getElementById('ivb-secao-' + secao);
+    if (link) window.location.replace(link.href);
+})();
+</script>
+<?php endif; ?>
 
-<div class="tab-content">
-<div class="tab-pane" id="ivb-painel-cadastros" role="tabpanel" aria-labelledby="ivb-aba-cadastros" tabindex="0">
-<section aria-labelledby="previa-titulo">
+<?php if ($secaoIvb === 'cadastros'): ?>
+<?php require __DIR__ . '/ivb_cadastros_ultima_previa.php'; ?>
+<?php require_once __DIR__ . '/ivb_execucao_fila.php'; ?>
+<?php if (ivbExecucaoDisponivel($empresaId)): ?>
+    <?php require __DIR__ . '/ivb_producao_painel.php'; ?>
+<?php endif; ?>
+<?php if (isset($painelCadastrosHttps)): ?>
+    <section class="mb-4" aria-labelledby="ivb-cadastros-https-titulo">
+        <h2 class="h5" id="ivb-cadastros-https-titulo">Prévia pelos dois conectores</h2>
+        <?php $situacaoCadastrosHttps = $painelCadastrosHttps['situacao']; ?>
+        <?php if ($situacaoCadastrosHttps === 'indisponivel'): ?>
+            <p class="text-muted">Prévia indisponível neste ambiente.</p>
+        <?php else: ?>
+            <?php if ($avisoCadastrosHttps !== ''): ?>
+                <p role="status"><?= $textoParametroIvb($avisoCadastrosHttps) ?></p>
+            <?php endif; ?>
+            <div class="d-flex flex-wrap gap-2 mb-2">
+                <?php if ($situacaoCadastrosHttps !== 'aguardando'): ?>
+                    <form method="post" action="integracao_vendas.php?secao=cadastros">
+                        <input type="hidden" name="csrf_cadastros_https" value="<?= $textoParametroIvb($_SESSION['ivb_previa_csrf']) ?>">
+                        <button type="submit" name="abrir_previa_cadastros_https" value="1" class="btn btn-outline-primary">Abrir prévia somente leitura</button>
+                    </form>
+                <?php else: ?>
+                    <a class="btn btn-outline-secondary" href="integracao_vendas.php?secao=cadastros">Atualizar resultado</a>
+                <?php endif; ?>
+            </div>
+            <?php if ($situacaoCadastrosHttps === 'aguardando'): ?>
+                <ul class="list-unstyled text-muted mb-0">
+                    <?php foreach (['principal' => 'Principal', 'auxiliar' => 'Auxiliar'] as $ladoCadastros => $nomeCadastros): ?>
+                        <li><?= $textoParametroIvb($nomeCadastros) ?>:
+                            <?= in_array($ladoCadastros, $painelCadastrosHttps['recebidos'], true) ? 'Recebido' : 'Aguardando' ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php elseif ($situacaoCadastrosHttps === 'concluido'): ?>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr><th scope="col">Cadastro</th><th scope="col">Incluir</th><th scope="col">Candidatos a atualizar</th><th scope="col">Manter no auxiliar</th></tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($painelCadastrosHttps['tabelas'] as $tabelaCadastros => $linhaCadastros): ?>
+                                <tr>
+                                    <th scope="row">
+                                        <?= $textoParametroIvb($tabelaCadastros) ?>
+                                        <?php if ($linhaCadastros['amostra']): ?>
+                                            <details class="small fw-normal">
+                                                <summary>Amostra de chaves pendentes</summary>
+                                                <ul class="mb-0">
+                                                    <?php foreach ($linhaCadastros['amostra'] as $chaveCadastros): ?>
+                                                        <li><?= $textoParametroIvb($chaveCadastros['chave'] . ': ' . $chaveCadastros['acao']) ?></li>
+                                                    <?php endforeach; ?>
+                                                </ul>
+                                            </details>
+                                        <?php endif; ?>
+                                    </th>
+                                    <td><?= (int)$linhaCadastros['incluir'] ?></td>
+                                    <td><?= (int)$linhaCadastros['atualizar'] ?></td>
+                                    <td><?= (int)$linhaCadastros['sem_acao'] ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        <?php endif; ?>
+    </section>
+<?php endif; ?>
+<section aria-labelledby="previa-titulo" data-empresa="<?= $empresaId ?>">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
         <h2 id="previa-titulo" class="h5 mb-0">Prévia dos cadastros pendentes</h2>
         <span class="badge text-bg-secondary">Somente leitura</span>
@@ -127,7 +311,7 @@ require __DIR__ . '/../../layout/header.php';
         <button type="button" id="previa-gerar" class="btn btn-primary"
                 data-csrf="<?= htmlspecialchars($_SESSION['ivb_previa_csrf'], ENT_QUOTES, 'UTF-8') ?>">Gerar prévia</button>
     </div>
-    <p id="previa-estado" class="text-muted mb-3" role="status">Nenhuma prévia gerada.</p>
+    <p id="previa-estado" class="text-muted mb-3" role="status"><?= empty($historicoIvb) ? 'Nenhuma prévia carregada nesta tela.' : 'Nenhuma nova leitura solicitada.' ?></p>
     <div id="previa-resultado" hidden>
         <p id="previa-totais" class="fw-semibold mb-1"></p>
         <p class="small text-muted mb-3">Classificação pela chave do IVB. As descrições identificam os registros; não são uma comparação de todos os campos.</p>
@@ -168,13 +352,89 @@ require __DIR__ . '/../../layout/header.php';
         </div>
     </div>
 </section>
-</div>
+<script src="integracao_vendas_previa.js?v=4" defer></script>
+<?php endif; ?>
 
-<div class="tab-pane" id="ivb-painel-vendas" role="tabpanel" aria-labelledby="ivb-aba-vendas" tabindex="0">
-<?php require __DIR__ . '/ivb_divergencias_lote.php'; ?>
-</div>
+<?php if ($secaoIvb === 'vendas'): ?>
+<?php require __DIR__ . '/ivb_relatorio_homologacao.php'; ?>
+<?php require_once __DIR__ . '/ivb_execucao_fila.php'; ?>
+<?php if (ivbExecucaoDisponivel($empresaId)): ?>
+    <?php require __DIR__ . '/ivb_producao_painel.php'; ?>
+    <?php require __DIR__ . '/ivb_execucao_painel.php'; ?>
+<?php else: ?>
+    <?php require __DIR__ . '/ivb_divergencias_lote.php'; ?>
+<?php endif; ?>
+<?php endif; ?>
 
-<div class="tab-pane show active" id="ivb-painel-configuracao" role="tabpanel" aria-labelledby="ivb-aba-configuracao" tabindex="0">
+<?php if ($secaoIvb === 'configuracao'): ?>
+<?php
+require_once __DIR__ . '/ivb_conector_prontidao.php';
+$falhaRecibosIvb = false;
+try {
+    $recibosIvb = ivbConectorRecibosDoPainel($empresaId);
+} catch (Throwable $e) {
+    error_log('IVB: falha na leitura dos recibos: ' . get_class($e));
+    $falhaRecibosIvb = true;
+}
+$fusoRecibosIvb = new DateTimeZone('America/Sao_Paulo');
+require_once __DIR__ . '/ivb_monitor_lib.php';
+$estadosMonitorIvb = [];
+try {
+    $estadosMonitorIvb = ivbMonitorEstados($pdo_master, $empresaId, time());
+} catch (PDOException $e) {
+    // The per-company monitor can be provisioned after the configuration screen.
+}
+$rotulosMonitorIvb = [
+    'ok' => 'Leitura confirmada', 'falha' => 'Falha na leitura',
+    'sem_comunicacao' => 'Sem resposta recente', 'aguardando' => 'Aguardando primeiro sinal',
+    'nao_configurado' => 'Não configurado', 'indisponivel' => 'Monitor indisponível',
+];
+?>
+<section class="mb-4" aria-labelledby="ivb-conectores-titulo" id="ivb-monitor" data-empresa="<?= (int)$empresaId ?>">
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <h2 id="ivb-conectores-titulo" class="h5 mb-0">Conexões</h2>
+        <span class="badge text-bg-secondary">Somente leitura</span>
+    </div>
+    <?php if ($falhaRecibosIvb): ?>
+        <p class="text-muted mb-2" role="status">Recibos dos conectores indisponíveis.</p>
+    <?php endif; ?>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead>
+                    <tr><th scope="col">Servidor</th><th scope="col">Estado do monitor</th><th scope="col">Último sinal (Brasília)</th><th scope="col">Último caminho confirmado</th><th scope="col">Último teste manual (Brasília)</th></tr>
+                </thead>
+                <tbody>
+                    <?php foreach (['principal' => 'Firebird principal', 'auxiliar' => 'Firebird auxiliar'] as $ladoIvb => $nomeIvb): ?>
+                        <?php
+                        $horaIvb = $recibosIvb[$ladoIvb]['hora'] ?? null;
+                        $monitorIvb = $estadosMonitorIvb[$ladoIvb] ?? [];
+                        $caminhoIvb = $monitorIvb['caminho'] ?? $recibosIvb[$ladoIvb]['caminho'] ?? null;
+                        ?>
+                        <tr data-monitor-lado="<?= $ladoIvb ?>">
+                            <th scope="row"><?= $textoParametroIvb($nomeIvb) ?></th>
+                            <td data-estado><?= $textoParametroIvb($rotulosMonitorIvb[$monitorIvb['estado'] ?? 'indisponivel']) ?></td>
+                            <td data-sinal><?= $textoParametroIvb($monitorIvb['recebido'] ?? 'Nenhum sinal') ?></td>
+                            <td data-caminho>
+                                <?php if ($caminhoIvb !== null): ?>
+                                    <code class="text-break"><?= $textoParametroIvb($caminhoIvb) ?></code>
+                                <?php else: ?>
+                                    <span class="text-muted">Não verificado</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if ($horaIvb !== null): ?>
+                                    <time datetime="<?= $textoParametroIvb($horaIvb->format(DATE_ATOM)) ?>"><?= $textoParametroIvb($horaIvb->setTimezone($fusoRecibosIvb)->format('d/m/Y H:i:s')) ?></time>
+                                <?php else: ?>
+                                    <span class="text-muted">Nenhum teste confirmado</span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+</section>
+<script src="ivb_monitor_painel.js" defer></script>
 <section aria-labelledby="parametros-ivb-titulo">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
         <h2 id="parametros-ivb-titulo" class="h5 mb-0">Parâmetros do IVB</h2>
@@ -187,12 +447,13 @@ require __DIR__ . '/../../layout/header.php';
         <div class="alert alert-danger" role="alert"><?= $textoParametroIvb($falhaConfigIvb ?: 'Corrija os parâmetros destacados. Nenhuma alteração foi salva.') ?></div>
     <?php endif; ?>
 
-    <div class="row g-4">
-        <div class="col-lg-6">
-            <form method="post" action="integracao_vendas.php#configuracao">
+    <div class="row gy-4">
+        <div class="col-12">
+            <form method="post" action="integracao_vendas.php?secao=configuracao">
             <input type="hidden" name="csrf_ivb_config" value="<?= $textoParametroIvb($_SESSION['ivb_config_csrf']) ?>">
-            <h3 class="h6 mb-3">Configuração do Armazém</h3>
+            <h3 class="h6 mb-3">Parâmetros da empresa</h3>
             <?php foreach ($parametrosIvb['ivb'] as $grupo => $parametros): ?>
+                <?php if ($grupo === 'Conexões') { continue; } ?>
                 <?php $abrirGrupo = $grupo === 'Empresas e vendas' || array_intersect(array_column($parametros, 0), array_keys($errosIvb)); ?>
                 <details class="border-bottom mb-2 pb-2"<?= $abrirGrupo ? ' open' : '' ?>>
                     <summary class="fw-semibold py-2"><?= $textoParametroIvb($grupo) ?></summary>
@@ -208,9 +469,18 @@ require __DIR__ . '/../../layout/header.php';
                                 $regras = ivbConfigRegras($tipo);
                                 $campo = 'ivb-config-' . $chave;
                                 $erro = $errosIvb[$chave] ?? '';
+                                $ajuda = $parametrosIvb['ajuda'][$chave] ?? '';
+                                $descricoes = [];
                                 $atributos = 'id="' . $campo . '" name="ivb[' . $chave . ']"';
                                 if ($erro !== '') {
-                                    $atributos .= ' aria-invalid="true" aria-describedby="' . $campo . '-erro"';
+                                    $atributos .= ' aria-invalid="true"';
+                                    $descricoes[] = $campo . '-erro';
+                                }
+                                if ($ajuda !== '') {
+                                    $descricoes[] = $campo . '-ajuda';
+                                }
+                                if ($descricoes) {
+                                    $atributos .= ' aria-describedby="' . implode(' ', $descricoes) . '"';
                                 }
                                 ?>
                                 <tr>
@@ -220,19 +490,27 @@ require __DIR__ . '/../../layout/header.php';
                                     </th>
                                     <td>
                                         <?php if ($tipo === 'sim_nao'): ?>
-                                            <select <?= $atributos ?> class="form-select form-select-sm<?= $erro ? ' is-invalid' : '' ?>">
+                                            <select <?= $atributos ?> class="form-select form-select-sm<?= $erro ? ' is-invalid' : ' border-secondary' ?>">
                                                 <option value="S"<?= $valor === 'S' ? ' selected' : '' ?>>Sim (S)</option>
                                                 <option value="N"<?= $valor === 'N' ? ' selected' : '' ?>>Não (N)</option>
                                             </select>
+                                        <?php elseif ($tipo === 'data'): ?>
+                                            <input <?= $atributos ?> type="date" required
+                                                   class="form-control form-control-sm<?= $erro ? ' is-invalid' : ' border-secondary' ?>"
+                                                   value="<?= $textoParametroIvb($valor) ?>">
                                         <?php else: ?>
                                             <input <?= $atributos ?> type="text" inputmode="<?= $regras['entrada'] ?>"
                                                    maxlength="<?= $regras['maximo'] ?>"<?= $regras['obrigatorio'] ? ' required' : '' ?>
                                                    <?php if ($regras['padrao'] !== null): ?>pattern="<?= $textoParametroIvb($regras['padrao']) ?>"<?php endif; ?>
-                                                   class="form-control form-control-sm<?= $erro ? ' is-invalid' : '' ?>"
+                                                   class="form-control form-control-sm<?= $erro ? ' is-invalid' : ' border-secondary' ?>"
                                                    value="<?= $textoParametroIvb($valor) ?>">
                                         <?php endif; ?>
                                         <?php if ($erro !== ''): ?>
                                             <div class="invalid-feedback" id="<?= $campo ?>-erro"><?= $textoParametroIvb($erro) ?></div>
+                                        <?php endif; ?>
+                                        <?php if ($ajuda !== ''): ?>
+                                            <div class="form-text text-danger"
+                                                 id="<?= $campo ?>-ajuda"><?= $textoParametroIvb($ajuda) ?></div>
                                         <?php endif; ?>
                                     </td>
                                 </tr>
@@ -244,9 +522,9 @@ require __DIR__ . '/../../layout/header.php';
             <button class="btn btn-primary mt-2" type="submit" name="salvar_config_ivb" value="1">Salvar parâmetros</button>
             </form>
         </div>
-        <div class="col-lg-6">
+        <section class="col-12" aria-labelledby="ivb-regras-gerais-titulo">
             <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-                <h3 class="h6 mb-0">Regras combinadas para o SuperDunga</h3>
+                <h3 class="h6 mb-0" id="ivb-regras-gerais-titulo">Regras gerais da integração</h3>
                 <span class="badge text-bg-warning">Não habilitadas</span>
             </div>
             <dl class="mb-0">
@@ -257,30 +535,8 @@ require __DIR__ . '/../../layout/header.php';
                     </div>
                 <?php endforeach; ?>
             </dl>
-        </div>
+        </section>
     </div>
 </section>
-</div>
-</div>
-
-<script src="integracao_vendas_previa.js?v=3" defer></script>
-<script>
-document.addEventListener('DOMContentLoaded', () => {
-    const abas = document.getElementById('ivb-abas');
-    const enderecos = new Map([
-        ['#configuracao', 'configuracao'], ['#cadastros', 'cadastros'],
-        ['#vendas', 'vendas'], ['#divergencias-ivb', 'vendas'],
-    ]);
-    function abrirAbaDaUrl() {
-        const aba = enderecos.get(window.location.hash);
-        if (aba) bootstrap.Tab.getOrCreateInstance(document.getElementById(`ivb-aba-${aba}`)).show();
-    }
-    abrirAbaDaUrl();
-    abas.addEventListener('shown.bs.tab', (evento) => {
-        const aba = evento.target.id.replace('ivb-aba-', '');
-        if (enderecos.get(window.location.hash) !== aba) history.replaceState(history.state, '', `#${aba}`);
-    });
-    window.addEventListener('hashchange', abrirAbaDaUrl);
-});
-</script>
+<?php endif; ?>
 <?php require __DIR__ . '/../../layout/footer.php'; ?>

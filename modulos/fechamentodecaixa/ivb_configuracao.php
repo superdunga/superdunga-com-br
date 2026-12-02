@@ -1,4 +1,24 @@
 <?php
+require_once __DIR__ . '/ivb_acesso.php';
+
+function ivbConfigDefinicao(int $empresa): array
+{
+    $definicao = require __DIR__ . '/ivb_parametros.php';
+    if ($empresa !== 1) {
+        $camposLocais = ['BancoOrigem', 'BancoDestino', 'EmpOrigem', 'EmpDestino', 'Usuario',
+            'TipoVenda', 'DataInicialVendas', 'TiposReceb'];
+        foreach ($definicao['ivb'] as &$grupo) {
+            foreach ($grupo as &$campo) {
+                if (in_array($campo[0], $camposLocais, true)) {
+                    $campo[2] = '';
+                }
+            }
+            unset($campo);
+        }
+        unset($grupo);
+    }
+    return $definicao;
+}
 
 function ivbConfigRegras(string $tipo): array
 {
@@ -13,6 +33,7 @@ function ivbConfigRegras(string $tipo): array
         'lista_recebimentos' => ['padrao' => '[0-9]{1,9}(?: *, *[0-9]{1,9})*',
             'maximo' => 255, 'obrigatorio' => false, 'entrada' => 'text'],
         'codigo_venda' => ['padrao' => '[A-Z0-9]{2}', 'maximo' => 2, 'obrigatorio' => true, 'entrada' => 'text'],
+        'data' => ['padrao' => '[0-9]{4}-[0-9]{2}-[0-9]{2}', 'maximo' => 10, 'obrigatorio' => true, 'entrada' => 'text'],
         'texto' => ['padrao' => null, 'maximo' => 512, 'obrigatorio' => true, 'entrada' => 'text'],
     ];
     if (!isset($regras[$tipo])) {
@@ -33,6 +54,10 @@ function ivbConfigValidar(array $grupos, array $entrada): array
                 && preg_match('/^(?:' . ($regras['padrao'] ?? '[^\x00-\x1f\x7f]+') . ')$/uD', $valor)
                 && (!isset($regras['minimo']) || ((int)$valor >= $regras['minimo'] && (int)$valor <= 2147483647))
             ));
+            if ($valido && $tipo === 'data') {
+                [$ano, $mes, $dia] = array_map('intval', explode('-', $valor));
+                $valido = checkdate($mes, $dia, $ano);
+            }
             if ($valido && $tipo === 'lista_recebimentos') {
                 $valor = str_replace(' ', '', $valor);
             }
@@ -70,7 +95,19 @@ function ivbConfigCarregar(PDO $pdo, int $empresaId): array
     return $dados;
 }
 
-function ivbConfigPrevia(array $grupos, array $salvos): array
+function ivbConfigValidarFormulario(int $empresa, array $grupos, array $entrada, array $salvos): array
+{
+    $conexoes = $grupos['Conexões'];
+    unset($grupos['Conexões']);
+    [$valores, $erros] = ivbConfigValidar($grupos, $entrada);
+    foreach ($conexoes as [$chave, , $padrao]) {
+        $esperado = ivbEmpresaEnv($empresa, 'IVB_' . strtoupper($chave));
+        $valores[$chave] = $salvos[$chave] ?? ($esperado !== false ? $esperado : $padrao);
+    }
+    return [$valores, $erros];
+}
+
+function ivbConfigPadroes(array $grupos): array
 {
     $padroes = [];
     foreach ($grupos as $parametros) {
@@ -78,14 +115,48 @@ function ivbConfigPrevia(array $grupos, array $salvos): array
             $padroes[$chave] = $valor;
         }
     }
+    return $padroes;
+}
+
+function ivbConfigHomologacao(array $grupos, array $salvos): array
+{
+    $padroes = ivbConfigPadroes($grupos);
+    [$config, $erros] = ivbConfigValidar($grupos, array_replace($padroes, $salvos));
+    if ($erros) {
+        throw new DomainException('Parâmetros salvos inválidos: ' . implode(', ', array_keys($erros)) . '.');
+    }
+    $aplicados = array_flip([
+        'TipoVenda', 'FiltroReceb', 'TiposReceb', 'SometeFinanceiroGerado', 'DataInicialVendas',
+        'ImportFuncionarios', 'ImportCaixaBanco', 'ImportTipoMovimetacao', 'IntegraAuto', 'TempoVerifica',
+        'ImportNTRevenda', 'ImportNTConsumo', 'ImportConhTransporte', 'FinancNotaCompra', 'VerificarFornecedor',
+        'DadosClienteNFCE', 'ManterNome', 'VerificarEstoque', 'SimplesNacional',
+    ]);
+    $naoAplicados = [];
+    foreach (array_diff_key($config, $aplicados, ['ClientePadrao' => true]) as $chave => $valor) {
+        if ($valor !== $padroes[$chave]) {
+            $naoAplicados[] = $chave;
+        }
+    }
+    if ($naoAplicados) {
+        throw new DomainException('A homologação ainda não aplica alterações em: ' . implode(', ', $naoAplicados) . '.');
+    }
+    return [
+        'formato' => 'superdunga-ivb-config-homologacao-v1',
+        'empresa' => 1,
+        'gravacao_producao' => false,
+        'parametros' => array_intersect_key($config, $aplicados),
+    ];
+}
+
+function ivbConfigPrevia(array $grupos, array $salvos, int $empresa = 1): array
+{
+    $padroes = ivbConfigPadroes($grupos);
     [$config, $erros] = ivbConfigValidar($grupos, array_replace($padroes, $salvos));
     if ($erros) {
         return [[], 'Os parâmetros salvos são inválidos. Confira a aba Configuração.'];
     }
-    foreach (['BancoOrigem', 'BancoDestino', 'EmpOrigem', 'EmpDestino'] as $chave) {
-        if ($config[$chave] !== $padroes[$chave]) {
-            return [[], 'A prévia só pode consultar os bancos e empresas homologados no agente do Armazém.'];
-        }
+    if (!ivbConfigConexoesConferem($empresa, $config, $padroes)) {
+        return [[], 'A configuração deve corresponder aos bancos e códigos cadastrados nos conectores da empresa.'];
     }
     if ($config['IntegraCadastros'] === 'N') {
         return [[], 'Cadastros desativados na configuração do IVB.'];
@@ -108,6 +179,18 @@ function ivbConfigPrevia(array $grupos, array $salvos): array
         }
     }
     return [$ignorar, ''];
+}
+
+function ivbConfigConexoesConferem(int $empresa, array $config, array $padroes): bool
+{
+    foreach (['BancoOrigem', 'BancoDestino', 'EmpOrigem', 'EmpDestino'] as $chave) {
+        $conexao = ivbEmpresaEnv($empresa, 'IVB_' . strtoupper($chave));
+        $esperado = $conexao === false && $empresa === 1 ? ($padroes[$chave] ?? null) : $conexao;
+        if (!is_string($esperado) || $esperado === '' || ($config[$chave] ?? null) !== $esperado) {
+            return false;
+        }
+    }
+    return true;
 }
 
 function ivbConfigSalvar(PDO $pdo, int $empresaId, int $usuarioId, array $valores): void

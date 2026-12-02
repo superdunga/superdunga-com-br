@@ -56,7 +56,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ");
 
     foreach ($modulosSalvar as $modulo) {
-        $ativo = in_array($modulo['codigo'], $selecionados, true) ? 'S' : 'N';
+        $ativo = moduloDisponivelNaEmpresa($modulo['codigo'], $empresaId)
+            && in_array($modulo['codigo'], $selecionados, true) ? 'S' : 'N';
         $stmt->execute([
             $empresaId,
             (int)$modulo['id'],
@@ -91,6 +92,7 @@ $modulos = $stmtModulos->fetchAll(PDO::FETCH_ASSOC);
 
 $modulosPorGrupo = [];
 foreach ($modulos as $modulo) {
+    $modulo['disponivel'] = moduloDisponivelNaEmpresa($modulo['codigo'], $empresaId);
     $modulosPorGrupo[$modulo['grupo']][] = $modulo;
 }
 
@@ -151,8 +153,8 @@ require __DIR__ . '/../../layout/header.php';
                                             name="modulos[]"
                                             value="<?= htmlspecialchars($modulo['codigo']) ?>"
                                             id="modulo-<?= (int)$modulo['id'] ?>"
-                                            <?= $modulo['liberado'] === 'S' ? 'checked' : '' ?>
-                                            <?= in_array($modulo['codigo'], ['empresas', 'empresas_modulos'], true) ? 'disabled' : '' ?>
+                                            <?= $modulo['disponivel'] && $modulo['liberado'] === 'S' ? 'checked' : '' ?>
+                                            <?= !$modulo['disponivel'] || in_array($modulo['codigo'], ['empresas', 'empresas_modulos'], true) ? 'disabled' : '' ?>
                                         >
                                         <label class="form-check-label w-100" for="modulo-<?= (int)$modulo['id'] ?>">
                                             <span class="fw-semibold"><?= htmlspecialchars($modulo['nome']) ?></span>

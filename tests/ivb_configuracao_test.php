@@ -2,7 +2,8 @@
 
 require __DIR__ . '/../modulos/fechamentodecaixa/ivb_configuracao.php';
 require __DIR__ . '/../modulos/fechamentodecaixa/ivb_previa_fila.php';
-$grupos = (require __DIR__ . '/../modulos/fechamentodecaixa/ivb_parametros_armazem.php')['ivb'];
+$definicao = require __DIR__ . '/../modulos/fechamentodecaixa/ivb_parametros_armazem.php';
+$grupos = $definicao['ivb'];
 $padroes = $tipos = [];
 foreach ($grupos as $parametros) {
     foreach ($parametros as [$chave, , $valor, $tipo]) {
@@ -18,16 +19,58 @@ function conferirIvb(bool $condicao, string $mensagem): void
     }
 }
 
+$ajuda = array_filter($definicao['ajuda'], static function (string $texto): bool { return trim($texto) !== ''; });
+conferirIvb(!array_diff_key($padroes, $ajuda) && !array_diff_key($ajuda, $padroes),
+    'Cada parametro do IVB deve ter uma explicacao e cada explicacao deve corresponder a um parametro.');
+$configHomologacao = ivbConfigHomologacao($grupos, [
+    'ImportFuncionarios' => 'S', 'DataInicialVendas' => '2026-12-01', 'FinancNotaCompra' => 'N',
+    'ClientePadrao' => '7', 'VerificarEstoque' => 'N', 'SimplesNacional' => 'S', 'senha' => 'nao exportar',
+]);
+conferirIvb($configHomologacao['empresa'] === 1 && $configHomologacao['gravacao_producao'] === false
+    && $configHomologacao['parametros']['ImportFuncionarios'] === 'S'
+    && $configHomologacao['parametros']['DataInicialVendas'] === '2026-12-01'
+    && $configHomologacao['parametros']['FinancNotaCompra'] === 'N'
+    && $configHomologacao['parametros']['VerificarEstoque'] === 'N'
+    && $configHomologacao['parametros']['SimplesNacional'] === 'S'
+    && !isset($configHomologacao['parametros']['ClientePadrao'])
+    && !isset($configHomologacao['parametros']['BancoOrigem']) && !isset($configHomologacao['parametros']['senha']),
+    'A homologacao so recebe os parametros aplicados, sem conexoes ou credenciais.');
+foreach (['ImportProduto' => 'N', 'BancoDestino' => 'outro:/estoque.fdb',
+    'ImportarVBStatusCancelado' => 'S', 'DataInicialVendas' => '2026-02-29'] as $chave => $valor) {
+    try {
+        ivbConfigHomologacao($grupos, [$chave => $valor]);
+        throw new RuntimeException('A homologacao nao deve ignorar configuracao invalida ou nao aplicada.');
+    } catch (DomainException $e) {
+        conferirIvb(strpos($e->getMessage(), $chave) !== false, 'Identificar parametro bloqueado.');
+    }
+}
+
 $camposDigitaveis = [
     'BancoOrigem' => 'texto', 'BancoDestino' => 'texto', 'EmpOrigem' => 'inteiro_positivo',
     'EmpDestino' => 'inteiro_positivo', 'Usuario' => 'inteiro_positivo', 'TipoVenda' => 'codigo_venda',
+    'DataInicialVendas' => 'data',
     'TiposReceb' => 'lista_recebimentos', 'ClientePadrao' => 'inteiro_opcional',
     'Cadastromodificados_A_dias' => 'inteiro_nao_negativo', 'TempoVerifica' => 'inteiro_positivo',
 ];
 conferirIvb(array_filter($tipos, static function (string $tipo): bool { return $tipo !== 'sim_nao'; }) === $camposDigitaveis,
     'Distinguir todos os campos digitaveis das chaves S/N.');
+[$configComData, $errosData] = ivbConfigValidar($grupos, array_replace($padroes, ['DataInicialVendas' => '2028-02-29']));
+conferirIvb(!$errosData && $configComData['DataInicialVendas'] === '2028-02-29', 'Aceitar data inicial valida.');
+foreach (['', '2026-02-29', '30/11/2026', '0000-01-01'] as $dataInvalida) {
+    [, $errosData] = ivbConfigValidar($grupos, array_replace($padroes, ['DataInicialVendas' => $dataInvalida]));
+    conferirIvb(isset($errosData['DataInicialVendas']), 'Recusar data inicial invalida.');
+}
+conferirIvb(ivbConfigPrevia($grupos, ['DataInicialVendas' => '2028-02-29']) === ivbConfigPrevia($grupos, []),
+    'A data inicial de vendas nao interfere na previa dos cadastros.');
 [$valores, $erros] = ivbConfigValidar($grupos, $padroes + ['Chave' => 'ignorar', 'senha' => 'ignorar']);
 conferirIvb($valores === $padroes && !$erros, 'Aceitar o config original sem campos extras.');
+[$valoresFormulario, $errosFormulario] = ivbConfigValidarFormulario(1, $grupos,
+    array_replace($padroes, ['BancoOrigem' => 'tentativa-de-troca', 'BancoDestino' => 'tentativa-de-troca']),
+    ['BancoDestino' => $padroes['BancoDestino']]);
+conferirIvb(!$errosFormulario && $valoresFormulario === array_replace(
+    array_diff_key($padroes, array_flip(['BancoOrigem', 'BancoDestino'])),
+    array_intersect_key($padroes, array_flip(['BancoOrigem', 'BancoDestino']))
+), 'O formulario nao altera os enderecos dos conectores.');
 foreach (array_keys($tipos, 'sim_nao', true) as $chave) {
     foreach (['S', 'N'] as $opcao) {
         [, $erros] = ivbConfigValidar($grupos, array_replace($padroes, [$chave => $opcao]));

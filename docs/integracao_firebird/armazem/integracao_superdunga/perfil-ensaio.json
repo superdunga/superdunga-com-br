@@ -1,0 +1,25 @@
+{
+  "empresa": 1,
+  "gravacao_producao": false,
+  "parametros": {
+    "DataInicialVendas": "2026-11-30",
+    "IntegraAuto": "N",
+    "TipoVenda": "VE",
+    "FiltroReceb": "S",
+    "TiposReceb": "2,3,12",
+    "SometeFinanceiroGerado": "S",
+    "ImportarVBStatusCancelado": "N",
+    "VerificarEstoque": "S",
+    "ManterNome": "S",
+    "DadosClienteNFCE": "S",
+    "SimplesNacional": "N",
+    "ImportNTRevenda": "S",
+    "ImportNTConsumo": "S",
+    "ImportConhTransporte": "S",
+    "FinancNotaCompra": "S",
+    "VerificarFornecedor": "S",
+    "ImportFuncionarios": "N",
+    "ImportCaixaBanco": "N",
+    "ImportTipoMovimetacao": "N"
+  }
+}

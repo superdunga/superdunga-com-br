@@ -133,6 +133,42 @@ function percentualMetaVendas(?float $valor): string
     return number_format($valor, 1, ',', '.') . '%';
 }
 
+function clonarDistribuicaoMetaVendas(PDO $pdo, int $empresaId, string $mesOrigem, string $mesDestino): int
+{
+    $stmtOrigem = $pdo->prepare("
+        SELECT dia_semana, trabalha, valor_meta_dia
+        FROM fechamento_metas_vendas_dias
+        WHERE empresa_id = ? AND mes = ?
+        ORDER BY dia_semana
+    ");
+    $stmtOrigem->execute([$empresaId, $mesOrigem]);
+    $diasOrigem = $stmtOrigem->fetchAll(PDO::FETCH_ASSOC);
+    if (count($diasOrigem) !== 7) {
+        return 0;
+    }
+
+    $stmtDestino = $pdo->prepare("
+        INSERT INTO fechamento_metas_vendas_dias
+            (empresa_id, mes, dia_semana, trabalha, valor_meta_dia, atualizado_em)
+        VALUES (?, ?, ?, ?, ?, NOW())
+        ON DUPLICATE KEY UPDATE
+            trabalha = VALUES(trabalha),
+            valor_meta_dia = VALUES(valor_meta_dia),
+            atualizado_em = NOW()
+    ");
+    foreach ($diasOrigem as $diaOrigem) {
+        $stmtDestino->execute([
+            $empresaId,
+            $mesDestino,
+            (int)$diaOrigem['dia_semana'],
+            ($diaOrigem['trabalha'] ?? 'N') === 'S' ? 'S' : 'N',
+            (float)$diaOrigem['valor_meta_dia'],
+        ]);
+    }
+
+    return count($diasOrigem);
+}
+
 function numeroMetaVendas(int $valor): string
 {
     return number_format($valor, 0, ',', '.');
@@ -424,6 +460,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'salvar_
     $stmtMetaSalvar->execute([$empresaId, $mesAtual, $valorMeta]);
     header('Location: metas_vendas.php?' . $queryFiltro . '&meta=ok');
     exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'clonar_distribuicao_meta') {
+    $pdo_master->beginTransaction();
+    try {
+        $diasClonados = clonarDistribuicaoMetaVendas($pdo_master, $empresaId, $mesAnterior, $mesAtual);
+        if ($diasClonados !== 7) {
+            $pdo_master->rollBack();
+            header('Location: metas_vendas.php?' . $queryFiltro . '&clone=sem_dados');
+            exit;
+        }
+        $pdo_master->commit();
+        header('Location: metas_vendas.php?' . $queryFiltro . '&clone=ok');
+        exit;
+    } catch (Throwable $e) {
+        if ($pdo_master->inTransaction()) {
+            $pdo_master->rollBack();
+        }
+        header('Location: metas_vendas.php?' . $queryFiltro . '&clone=erro');
+        exit;
+    }
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'salvar_distribuicao_meta') {
@@ -869,6 +926,19 @@ if ($modoPdfMetaVendas) {
             <?php if (($_GET['distribuicao'] ?? '') === 'ok'): ?>
                 <div class="alert alert-success py-2">Distribuicao diaria da meta salva.</div>
             <?php endif; ?>
+            <?php if (($_GET['clone'] ?? '') === 'ok'): ?>
+                <div class="alert alert-success py-2">Distribuicao de <?= date('m/Y', strtotime($inicioMesAnterior)) ?> clonada para <?= date('m/Y', strtotime($inicioMesAtual)) ?>.</div>
+            <?php elseif (($_GET['clone'] ?? '') === 'sem_dados'): ?>
+                <div class="alert alert-warning py-2">O mes anterior nao possui os sete dias configurados para clonagem.</div>
+            <?php elseif (($_GET['clone'] ?? '') === 'erro'): ?>
+                <div class="alert alert-danger py-2">Nao foi possivel clonar a distribuicao do mes anterior.</div>
+            <?php endif; ?>
+
+            <?php if (!$modoPdfMetaVendas): ?>
+                <form method="post" action="metas_vendas.php?<?= htmlspecialchars($queryFiltro) ?>" id="form-clonar-distribuicao" class="d-none">
+                    <input type="hidden" name="acao" value="clonar_distribuicao_meta">
+                </form>
+            <?php endif; ?>
 
             <form method="post" action="metas_vendas.php?<?= htmlspecialchars($queryFiltro) ?>" class="border rounded-2 mb-3" id="form-distribuicao-meta">
                 <input type="hidden" name="acao" value="salvar_distribuicao_meta">
@@ -877,7 +947,15 @@ if ($modoPdfMetaVendas) {
                         <h3 class="h6 fw-bold mb-1">Distribuicao da meta por dia da semana</h3>
                         <div class="small text-muted">Defina a meta de um dia; o sistema multiplica pelas ocorrencias desse dia em <?= date('m/Y', strtotime($inicioMesAtual)) ?>.</div>
                     </div>
-                    <div class="d-flex flex-wrap gap-3">
+                    <div class="d-flex flex-wrap gap-3 align-items-center">
+                        <?php if (!$modoPdfMetaVendas): ?>
+                            <button
+                                type="submit"
+                                form="form-clonar-distribuicao"
+                                class="btn btn-outline-primary btn-sm"
+                                onclick="return confirm('Substituir a distribuicao de <?= date('m/Y', strtotime($inicioMesAtual)) ?> pelos valores e dias trabalhados de <?= date('m/Y', strtotime($inicioMesAnterior)) ?>?');"
+                            >Clonar mes anterior</button>
+                        <?php endif; ?>
                         <div class="form-check form-switch">
                             <input class="form-check-input js-dia-trabalhado" type="checkbox" role="switch" name="trabalha_sabado" id="trabalha_sabado" data-dia="6" <?= $distribuicaoMeta[6]['trabalha'] === 'S' ? 'checked' : '' ?>>
                             <label class="form-check-label" for="trabalha_sabado">Trabalha aos sabados</label>

@@ -13,7 +13,7 @@ garantirTabelasModulos($pdo_master);
 $usuarioId = (int)($_GET['usuario_id'] ?? $_POST['usuario_id'] ?? 0);
 
 $stmtUsuarios = $pdo_master->query("
-    SELECT u.id, u.nome, u.login, u.nivel, u.status, e.nome_fantasia
+    SELECT u.id, u.nome, u.login, u.nivel, u.status, u.empresa_id, e.nome_fantasia
     FROM usuarios u
     JOIN empresas e ON e.id = u.empresa_id
     ORDER BY e.nome_fantasia, u.nome
@@ -59,7 +59,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $usuarioSelecionado['nivel'] !== 'M
     ");
 
     foreach ($modulosSalvar as $modulo) {
-        $ativo = in_array($modulo['codigo'], $selecionados, true) ? 'S' : 'N';
+        $ativo = moduloAceitaPerfil($modulo['codigo'], $usuarioSelecionado['nivel'])
+            && moduloDisponivelNaEmpresa($modulo['codigo'], (int)$usuarioSelecionado['empresa_id'])
+            && in_array($modulo['codigo'], $selecionados, true) ? 'S' : 'N';
         $stmt->execute([
             $usuarioId,
             (int)$modulo['id'],
@@ -74,30 +76,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $usuarioSelecionado['nivel'] !== 'M
 
 $usuarioConfigurado = usuarioTemConfiguracaoModulos($pdo_master, $usuarioId);
 
-$stmtModulos = $pdo_master->prepare("
-    SELECT
-        sm.id,
-        sm.codigo,
-        sm.grupo,
-        sm.nome,
-        sm.url,
-        COALESCE(um.ativo, 'S') AS liberado_usuario,
-        COALESCE(pm.ativo, 'S') AS liberado_perfil
-    FROM sistema_modulos sm
-    LEFT JOIN usuario_modulos um
-        ON um.modulo_id = sm.id
-       AND um.usuario_id = ?
-    LEFT JOIN perfil_modulos pm
-        ON pm.modulo_id = sm.id
-       AND pm.perfil = ?
-    WHERE sm.ativo = 'S'
-    ORDER BY sm.grupo, sm.ordem, sm.nome
+$stmtModulos = $pdo_master->query("
+    SELECT id, codigo, grupo, nome, url
+    FROM sistema_modulos WHERE ativo = 'S'
+    ORDER BY grupo, ordem, nome
 ");
-$stmtModulos->execute([$usuarioId, $usuarioSelecionado['nivel']]);
 $modulos = $stmtModulos->fetchAll(PDO::FETCH_ASSOC);
 
 $modulosPorGrupo = [];
 foreach ($modulos as $modulo) {
+    $codigo = $modulo['codigo'];
+    $perfil = $usuarioSelecionado['nivel'];
+    $elegivel = moduloAceitaPerfil($codigo, $perfil) && moduloDisponivelNaEmpresa($codigo, (int)$usuarioSelecionado['empresa_id']);
+    $modulo['editavel'] = $perfil !== 'MASTER' && $elegivel;
+    $modulo['marcado'] = $elegivel && ($perfil === 'MASTER' || (moduloUsuarioPermitido($pdo_master, $usuarioId, $codigo)
+        ?? moduloPerfilPermitido($pdo_master, $perfil, $codigo)));
     $modulosPorGrupo[$modulo['grupo']][] = $modulo;
 }
 
@@ -168,7 +161,6 @@ require __DIR__ . '/../../layout/header.php';
                             </div>
                             <div class="card-body">
                                 <?php foreach ($lista as $modulo): ?>
-                                    <?php $marcado = $usuarioConfigurado ? $modulo['liberado_usuario'] === 'S' : $modulo['liberado_perfil'] === 'S'; ?>
                                     <div class="form-check border-bottom py-2">
                                         <input
                                             class="form-check-input modulo-item-check"
@@ -177,8 +169,8 @@ require __DIR__ . '/../../layout/header.php';
                                             value="<?= htmlspecialchars($modulo['codigo']) ?>"
                                             id="modulo-usuario-<?= (int)$modulo['id'] ?>"
                                             data-grupo="<?= htmlspecialchars($grupoId) ?>"
-                                            <?= $marcado ? 'checked' : '' ?>
-                                            <?= $usuarioSelecionado['nivel'] === 'MASTER' ? 'disabled' : '' ?>
+                                            <?= $modulo['marcado'] ? 'checked' : '' ?>
+                                            <?= !$modulo['editavel'] ? 'disabled' : '' ?>
                                         >
                                         <label class="form-check-label w-100" for="modulo-usuario-<?= (int)$modulo['id'] ?>">
                                             <span class="fw-semibold"><?= htmlspecialchars($modulo['nome']) ?></span>

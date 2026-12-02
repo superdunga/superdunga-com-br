@@ -1,0 +1,108 @@
+from contextlib import closing
+import hashlib
+import unittest
+
+from controle_producao_ivb import serializar
+from gravar_cadastros_producao_ivb import contratos, contratos_config, executor_cadastros, identidade, permissoes, role_cadastro, view
+from homologar_cadastros_ivb import criar_copias
+from plano_cadastros_manual_ivb import dados_para_agente, preparar
+import test_carga_ivb_esquema_armazem as fixture
+
+
+class GravacaoRestritaTest(unittest.TestCase):
+    @unittest.skipUnless(fixture.DLL and fixture.MODELO and fixture.JAR,
+                         'Requer Firebird local e modelo temporario de homologacao.')
+    def test_contas_restritas_gravam_so_empresa_1_e_principal_so_marca(self):
+        self.conferir_escopo(1, 1, 1)
+
+    @unittest.skipUnless(fixture.DLL and fixture.MODELO and fixture.JAR,
+                         'Requer Firebird local e modelo temporario de homologacao.')
+    def test_empresa_5_mapeia_codigos_firebird_distintos(self):
+        self.conferir_escopo(5, 3, 4)
+
+    def conferir_escopo(self, empresa, codigo_origem, codigo_destino):
+        fixture.CargaIvbEsquemaArmazemTest.setUpClass()
+        teste = fixture.CargaIvbEsquemaArmazemTest()
+        escopo = contratos(teste.mapa, ('EST004',))
+        usuarios = {'principal': 'SD_TESTE_MARCA', 'auxiliar': 'SD_TESTE_GRAVA'}
+        codigos = {'principal': codigo_origem, 'auxiliar': codigo_destino}
+        config = {'ImportProduto': 'S', 'EmpOrigem': codigo_origem, 'EmpDestino': codigo_destino}
+        codigo = '000003'
+        with criar_copias(teste.modelo) as pasta:
+            def conexao(lado, restrita=False):
+                return teste.fdb.connect(dsn=str(pasta / f'{lado}.fdb'), charset='UTF8',
+                                         user=usuarios[lado] if restrita else 'SYSDBA',
+                                         role=role_cadastro(lado, empresa) if restrita else None)
+
+            ids = {}
+            stamp = None
+            for lado in usuarios:
+                fb = codigos[lado]
+                with closing(conexao(lado)) as con, closing(con.cursor()) as cur:
+                    for id_banco, descricao in ((fb, 'PRINCIPAL' if lado == 'principal' else 'ANTIGO'), (2, 'INTOCADO')):
+                        cur.execute("""INSERT INTO EST004 (EMPRESA, CODPRODUTO, DESCPRODUTO, REGIMPORT)
+                                    VALUES (?, ?, ?, 'N')""", (id_banco, codigo, descricao))
+                    cur.execute("""UPDATE EST004 SET PVENDA1=9, PVENDA3=?, PRECOCUSTO=?
+                                WHERE EMPRESA=? AND CODPRODUTO=?""",
+                                (8 if lado == 'principal' else 5, 4 if lado == 'principal' else 2, fb, codigo))
+                    for comando in permissoes(lado, escopo, empresa=empresa, codigo_firebird=fb):
+                        cur.execute(comando)
+                    cur.execute(f'GRANT {role_cadastro(lado, empresa)} TO USER {usuarios[lado]}')
+                    con.commit()
+                    ids[lado] = identidade(cur, lado, str(pasta / f'{lado}.fdb'))
+                    if lado == 'principal':
+                        stamp = cur.execute('SELECT REGSTAMP FROM EST004 WHERE EMPRESA = ?', (fb,)).fetchone()[0]
+                acesso = view(lado, 'EST004', empresa)
+                proibidos = ['SELECT * FROM EST004', f'DELETE FROM {acesso} WHERE EMPRESA = 1',
+                             f"UPDATE {acesso} SET CODPRODUTO = '000882'"]
+                proibidos += ([f"UPDATE {acesso} SET EMPRESA = 2",
+                               f"INSERT INTO {acesso} (EMPRESA, CODPRODUTO) VALUES (2, '000882')"]
+                              if lado == 'auxiliar' else [f"UPDATE {acesso} SET DESCPRODUTO = 'PROIBIDO'",
+                                                         f'INSERT INTO {acesso} (EMPRESA) VALUES (1)'])
+                for sql in proibidos:
+                    with closing(conexao(lado, True)) as con, closing(con.cursor()) as cur:
+                        with self.assertRaises(teste.fdb.DatabaseError, msg=sql):
+                            cur.execute(sql)
+                        con.rollback()
+                with closing(conexao(lado, True)) as con, closing(con.cursor()) as cur:
+                    cur.execute(f'SELECT COUNT(*) FROM {acesso} WHERE EMPRESA = 2')
+                    self.assertEqual((0,), cur.fetchone())
+
+            def gravar(lado, plano, **pedido):
+                agente = executor_cadastros(lambda: conexao(lado, True), lado, usuario=usuarios[lado],
+                                            caminho=str(pasta / f'{lado}.fdb'), identidade_esperada=ids[lado],
+                                            contrato=escopo, empresa=empresa, origem=codigo_origem, destino=codigo_destino)
+                return agente({'lado': lado, 'fase': 'cadastros', 'empresa': empresa, **pedido}, serializar([plano]).encode())
+
+            with closing(conexao('principal')) as con:
+                pacote = preparar(con, teste.mapa, config, empresa=empresa)
+                plano, = pacote['operacoes']
+                self.assertEqual(serializar([plano]).encode(), dados_para_agente(pacote, empresa=empresa))
+                self.assertEqual([], preparar(con, teste.mapa, {**config, 'ImportProduto': 'N'}, empresa=empresa)['operacoes'])
+            self.assertEqual({}, contratos_config(teste.mapa, {'ImportProduto': 'N'}))
+            self.assertIn('EST004', contratos_config(teste.mapa, {'ImportProduto': 'S'}))
+            self.assertIn('PVENDA1', plano['campos'])
+            self.assertEqual(stamp.isoformat(sep=' '), plano['regstamp_origem'])
+            parcial = {**plano, 'campos': {'DESCPRODUTO': 'PRINCIPAL'}}
+            with self.assertRaises(ValueError):
+                gravar('auxiliar', parcial)
+            with self.assertRaises(ValueError):
+                gravar('principal', plano, prova_auxiliar='0' * 64)
+            desatualizado = {**plano, 'regstamp_origem': '2000-01-01 00:00:00'}
+            hash_antigo = hashlib.sha256(serializar([desatualizado]).encode()).hexdigest()
+            with self.assertRaises(RuntimeError):
+                gravar('principal', desatualizado, prova_auxiliar=hash_antigo)
+            prova = gravar('auxiliar', plano)
+            self.assertEqual(prova, gravar('principal', plano, prova_auxiliar=prova))
+            self.assertEqual(prova, gravar('auxiliar', plano))
+            self.assertEqual(['PRINCIPAL', 'INTOCADO'], teste.estado(pasta, 'auxiliar', [
+                f"SELECT DESCPRODUTO FROM EST004 WHERE EMPRESA = {e} AND CODPRODUTO = '{codigo}'" for e in (codigo_destino, 2)]))
+            self.assertEqual([8, 4], teste.estado(pasta, 'auxiliar', [
+                f"SELECT {campo} FROM EST004 WHERE EMPRESA={codigo_destino} AND CODPRODUTO='{codigo}'"
+                for campo in ('PVENDA3', 'PRECOCUSTO')]))
+            self.assertEqual(['S', 'N'], teste.estado(pasta, 'principal', [
+                f"SELECT REGIMPORT FROM EST004 WHERE EMPRESA = {e} AND CODPRODUTO = '{codigo}'" for e in (codigo_origem, 2)]))
+
+
+if __name__ == '__main__':
+    unittest.main()

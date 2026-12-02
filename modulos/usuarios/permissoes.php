@@ -40,7 +40,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $perfilSelecionado !== 'MASTER') {
     ");
 
     foreach ($modulosSalvar as $modulo) {
-        $ativo = in_array($modulo['codigo'], $selecionados, true) ? 'S' : 'N';
+        $ativo = moduloAceitaPerfil($modulo['codigo'], $perfilSelecionado)
+            && in_array($modulo['codigo'], $selecionados, true) ? 'S' : 'N';
         $stmt->execute([
             $perfilSelecionado,
             (int)$modulo['id'],
@@ -55,26 +56,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $perfilSelecionado !== 'MASTER') {
 
 $perfilConfigurado = perfilTemConfiguracaoModulos($pdo_master, $perfilSelecionado);
 
-$stmtModulos = $pdo_master->prepare("
-    SELECT
-        sm.id,
-        sm.codigo,
-        sm.grupo,
-        sm.nome,
-        sm.url,
-        COALESCE(pm.ativo, 'S') AS liberado
-    FROM sistema_modulos sm
-    LEFT JOIN perfil_modulos pm
-        ON pm.modulo_id = sm.id
-       AND pm.perfil = ?
-    WHERE sm.ativo = 'S'
-    ORDER BY sm.grupo, sm.ordem, sm.nome
+$stmtModulos = $pdo_master->query("
+    SELECT id, codigo, grupo, nome, url
+    FROM sistema_modulos WHERE ativo = 'S'
+    ORDER BY grupo, ordem, nome
 ");
-$stmtModulos->execute([$perfilSelecionado]);
 $modulos = $stmtModulos->fetchAll(PDO::FETCH_ASSOC);
 
 $modulosPorGrupo = [];
 foreach ($modulos as $modulo) {
+    $modulo['marcado'] = moduloPerfilPermitido($pdo_master, $perfilSelecionado, $modulo['codigo']);
+    $modulo['editavel'] = $perfilSelecionado !== 'MASTER' && moduloAceitaPerfil($modulo['codigo'], $perfilSelecionado);
     $modulosPorGrupo[$modulo['grupo']][] = $modulo;
 }
 
@@ -117,7 +109,7 @@ require __DIR__ . '/../../layout/header.php';
                 <?php if ($perfilConfigurado): ?>
                     Este perfil possui configuracao salva. Os menus vao mostrar somente os modulos marcados.
                 <?php else: ?>
-                    Este perfil ainda nao possui configuracao salva. Por seguranca, todos os modulos continuam visiveis ate voce salvar.
+                    Este perfil usa as permissões padrão. Módulos novos ficam desmarcados até serem liberados.
                 <?php endif; ?>
             </div>
         <?php endif; ?>
@@ -153,8 +145,8 @@ require __DIR__ . '/../../layout/header.php';
                                             value="<?= htmlspecialchars($modulo['codigo']) ?>"
                                             id="modulo-perfil-<?= (int)$modulo['id'] ?>"
                                             data-grupo="<?= htmlspecialchars($grupoId) ?>"
-                                            <?= $modulo['liberado'] === 'S' ? 'checked' : '' ?>
-                                            <?= $perfilSelecionado === 'MASTER' ? 'disabled' : '' ?>
+                                            <?= $modulo['marcado'] ? 'checked' : '' ?>
+                                            <?= !$modulo['editavel'] ? 'disabled' : '' ?>
                                         >
                                         <label class="form-check-label w-100" for="modulo-perfil-<?= (int)$modulo['id'] ?>">
                                             <span class="fw-semibold"><?= htmlspecialchars($modulo['nome']) ?></span>

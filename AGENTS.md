@@ -1,5 +1,11 @@
 # SuperDunga deployment
 
+## Define profile permissions before building a module
+
+For every new SuperDunga module or access card, first define which profiles are eligible to view it and execute each action. Ask if eligibility is unspecified. Register it in the current catalog in `sistemaModulosPadrao()` in `config/modulos.php`, never in the frozen legacy list. It must appear in the profile and individual user permission screens, initially denied to every profile and user except Master, including profiles/users without saved settings. Eligibility is not a grant: even an eligible operator needs an explicit profile or individual grant. Do not grant access during installation or reset existing grants when adding an item.
+
+Enforce the same rules on menu cards, direct page access, and server-side actions. Individual grants must not override a Master-only restriction or enable the module for a company where it is disabled.
+
 ## PHP runtime
 
 The production domain `superdunga.com.br` uses cPanel handler `ea-php72` (PHP 7.2), as configured in `/superdunga.com.br/.htaccess`. There is no overriding `.htaccess` in `modulos/` or `modulos/desconto_cheques/`. Keep project PHP code compatible with PHP 7.2. In particular, do not use arrow functions (`fn`), typed properties, nullsafe operators, `match`, or PHP 8-only helpers such as `str_contains`. Local XAMPP uses PHP 8.2, so `php -l` locally is not sufficient to establish production compatibility. Check new syntax and functions against PHP 7.2 before FTP deployment.
@@ -9,6 +15,8 @@ For this local project, FTP connection settings already exist in `C:\Projetos\do
 After committing and pushing only the intended files, publish them with `scripts/publish-ftp.ps1 -Files @('relative/path.php')` from the repository root. The helper reads the existing local settings, uploads to `/superdunga.com.br`, and verifies each remote file against the local SHA-256 hash. Do not edit project files directly in cPanel.
 
 ## Repository and production parity
+
+When the user says "commit push FTP" (including "FTPS" or "FPT"), update the entire SuperDunga project by default, not only the last feature. Review all staged, unstaged and untracked project source, reconcile any server-only changes, test, commit, push, publish all deployable changes and verify remote contents. Narrow the scope only if the user explicitly says "somente" or otherwise names a limit. Keep tests, documentation and installation tools versioned but outside the public web root. Never publish credentials, private operational configuration, customer data, generated files or backups. Deploying code is not authorization to run production jobs or change database records.
 
 The deployable source in `origin/master` must always match the files published on the production site. Treat commit, push, FTP upload, and remote hash verification as one deployment operation; do not leave a production fix only on FTP or a deployable fix only in the local working tree. Server-side integration scripts that are installed manually must also be committed and pushed in the matching project path after validation.
 

@@ -262,6 +262,40 @@ $stmt = $pdo_master->prepare("
 $stmt->execute($params);
 $registros = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+$financeiroPorCp = [];
+$cpcontadoresLista = array_values(array_unique(array_filter(array_map(static function (array $registro): int {
+    return (int)($registro['CPCONTADOR'] ?? 0);
+}, $registros))));
+
+if (!empty($cpcontadoresLista) && !in_array($exportar, ['excel', 'pdf'], true)) {
+    $placeholdersCp = implode(',', array_fill(0, count($cpcontadoresLista), '?'));
+    $stmtFinanceiroCp = $pdo_master->prepare("
+        SELECT
+            b.NUMDOCORIGEM AS cpcontador,
+            b.MOVCONTADOR,
+            b.DTMOV,
+            b.CBCONTADOR,
+            COALESCE(NULLIF(c.DESCABREV, ''), NULLIF(c.TITULAR, ''), CONCAT('Conta ', b.CBCONTADOR)) AS conta_nome,
+            c.NUMERO AS conta_numero
+        FROM armazem_bnc001 b
+        LEFT JOIN armazem_bnc002 c
+            ON c.EMPRESA = b.EMPRESA
+           AND c.CBCONTADOR = b.CBCONTADOR
+        WHERE b.EMPRESA = ?
+          AND b.TIPODOCORIGEM = 'CP001'
+          AND b.NUMDOCORIGEM IN ($placeholdersCp)
+          AND COALESCE(b.deletado, 'N') <> 'S'
+        ORDER BY b.NUMDOCORIGEM, b.DTMOV DESC, b.MOVCONTADOR DESC
+    ");
+    $stmtFinanceiroCp->execute(array_merge([$empresaId], array_map('strval', $cpcontadoresLista)));
+    foreach ($stmtFinanceiroCp->fetchAll(PDO::FETCH_ASSOC) as $financeiroCp) {
+        $cpcontadorFinanceiro = (int)$financeiroCp['cpcontador'];
+        if (!isset($financeiroPorCp[$cpcontadorFinanceiro])) {
+            $financeiroPorCp[$cpcontadorFinanceiro] = $financeiroCp;
+        }
+    }
+}
+
 $itensPorCompra = [];
 $comprasResumo = [];
 $comprasIds = array_values(array_unique(array_filter(array_map(static function (array $registro): int {
@@ -916,6 +950,7 @@ require '../../layout/header.php';
                         <th class="text-end col-money">Restante</th>
                         <th class="col-date">Venc.</th>
                         <th class="col-date">Pgto.</th>
+                        <th class="text-center col-action">Fin.</th>
                         <th class="text-center col-action">Itens</th>
                         <th class="col-action">Verif.</th>
                     </tr>
@@ -927,6 +962,7 @@ require '../../layout/header.php';
                             $itensCompra = $compraOrigem > 0 ? ($itensPorCompra[$compraOrigem] ?? []) : [];
                             $compraResumo = $compraOrigem > 0 ? ($comprasResumo[$compraOrigem] ?? []) : [];
                             $collapseItensId = 'itens-cp-' . (int)$registro['CPCONTADOR'];
+                            $financeiroCp = $financeiroPorCp[(int)$registro['CPCONTADOR']] ?? [];
                         ?>
                         <tr>
                             <td data-label="Sel." class="text-center col-check">
@@ -954,6 +990,25 @@ require '../../layout/header.php';
                             <td data-label="Restante" class="text-end col-money"><?= moedaContasPagar($registro['VLRRESTANTE']) ?></td>
                             <td data-label="Venc." class="col-date"><?= dataContasPagar($registro['DTVENC']) ?></td>
                             <td data-label="Pgto." class="col-date"><?= dataContasPagar($registro['DTPAGTO']) ?></td>
+                            <td data-label="Financeiro" class="text-center col-action">
+                                <?php if (!empty($registro['DTPAGTO']) || !empty($financeiroCp)): ?>
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm btn-outline-success js-financeiro-cp"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#modalFinanceiroCp"
+                                        data-cpcontador="<?= (int)$registro['CPCONTADOR'] ?>"
+                                        data-pagamento="<?= htmlspecialchars(dataContasPagar($registro['DTPAGTO'])) ?>"
+                                        data-conta-codigo="<?= htmlspecialchars((string)($financeiroCp['CBCONTADOR'] ?? '')) ?>"
+                                        data-conta-nome="<?= htmlspecialchars((string)($financeiroCp['conta_nome'] ?? '')) ?>"
+                                        data-conta-numero="<?= htmlspecialchars((string)($financeiroCp['conta_numero'] ?? '')) ?>"
+                                        title="Ver dados financeiros do pagamento"
+                                        aria-label="Ver dados financeiros do pagamento do CP <?= (int)$registro['CPCONTADOR'] ?>"
+                                    >🔍</button>
+                                <?php else: ?>
+                                    <span class="text-muted">-</span>
+                                <?php endif; ?>
+                            </td>
                             <td data-label="Itens" class="text-center col-action">
                                 <button
                                     type="button"
@@ -976,7 +1031,7 @@ require '../../layout/header.php';
                             </td>
                         </tr>
                         <tr class="collapse bg-light" id="<?= $collapseItensId ?>">
-                            <td colspan="15">
+                            <td colspan="16">
                                 <?php if (empty($itensCompra)): ?>
                                     <div class="text-muted small py-2">
                                         Nenhum item encontrado para a compra <?= htmlspecialchars((string)$compraOrigem) ?>.
@@ -1031,7 +1086,7 @@ require '../../layout/header.php';
                     <?php endforeach; ?>
                     <?php if (empty($registros)): ?>
                         <tr>
-                            <td colspan="15" class="text-center text-muted py-4">Nenhum titulo encontrado com os filtros informados.</td>
+                            <td colspan="16" class="text-center text-muted py-4">Nenhum titulo encontrado com os filtros informados.</td>
                         </tr>
                     <?php endif; ?>
                 </tbody>
@@ -1045,6 +1100,28 @@ require '../../layout/header.php';
     </div>
 </section>
 
+<div class="modal fade" id="modalFinanceiroCp" tabindex="-1" aria-labelledby="modalFinanceiroCpTitulo" aria-hidden="true">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-6" id="modalFinanceiroCpTitulo">Financeiro do CP</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <dl class="mb-0">
+                    <dt class="small text-muted">Data de pagamento</dt>
+                    <dd class="fw-semibold" id="financeiroCpPagamento">Nao informado</dd>
+                    <dt class="small text-muted mt-3">Conta pagadora</dt>
+                    <dd class="fw-semibold mb-0" id="financeiroCpConta">Nao informada</dd>
+                </dl>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Fechar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <form method="POST" id="formVerificarLote" class="d-none">
     <input type="hidden" name="acao" value="verificar_lote">
 </form>
@@ -1057,6 +1134,32 @@ document.addEventListener('DOMContentLoaded', function () {
     const desmarcarTodos = document.getElementById('desmarcarTodos');
     const marcarSelecionadosVerificados = document.getElementById('marcarSelecionadosVerificados');
     const formVerificarLote = document.getElementById('formVerificarLote');
+    const modalFinanceiroCpTitulo = document.getElementById('modalFinanceiroCpTitulo');
+    const financeiroCpPagamento = document.getElementById('financeiroCpPagamento');
+    const financeiroCpConta = document.getElementById('financeiroCpConta');
+
+    document.querySelectorAll('.js-financeiro-cp').forEach(function (botao) {
+        botao.addEventListener('click', function () {
+            const pagamento = botao.dataset.pagamento || 'Nao informado';
+            const contaCodigo = botao.dataset.contaCodigo || '';
+            const contaNome = botao.dataset.contaNome || '';
+            const contaNumero = botao.dataset.contaNumero || '';
+            let conta = contaCodigo && contaNome ? contaCodigo + ' - ' + contaNome : (contaNome || contaCodigo || 'Nao informada');
+
+            if (contaNumero) {
+                conta += ' | ' + contaNumero;
+            }
+            if (modalFinanceiroCpTitulo) {
+                modalFinanceiroCpTitulo.textContent = 'Financeiro do CP #' + botao.dataset.cpcontador;
+            }
+            if (financeiroCpPagamento) {
+                financeiroCpPagamento.textContent = pagamento;
+            }
+            if (financeiroCpConta) {
+                financeiroCpConta.textContent = conta;
+            }
+        });
+    });
 
     function formatarMoeda(valor) {
         return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });

@@ -1,11 +1,12 @@
 <?php
-if (($empresaId ?? null) !== 1 || ($_SESSION['nivel'] ?? '') !== 'MASTER') {
+if (!isset($secoesIvb['vendas'])) {
     return;
 }
 
-$loteIvb = null;
+$fonteAutomaticaIvb = $empresaId === 1 && ivbHomologacaoWebLocal() && (bool)getenv('IVB_HOMOLOGACAO_WEB_CONFIG');
+$loteIvb = $fonteAutomaticaIvb ? ivbHomologacaoWebLerDivergencias() : null;
 // The first review uses the local audit snapshot; it is not a live integration.
-if (PHP_SAPI === 'cli-server' && getenv('USERPROFILE')) {
+if ($empresaId === 1 && !$fonteAutomaticaIvb && PHP_SAPI === 'cli-server' && getenv('USERPROFILE')) {
     $arquivoLoteIvb = getenv('USERPROFILE') . '/Downloads/ivb_validacao_primeiro_lote.json';
     if (is_readable($arquivoLoteIvb)) {
         $conteudoLoteIvb = file_get_contents($arquivoLoteIvb, false, null, 0, 2 * 1024 * 1024);
@@ -26,7 +27,7 @@ if (PHP_SAPI === 'cli-server' && getenv('USERPROFILE')) {
 }
 
 $vendasLoteIvb = $loteIvb['vendas'] ?? null;
-if (($loteIvb['empresa'] ?? null) !== 1 || ($loteIvb['somente_leitura'] ?? null) !== true
+if (($loteIvb['empresa'] ?? null) !== $empresaId || ($loteIvb['somente_leitura'] ?? null) !== true
     || !is_array($vendasLoteIvb) || !is_array($loteIvb['notas'] ?? null)) {
     $vendasLoteIvb = null;
 }
@@ -36,11 +37,6 @@ $rotulosDivergenciaIvb = [
     'saldo_indisponivel' => 'Saldo indisponível',
     'item_sem_codigo_ou_quantidade_valida' => 'Código ou quantidade inválida',
     'venda_sem_itens_ativos' => 'Venda sem itens ativos',
-    'venda_auxiliar_sem_vinculo' => 'Possível venda direta no auxiliar',
-];
-$rotulosCorrespondenciaIvb = [
-    'chave_nfce_igual' => 'Mesma chave NFC-e',
-    'mesmo_dia_total_e_itens' => 'Mesmo dia, total e itens',
 ];
 $parametrosSugestaoIvb = [];
 foreach ($parametrosIvb['ivb']['Estoque e produtos'] ?? [] as [$chaveIvb, $rotuloIvb, $valorIvb]) {
@@ -64,28 +60,19 @@ $criteriosSubstitutoIvb = [
 $catalogoCompletoIvb = is_array($loteIvb['catalogo_substitutos'] ?? null);
 $auxiliarConferidoIvb = ($loteIvb['vendas_auxiliares_conferidas'] ?? false) === true;
 $podeValidarIvb = $catalogoCompletoIvb && ($loteIvb['itens_lote_consultados'] ?? false) === true && $auxiliarConferidoIvb;
+$homologacaoLocalIvb = ivbHomologacaoWebDisponivel();
 $catalogoSubstitutosIvb = $catalogoCompletoIvb ? $loteIvb['catalogo_substitutos'] : [];
 $pendenciasIvb = [];
 $cmsDivergenciaIvb = [];
 $motivosDivergenciaIvb = [];
 $linhasDivergenciaIvb = 0;
-$vendasPossivelmenteDiretasIvb = 0;
 foreach ($vendasLoteIvb ?? [] as $vendaIvb) {
-    $suspeitasIvb = $vendaIvb['vendas_auxiliares_sem_vinculo'] ?? [];
     $temDivergenciaIvb = ($vendaIvb['situacao'] ?? '') === 'pendente_revisao' && !empty($vendaIvb['divergencias']);
-    if (!$temDivergenciaIvb && !$suspeitasIvb) {
+    if (!$temDivergenciaIvb) {
         continue;
     }
     $buscaIvb = [(string)$vendaIvb['venda']];
     $motivosVendaIvb = [];
-    if ($suspeitasIvb) {
-        $vendasPossivelmenteDiretasIvb++;
-        $motivosVendaIvb['venda_auxiliar_sem_vinculo'] = true;
-        $motivosDivergenciaIvb['venda_auxiliar_sem_vinculo'] = true;
-        foreach ($suspeitasIvb as $suspeitaIvb) {
-            $buscaIvb[] = (string)$suspeitaIvb['venda_auxiliar'];
-        }
-    }
     foreach ($vendaIvb['divergencias'] ?? [] as $itemIvb) {
         $candidatoIvb = $itemIvb['substituto_ivb'] ?? [];
         if (!$catalogoCompletoIvb && ($candidatoIvb['situacao'] ?? '') === 'encontrado'
@@ -128,10 +115,16 @@ $formatarDataLoteIvb = static function ($valor, bool $comHora = false): string {
 <section id="divergencias-ivb" aria-labelledby="divergencias-ivb-titulo" style="scroll-margin-top: 8rem">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
         <h2 id="divergencias-ivb-titulo" class="h5 mb-0">Divergências de produtos</h2>
-        <span class="badge text-bg-secondary">Somente conferência</span>
+        <span class="badge text-bg-secondary"><?= $homologacaoLocalIvb ? 'Cópias de homologação' : 'Somente conferência' ?></span>
     </div>
     <?php if ($vendasLoteIvb === null): ?>
         <p class="text-muted mb-0">Nenhum relatório de divergências disponível neste ambiente.</p>
+    <?php elseif (($loteIvb['situacao_execucao'] ?? '') === 'em_execucao'): ?>
+        <p class="text-muted mb-0">Aguardando o resultado da execução de homologação.</p>
+    <?php elseif (($loteIvb['situacao_execucao'] ?? '') === 'entradas_pendentes'): ?>
+        <p class="text-muted mb-0">As entradas estão pendentes. As vendas não foram analisadas nesta execução.</p>
+    <?php elseif ($fonteAutomaticaIvb && !$vendasLoteIvb): ?>
+        <p class="text-muted mb-0">Nenhuma venda pendente para revisão neste lote.</p>
     <?php else: ?>
         <p class="small text-muted mb-3">
             Estoque do auxiliar na validação de <?= $formatarDataLoteIvb($loteIvb['gerado_em'] ?? null, true) ?>.
@@ -140,9 +133,6 @@ $formatarDataLoteIvb = static function ($valor, bool $comHora = false): string {
         <div class="d-flex flex-wrap gap-3 border-bottom pb-3 mb-3">
             <span><strong><?= count($pendenciasIvb) ?></strong> vendas para revisão</span>
             <span><strong><?= $linhasDivergenciaIvb ?></strong> ocorrências em itens</span>
-            <?php if ($auxiliarConferidoIvb): ?>
-                <span><strong><?= $vendasPossivelmenteDiretasIvb ?></strong> possíveis vendas diretas no auxiliar</span>
-            <?php endif; ?>
             <span><strong><?= count($vendasLoteIvb) ?></strong> vendas no lote</span>
         </div>
         <div class="mb-3 pb-3 border-bottom">
@@ -153,12 +143,14 @@ $formatarDataLoteIvb = static function ($valor, bool $comHora = false): string {
                         aria-haspopup="dialog" aria-controls="div-ivb-confirmar-integracao" disabled>Integrar vendas aptas</button>
             </div>
             <?php if (!$podeValidarIvb): ?>
-                <p class="small text-muted mt-2 mb-0">A validação requer os itens do lote, o estoque do auxiliar e a conferência de vendas sem vínculo.</p>
+                <p class="small text-muted mt-2 mb-0">A validação requer os itens do lote, o estoque do auxiliar e os vínculos de vendas já integradas.</p>
             <?php endif; ?>
             <p id="div-ivb-validacao-aviso" class="small mt-2 mb-0" role="status"></p>
             <section id="div-ivb-validacao" class="mt-2" aria-labelledby="div-ivb-validacao-titulo" hidden>
                 <h3 id="div-ivb-validacao-titulo" class="h6 mb-1">Resultado da simulação</h3>
-                <p class="small text-muted mb-2">Saldo do auxiliar consultado em <?= $formatarDataLoteIvb($loteIvb['substitutos_consultados_em'] ?? null, true) ?>. Nenhum estoque reservado.</p>
+                <?php if (!$homologacaoLocalIvb): ?>
+                    <p class="small text-muted mb-2">Saldo do auxiliar consultado em <?= $formatarDataLoteIvb($loteIvb['substitutos_consultados_em'] ?? null, true) ?>. Nenhum estoque reservado.</p>
+                <?php endif; ?>
                 <div class="table-responsive">
                     <table class="table table-sm mb-0">
                         <thead><tr><th scope="col">Venda</th><th scope="col">Situação</th><th scope="col">Conferência</th></tr></thead>
@@ -176,10 +168,14 @@ $formatarDataLoteIvb = static function ($valor, bool $comHora = false): string {
                         <tbody id="div-ivb-confirmar-linhas"></tbody>
                     </table>
                 </div>
-                <p id="div-ivb-confirmar-bloqueio" class="alert alert-warning py-2">Gravação indisponível: a integração das vendas no Firebird auxiliar ainda não está habilitada.</p>
+                <p id="div-ivb-confirmar-bloqueio" class="alert alert-warning py-2"><?= $homologacaoLocalIvb
+                    ? 'Confirmação restrita às cópias locais do Firebird.' : 'Gravação indisponível: a integração das vendas no Firebird auxiliar ainda não está habilitada.' ?></p>
                 <form method="dialog" class="d-flex flex-wrap justify-content-end gap-2">
                     <button class="btn btn-outline-secondary" autofocus>Cancelar</button>
-                    <button type="button" class="btn btn-primary" disabled>Confirmar e gravar no Firebird</button>
+                    <button type="button" id="div-ivb-confirmar-gravar" class="btn btn-primary" disabled
+                            <?php if ($homologacaoLocalIvb): ?>
+                            data-csrf="<?= $textoParametroIvb($_SESSION['ivb_previa_csrf']) ?>"
+                            <?php endif; ?>><?= $homologacaoLocalIvb ? 'Confirmar na cópia' : 'Confirmar e gravar no Firebird' ?></button>
                 </form>
             </dialog>
         </div>
@@ -228,7 +224,9 @@ $formatarDataLoteIvb = static function ($valor, bool $comHora = false): string {
                 </div>
             </div>
             <p id="div-ivb-total" class="small text-muted mb-2" role="status"><?= count($pendenciasIvb) ?> vendas exibidas</p>
-            <p class="small text-muted mb-2">Escolhas em rascunho nesta aba. Nenhuma venda será gravada ou integrada.</p>
+            <p class="small text-muted mb-2"><?= $homologacaoLocalIvb
+                ? 'Escolhas em rascunho nesta aba. Só a confirmação grava vendas na cópia.'
+                : 'Escolhas em rascunho nesta aba. Nenhuma venda será gravada ou integrada.' ?></p>
             <div id="div-ivb-vendas">
                 <?php foreach ($pendenciasIvb as $indiceIvb => $vendaIvb): ?>
                     <details class="border-bottom py-2"
@@ -242,21 +240,8 @@ $formatarDataLoteIvb = static function ($valor, bool $comHora = false): string {
                                 <?php if (!empty($vendaIvb['divergencias'])): ?>
                                     <span class="badge text-bg-warning"><?= count($vendaIvb['divergencias']) ?> <?= count($vendaIvb['divergencias']) === 1 ? 'divergência' : 'divergências' ?></span>
                                 <?php endif; ?>
-                                <?php if (!empty($vendaIvb['vendas_auxiliares_sem_vinculo'])): ?>
-                                    <span class="badge text-bg-warning">Possível venda direta no auxiliar</span>
-                                <?php endif; ?>
                             </span>
                         </summary>
-                        <?php if (!empty($vendaIvb['vendas_auxiliares_sem_vinculo'])): ?>
-                            <div class="alert alert-warning my-2 py-2">
-                                <strong>Vendas no auxiliar sem vínculo com esta venda:</strong>
-                                <ul class="mb-0">
-                                    <?php foreach ($vendaIvb['vendas_auxiliares_sem_vinculo'] as $suspeitaIvb): ?>
-                                        <li>#<?= $textoParametroIvb((string)$suspeitaIvb['venda_auxiliar']) ?>: <?= $textoParametroIvb($rotulosCorrespondenciaIvb[$suspeitaIvb['motivo']] ?? 'Correspondência a conferir') ?></li>
-                                    <?php endforeach; ?>
-                                </ul>
-                            </div>
-                        <?php endif; ?>
                         <?php if (!empty($vendaIvb['divergencias'])): ?>
                         <div class="table-responsive mt-2">
                             <table class="table table-sm align-middle mb-2">
@@ -362,9 +347,9 @@ $formatarDataLoteIvb = static function ($valor, bool $comHora = false): string {
         </script>
         <script type="application/json" id="div-ivb-itens-lote">
             <?= json_encode(array_map(static function (array $venda): array {
-                return array_intersect_key($venda, array_flip(['venda', 'venda_auxiliar', 'itens_lote', 'divergencias', 'vendas_auxiliares_sem_vinculo']));
+                return array_intersect_key($venda, array_flip(['venda', 'venda_auxiliar', 'itens_lote', 'divergencias']));
             }, $vendasLoteIvb), JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE) ?>
         </script>
-        <script src="ivb_divergencias_lote.js" defer></script>
+        <script src="ivb_divergencias_lote.js?v=4" defer></script>
     <?php endif; ?>
 </section>

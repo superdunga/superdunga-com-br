@@ -7,6 +7,7 @@ import getpass
 import io
 import json
 import os
+import re
 
 from consultar_estoque_ivb_auxiliar import DSN_AUXILIAR_ARMAZEM, EMPRESA_FIREBIRD
 
@@ -34,7 +35,14 @@ def texto(valor):
     return None if valor is None else str(valor).rstrip()
 
 
-def gerar_previa(principal, auxiliar, ignorar=()):
+def codigo_empresa(valor):
+    if type(valor) not in (int, str) or not re.fullmatch(r'[0-9]{1,9}', str(valor)) or int(valor) < 1:
+        raise ValueError('Codigo de empresa invalido.')
+    return int(valor)
+
+
+def gerar_previa(principal, auxiliar, ignorar=(), *, empresa=1,
+                 codigo_origem=EMPRESA_FIREBIRD, codigo_destino=EMPRESA_FIREBIRD):
     from fdb.ibase import isc_tpb_version3, isc_tpb_read, isc_tpb_concurrency, isc_tpb_nowait
 
     # Snapshot keeps each database's view stable for the duration of the report.
@@ -54,14 +62,14 @@ def gerar_previa(principal, auxiliar, ignorar=()):
                     origem.execute(
                         f"SELECT {campos}, {descricao} FROM {tabela} "
                         f"WHERE EMPRESA = ? AND REGIMPORT = 'N' ORDER BY {campos}",
-                        (EMPRESA_FIREBIRD,),
+                        (codigo_origem,),
                     )
                     registros = []
                     for linha in origem:
                         valores = linha[:-1]
                         destino.execute(
                             f'SELECT {descricao} FROM {tabela} WHERE EMPRESA = ? AND {correspondencia}',
-                            (EMPRESA_FIREBIRD, *valores),
+                            (codigo_destino, *valores),
                         )
                         atual = destino.fetchone()
                         registros.append({
@@ -77,7 +85,7 @@ def gerar_previa(principal, auxiliar, ignorar=()):
         principal.rollback()
     return {
         'formato': 'superdunga-ivb-cadastros-v1',
-        'empresa': EMPRESA_FIREBIRD,
+        'empresa': empresa,
         'gerado_em': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'tabelas': tabelas,
         'tabelas_ignoradas': list(ignorar),

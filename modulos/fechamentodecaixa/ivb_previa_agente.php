@@ -2,11 +2,16 @@
 ini_set('display_errors', '0');
 require_once __DIR__ . '/ivb_previa_fila.php';
 
-$esperado = (string)getenv('IVB_PREVIA_TOKEN_SHA256');
+$empresa = ivbEmpresaDoConector($_GET);
+if (!ivbEmpresaHabilitada($empresa) || ($empresa !== 1 && !in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true))) {
+    ivbPreviaResponder(404, ['erro' => 'Servico indisponivel.']);
+    exit;
+}
+$esperado = (string)ivbEmpresaEnv($empresa, 'IVB_PREVIA_TOKEN_SHA256');
 if ($esperado === '') {
     try {
-        $caminho = ivbPreviaDiretorio() . '/token.sha256';
-        if (is_file($caminho) && is_readable($caminho)) {
+        $caminho = ivbPreviaDiretorio($empresa) . '/token.sha256';
+        if (is_file($caminho) && !is_link($caminho) && is_readable($caminho)) {
             $esperado = trim((string)file_get_contents($caminho, false, null, 0, 80));
         }
     } catch (RuntimeException $e) {
@@ -28,7 +33,7 @@ try {
     if ($acao === 'retirar') {
         $resposta = ivbPreviaFila(static function (&$estado, $agora, &$alterar): array {
             return ivbPreviaRetirar($estado, $alterar, ($_SERVER['HTTP_X_IVB_PREVIA_PROTOCOLO'] ?? '') === '2');
-        });
+        }, $empresa);
     } elseif ($acao === 'concluir') {
         $raw = file_get_contents('php://input', false, null, 0, IVB_PREVIA_MAX_BYTES + 1);
         if ($raw === false || strlen($raw) > IVB_PREVIA_MAX_BYTES) {
@@ -42,7 +47,7 @@ try {
         }
         $resposta = ivbPreviaFila(static function (&$estado, $agora, &$alterar) use ($corpo): array {
             return ivbPreviaConcluir($estado, $agora, $alterar, $corpo);
-        });
+        }, $empresa);
     } else {
         $resposta = [400, ['erro' => 'Acao invalida.']];
     }

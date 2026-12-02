@@ -2,6 +2,7 @@
 require '../../config/auth.php';
 require '../../config/conexao.php';
 require_once '../../config/modulos.php';
+require_once __DIR__ . '/ivb_acesso.php';
 require '../../layout/header.php';
 
 $empresaId = (int)($_SESSION['empresa_id'] ?? 0);
@@ -59,10 +60,10 @@ $opcoes = [
 
 $opcoes = filtrarOpcoesPorModulo($pdo_master, $empresaId, $opcoes);
 
-if ($empresaId === 1 && ($_SESSION['nivel'] ?? '') === 'MASTER') {
+if (ivbSecoesPermitidas($pdo_master, $empresaId, (string)($_SESSION['nivel'] ?? ''), (int)($_SESSION['usuario_id'] ?? 0))) {
     $opcoes[] = [
         'titulo' => 'Integração de Vendas',
-        'descricao' => 'IVB do Armazém',
+        'descricao' => 'IVB',
         'href' => 'integracao_vendas.php',
         'icone' => 'IVB',
         'botao' => 'btn-primary',
