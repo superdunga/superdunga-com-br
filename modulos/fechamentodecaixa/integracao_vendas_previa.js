@@ -18,7 +18,7 @@
     const anterior = byId('anterior');
     const proxima = byId('proxima');
     const paginaTamanho = 50;
-    const acoes = {incluir: 'Incluir', atualizar: 'Atualizar'};
+    const acoes = {incluir: 'Novo no auxiliar', atualizar: 'Já existe no auxiliar'};
     const dataLocal = new Intl.DateTimeFormat('pt-BR', {
         dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo',
     });
@@ -133,19 +133,14 @@
         listarCadastros(ignoradas);
         const incluir = registros.filter((r) => r.acao === 'incluir').length;
         estado.textContent = 'Prévia gerada em ' + dataLocal.format(new Date(dados.gerado_em)) + '.';
-        byId('totais').textContent = registros.length + ' pendentes · ' + incluir + ' a incluir · ' +
-            (registros.length - incluir) + ' a atualizar' +
+        byId('totais').textContent = 'Próximo envio: ' + registros.length + ' · Novos no auxiliar: ' + incluir +
+            ' · Já existentes no auxiliar: ' + (registros.length - incluir) +
             (ignoradas.length ? ' · ' + ignoradas.length + ' tabelas desativadas na configuração' : '');
         tabela.value = '';
         acao.value = '';
         pagina = 0;
         renderizar();
         resultado.hidden = false;
-        const historico = document.getElementById('historico-cadastros-titulo');
-        if (historico) {
-            historico.textContent = 'Comparação detalhada arquivada';
-            historico.closest('section').before(gerar.closest('section'));
-        }
     }
 
     async function restaurar() {

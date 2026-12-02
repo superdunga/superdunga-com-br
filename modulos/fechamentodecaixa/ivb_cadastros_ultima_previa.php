@@ -15,8 +15,9 @@ foreach ($historicoIvb['tabelas'] as $r) {
 }
 $dataHistoricoIvb = (new DateTimeImmutable('@' . $historicoIvb['data']))->setTimezone(new DateTimeZone('America/Sao_Paulo'));
 ?>
-<section class="mb-4" aria-labelledby="historico-cadastros-titulo">
-    <h2 class="h5" id="historico-cadastros-titulo">Última prévia concluída</h2>
+<details class="my-3">
+    <summary>Ver histórico</summary>
+    <h2 class="h5 mt-3" id="historico-cadastros-titulo">Comparação detalhada arquivada</h2>
     <p class="text-muted mb-1">Relatório de <?= $dataHistoricoIvb->format('d/m/Y H:i') ?> (Brasília) · Lote <code><?= $textoParametroIvb($historicoIvb['lote']) ?></code></p>
     <p class="mb-2"><strong><?= $novosIvb ?> a incluir</strong> · <?= $existentesIvb ?> já existentes no auxiliar<?php if ($historicoIvb['comparado']): ?>, sendo <?= $divergentesIvb ?> com diferenças e <?= $existentesIvb - $divergentesIvb ?> sem diferenças nos campos comparados<?php endif; ?>.</p>
     <div class="table-responsive"><table class="table table-sm align-middle">
@@ -39,4 +40,4 @@ $dataHistoricoIvb = (new DateTimeImmutable('@' . $historicoIvb['data']))->setTim
         <?php endforeach; ?>
         </tbody>
     </table></div>
-</section>
+</details>

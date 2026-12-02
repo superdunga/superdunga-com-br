@@ -250,7 +250,7 @@ require __DIR__ . '/../../layout/header.php';
 <?php endif; ?>
 
 <?php if ($secaoIvb === 'cadastros'): ?>
-<?php require __DIR__ . '/ivb_cadastros_ultima_previa.php'; ?>
+<?php ob_start(); ?>
 <?php require_once __DIR__ . '/ivb_execucao_fila.php'; ?>
 <?php if (ivbExecucaoDisponivel($empresaId)): ?>
     <?php require __DIR__ . '/ivb_producao_painel.php'; ?>
@@ -316,25 +316,31 @@ require __DIR__ . '/../../layout/header.php';
         <?php endif; ?>
     </section>
 <?php endif; ?>
-<section aria-labelledby="previa-titulo" data-empresa="<?= $empresaId ?>">
     <?php if (ivbCadExecAtivo($empresaId)): ?>
         <?php require __DIR__.'/ivb_cadastros_historico_execucao.php'; ?>
     <?php endif; ?>
+<?php $consultasIvb = trim(ob_get_clean()); ?>
+<section aria-labelledby="previa-titulo" data-empresa="<?= $empresaId ?>">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-        <h2 id="previa-titulo" class="h5 mb-0">Prévia dos cadastros pendentes</h2>
+        <h2 id="previa-titulo" class="h5 mb-0">Próximo envio de cadastros</h2>
         <span class="badge text-bg-secondary">Somente leitura</span>
     </div>
     <div class="mb-3">
         <button type="button" id="previa-gerar" class="btn btn-primary"
                 data-csrf="<?= htmlspecialchars($_SESSION['ivb_previa_csrf'], ENT_QUOTES, 'UTF-8') ?>">Gerar prévia</button>
     </div>
-    <p id="previa-estado" class="text-muted mb-3" role="status"><?= empty($historicoIvb) ? 'Nenhuma prévia carregada nesta tela.' : 'Nenhuma nova leitura solicitada.' ?></p>
+    <p id="previa-estado" class="text-muted mb-3" role="status">Nenhuma prévia carregada nesta tela.</p>
     <div id="previa-resultado" hidden>
         <?php if (ivbCadExecAtivo($empresaId)): ?>
         <form method="post" action="?secao=cadastros" class="mb-2">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['ivb_previa_csrf'],ENT_QUOTES,'UTF-8') ?>">
             <button id="previa-executar" name="executar_apenas_cadastros" disabled class="btn btn-success">Executar cadastros</button>
         </form>
+        <?php else: ?>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <button type="button" disabled class="btn btn-success" aria-describedby="previa-execucao-indisponivel">Executar cadastros</button>
+            <span id="previa-execucao-indisponivel" class="small text-muted">Execução indisponível neste ambiente.</span>
+        </div>
         <?php endif; ?>
         <p id="previa-totais" class="fw-semibold mb-1"></p>
         <p class="small text-muted mb-3">Classificação pela chave do IVB. As descrições identificam os registros; não são uma comparação de todos os campos.</p>
@@ -346,11 +352,11 @@ require __DIR__ . '/../../layout/header.php';
                 </select>
             </div>
             <div class="col-md-4 col-lg-3">
-                <label class="form-label" for="previa-acao">Ação prevista</label>
+                <label class="form-label" for="previa-acao">Situação no auxiliar</label>
                 <select id="previa-acao" class="form-select">
                     <option value="">Todas</option>
-                    <option value="incluir">Incluir</option>
-                    <option value="atualizar">Atualizar</option>
+                    <option value="incluir">Novos no auxiliar</option>
+                    <option value="atualizar">Já existentes no auxiliar</option>
                 </select>
             </div>
         </div>
@@ -362,7 +368,7 @@ require __DIR__ . '/../../layout/header.php';
                         <th scope="col">Chave</th>
                         <th scope="col">Principal</th>
                         <th scope="col">Auxiliar atual</th>
-                        <th scope="col">Ação prevista</th>
+                        <th scope="col">Situação no auxiliar</th>
                     </tr>
                 </thead>
                 <tbody id="previa-registros"></tbody>
@@ -375,7 +381,11 @@ require __DIR__ . '/../../layout/header.php';
         </div>
     </div>
 </section>
-<script src="integracao_vendas_previa.js?v=4" defer></script>
+<?php if ($consultasIvb !== ''): ?>
+<details class="mt-3"><summary>Outras consultas e controles</summary><?= $consultasIvb ?></details>
+<?php endif; ?>
+<?php require __DIR__ . '/ivb_cadastros_ultima_previa.php'; ?>
+<script src="integracao_vendas_previa.js?v=5" defer></script>
 <?php endif; ?>
 
 <?php if ($secaoIvb === 'vendas'): ?>
