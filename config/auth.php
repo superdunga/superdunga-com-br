@@ -14,6 +14,30 @@ function appBaseUrl(): string
 
 if (!isset($_SESSION['usuario_id'])) {
     $base = appBaseUrl();
+    // Diagnostico temporario do 302 do IVB; nunca registrar a query ou os argumentos.
+    $rotaIvb = '/modulos/fechamentodecaixa/ivb_cadastros_executor.php';
+    $caminhoIvb = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
+    $redirectIvb = explode('?', $_SERVER['REDIRECT_URL'] ?? '', 2)[0];
+    if ($caminhoIvb === $rotaIvb || $redirectIvb === $rotaIvb) {
+        $logIvb = '/home/etelema/diag_auth302.log';
+        if (!is_file($logIvb) || @filesize($logIvb) < 524288) {
+            $chamadaIvb = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0] ?? [];
+            $statusIvb = $_SERVER['REDIRECT_STATUS'] ?? '';
+            $linhaIvb = json_encode([
+                'utc' => gmdate('Y-m-d\TH:i:s\Z'),
+                'script' => $_SERVER['SCRIPT_FILENAME'] ?? null,
+                'main' => get_included_files()[0] ?? null,
+                'chamador_auth' => $chamadaIvb['file'] ?? null,
+                'linha_chamador' => $chamadaIvb['line'] ?? null,
+                'path' => substr($caminhoIvb, 0, 512),
+                'redirect_url' => substr($redirectIvb, 0, 512),
+                'redirect_status' => preg_match('/^[0-9]{3}$/D', $statusIvb) ? $statusIvb : null,
+            ], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            if ($linhaIvb !== false) {
+                @error_log($linhaIvb . "\n", 3, $logIvb);
+            }
+        }
+    }
     header("Location: " . ($base ?: '') . "/login.php");
     exit;
 }
