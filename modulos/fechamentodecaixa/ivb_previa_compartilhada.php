@@ -57,11 +57,53 @@ function ivbPreviaCanalSql(PDO $db, int $empresa, callable $operacao, string $so
     }
 }
 
+function ivbPreviaMemoriaOperador(PDO $db, int $empresa, int $usuario, string $id, array $res): array
+{
+    if ($usuario < 1 || !preg_match('/^[a-f0-9]{32}$/D', $id)) { return $res; }
+    if ($res[0] === 404) {
+        $q = $db->prepare('SELECT resultado FROM ivb_previa_ultima_leitura WHERE empresa_id=? AND usuario_id=? AND pedido_id=?');
+        $q->execute([$empresa, $usuario, $id]);
+        $raw = $q->fetchColumn();
+        $dados = is_string($raw) ? json_decode($raw, true, 32) : null;
+        return is_array($dados) && ($dados['empresa'] ?? null) === $empresa
+            ? [200, ['situacao'=>'pronta', 'previa'=>$dados]] : $res;
+    }
+    $p = $res[1]['previa'] ?? null;
+    if ($res[0] !== 200 || ($res[1]['situacao'] ?? null) !== 'pronta'
+        || ($p['empresa'] ?? null) !== $empresa || !is_string($p['gerado_em'] ?? null)) { return $res; }
+    $hora = strtotime($p['gerado_em']);
+    $raw = json_encode($p, JSON_UNESCAPED_UNICODE);
+    if (!$hora || !is_string($raw) || strlen($raw) > IVB_PREVIA_MAX_BYTES) { return $res; }
+    $sql = 'INSERT INTO ivb_previa_ultima_leitura (empresa_id,usuario_id,pedido_id,gerada_unix,resultado)
+        VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE
+        pedido_id=IF(gerada_unix<=VALUES(gerada_unix),VALUES(pedido_id),pedido_id),
+        resultado=IF(gerada_unix<=VALUES(gerada_unix),VALUES(resultado),resultado),
+        gerada_unix=GREATEST(gerada_unix,VALUES(gerada_unix))';
+    $db->prepare($sql)->execute([$empresa,$usuario,$id,$hora,$raw]);
+    return $res;
+}
+
+function ivbPreviaRespostaOperador(array $res, int $empresa): array
+{
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['previa'])
+        && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === realpath(__DIR__ . '/integracao_vendas.php')
+        && (int)($_SESSION['empresa_id'] ?? 0) === $empresa
+        && ($res[0] === 404 || ($res[1]['situacao'] ?? '') === 'pronta')) {
+        try {
+            return ivbPreviaMemoriaOperador(ivbPreviaCanalPdo(), $empresa, (int)($_SESSION['usuario_id'] ?? 0),
+                is_string($_GET['id'] ?? null) ? $_GET['id'] : '', $res);
+        } catch (Throwable $e) {
+            error_log('IVB: ultimo resultado de leitura indisponivel.');
+        }
+    }
+    return $res;
+}
+
 function ivbPreviaFilaRoteada(callable $operacao, int $empresa): array
 {
     if (ivbPreviaLocalOperador()) {
         $res = ivbPreviaCanalSql(ivbPreviaCanalPdo(), $empresa, $operacao);
-        if ($res !== null) { return $res; }
+        if ($res !== null) { return ivbPreviaRespostaOperador($res, $empresa); }
     }
     $original = ivbPreviaFilaPrivada($operacao, $empresa);
     $acao = $_GET['acao'] ?? '';
@@ -69,7 +111,7 @@ function ivbPreviaFilaRoteada(callable $operacao, int $empresa): array
         || realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== realpath(__DIR__ . '/ivb_previa_agente.php')
         || !(($acao === 'retirar' && $original[0] === 200 && array_key_exists('pedido', $original[1]) && $original[1]['pedido'] === null)
           || ($acao === 'concluir' && $original[0] === 409))) {
-        return $original;
+        return ivbPreviaRespostaOperador($original, $empresa);
     }
     // Agent authentication has already succeeded in ivb_previa_agente.php.
     try {

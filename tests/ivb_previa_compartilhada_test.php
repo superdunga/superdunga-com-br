@@ -26,3 +26,21 @@ try {
 } catch (LogicException $erro) {}
 checarFila(!$db->inTransaction() && $db->query('SELECT situacao FROM ivb_previa_fila_leitura')->fetchColumn() === 'pronta');
 echo "OK: fila opt-in, filtros, entrega unica, confirmacao, isolamento e rollback.\n";
+if (getenv('IVB_TESTE_MYSQL_TEMPORARIO') === '1') {
+    require __DIR__ . '/../config/conexao.php';
+    $pdo_master->exec('CREATE TEMPORARY TABLE ivb_previa_ultima_leitura (
+        empresa_id INT, usuario_id INT, pedido_id CHAR(32), gerada_unix BIGINT, resultado LONGBLOB,
+        PRIMARY KEY(empresa_id,usuario_id))');
+    $p = ['empresa'=>1,'gerado_em'=>'2026-12-02T01:00:00Z'];
+    $pronta = [200,['situacao'=>'pronta','previa'=>$p]];
+    $expirada = [404,[]];
+    ivbPreviaMemoriaOperador($pdo_master,1,7,$id,$pronta);
+    checarFila(ivbPreviaMemoriaOperador($pdo_master,1,7,$id,$expirada) === $pronta);
+    checarFila(ivbPreviaMemoriaOperador($pdo_master,1,9,$id,$expirada) === $expirada);
+    checarFila(ivbPreviaMemoriaOperador($pdo_master,4,7,$id,$expirada) === $expirada);
+    $velha = $pronta;
+    $velha[1]['previa']['gerado_em']='2026-12-01T00:00:00Z';
+    ivbPreviaMemoriaOperador($pdo_master,1,7,str_repeat('c',32),$velha);
+    checarFila(ivbPreviaMemoriaOperador($pdo_master,1,7,$id,$expirada) === $pronta);
+    echo "OK: memoria MySQL temporaria, dono, empresa e ordem dos resultados.\n";
+}

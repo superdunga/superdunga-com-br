@@ -118,8 +118,43 @@
         throw new Error('A prévia não ficou pronta no prazo. Confira se o agente do Armazém está ativo.');
     }
 
+    const chaveUltima = 'ivb-previa:ultimo-pedido:' + (gerar.closest('[data-empresa]')?.dataset.empresa || '1');
+    let solicitada = false;
+
+    function mostrar(dados) {
+        registros = lerPrevia(dados);
+        const ignoradas = dados.tabelas_ignoradas ?? [];
+        listarCadastros(ignoradas);
+        const incluir = registros.filter((r) => r.acao === 'incluir').length;
+        estado.textContent = 'Prévia gerada em ' + dataLocal.format(new Date(dados.gerado_em)) + '.';
+        byId('totais').textContent = registros.length + ' pendentes · ' + incluir + ' a incluir · ' +
+            (registros.length - incluir) + ' a atualizar' +
+            (ignoradas.length ? ' · ' + ignoradas.length + ' tabelas desativadas na configuração' : '');
+        tabela.value = '';
+        acao.value = '';
+        pagina = 0;
+        renderizar();
+        resultado.hidden = false;
+        const historico = document.getElementById('historico-cadastros-titulo');
+        if (historico) {
+            historico.textContent = 'Comparação detalhada arquivada';
+            historico.closest('section').before(gerar.closest('section'));
+        }
+    }
+
+    async function restaurar() {
+        try {
+            const id = localStorage.getItem(chaveUltima);
+            if (!/^[a-f0-9]{32}$/.test(id || '')) return;
+            const resposta = await chamarPrevia(id);
+            if (!solicitada && resposta.situacao === 'pronta') mostrar(resposta.previa);
+        } catch (_) { /* No visible data without a successful authorized read. */ }
+    }
+    restaurar();
+
     gerar.addEventListener('click', async () => {
         if (gerar.disabled) return;
+        solicitada = true;
         gerar.disabled = true;
         resultado.hidden = true;
         estado.textContent = 'Solicitando prévia…';
@@ -127,19 +162,8 @@
             const pedido = await chamarPrevia();
             if (!/^[a-f0-9]{32}$/.test(pedido.id)) throw new Error('Pedido de prévia inválido.');
             const dados = await aguardarPrevia(pedido.id);
-            registros = lerPrevia(dados);
-            const ignoradas = dados.tabelas_ignoradas ?? [];
-            listarCadastros(ignoradas);
-            const incluir = registros.filter((r) => r.acao === 'incluir').length;
-            estado.textContent = 'Prévia gerada em ' + dataLocal.format(new Date(dados.gerado_em)) + '.';
-            byId('totais').textContent = registros.length + ' pendentes · ' + incluir + ' a incluir · ' +
-                (registros.length - incluir) + ' a atualizar' +
-                (ignoradas.length ? ' · ' + ignoradas.length + ' tabelas desativadas na configuração' : '');
-            tabela.value = '';
-            acao.value = '';
-            pagina = 0;
-            renderizar();
-            resultado.hidden = false;
+            mostrar(dados);
+            try { localStorage.setItem(chaveUltima, pedido.id); } catch (_) { /* Optional browser storage. */ }
         } catch (erro) {
             estado.textContent = ['SyntaxError', 'TypeError', 'TimeoutError'].includes(erro.name)
                 ? 'Não foi possível acessar o serviço de prévia.' : erro.message;
