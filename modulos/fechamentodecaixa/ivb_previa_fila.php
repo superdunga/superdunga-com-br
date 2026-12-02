@@ -27,6 +27,12 @@ function ivbPreviaDiretorio(): string
 
 function ivbPreviaFila(callable $operacao): array
 {
+    require_once __DIR__ . '/ivb_previa_compartilhada.php';
+    return ivbPreviaFilaRoteada($operacao, 1);
+}
+
+function ivbPreviaFilaPrivada(callable $operacao): array
+{
     $dir = ivbPreviaDiretorio();
 
     $lock = fopen($dir . '/previa.lock', 'c');
