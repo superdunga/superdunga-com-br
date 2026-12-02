@@ -98,8 +98,8 @@ return [
         'FinancNotaCompra' => 'Quando habilitado, prevê incluir os registros vinculados de CP001 e BNC001 das compras e dos CT-e.',
         'ImportConhTransporte' => 'Controla a inclusão de conhecimentos de transporte (CT-e) na etapa de entradas.',
         'SimplesNacional' => 'Em Sim, quando há substituição, usa CFOP, CSOSN e tributação do substituto no auxiliar. Em Não, mantém os dados fiscais do item original.',
-        'IntegraAuto' => 'Controla a execução automática pelo conector da empresa quando esse modo estiver disponível.',
-        'TempoVerifica' => 'Intervalo entre execuções automáticas. Padrão: 30 minutos.',
+        'IntegraAuto' => 'Parâmetro do IVB original. Não agenda cadastros no SuperDunga: a execução exige a prévia do operador e o botão Executar cadastros.',
+        'TempoVerifica' => 'Intervalo em minutos do IVB original. Não se aplica à atualização manual de cadastros no SuperDunga.',
         'Debug' => 'Controla o modo de diagnóstico do IVB original. Não ativa logs extras na prévia do SuperDunga.',
     ],
     'superdunga' => [

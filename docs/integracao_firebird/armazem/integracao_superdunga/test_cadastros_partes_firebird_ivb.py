@@ -93,16 +93,16 @@ $pdo_master->sqliteCreateFunction('UTC_TIMESTAMP', static function(){ return gmd
             lote=secrets.token_hex(16)
             with closing(sqlite3.connect(fila)) as db:
                 db.executescript("""
-                CREATE TABLE ivb_cadastros_execucoes(id TEXT PRIMARY KEY,empresa INT,ativo INT,etapa TEXT,
+                CREATE TABLE ivb_cadastros_execucoes(id TEXT PRIMARY KEY,empresa INT,ativo INT,modo TEXT NOT NULL,etapa TEXT,
                   contexto TEXT,plano TEXT,assinatura TEXT,quantidade INT,tabelas TEXT,detalhe TEXT,alterado TEXT);
                 CREATE TABLE ivb_cadastros_partes(empresa INT,lote TEXT,indice INT,assinatura TEXT,tamanho INT,
                   partes INT,trecho BLOB, PRIMARY KEY(empresa,lote,indice));
                 CREATE TABLE ivb_cadastros_eventos(empresa INT,lote TEXT,evento TEXT,recibo TEXT,em TEXT);""")
-                db.execute("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,etapa,contexto,quantidade) "
-                           "VALUES(?,1,1,'preparar','{}',0)",(lote,))
+                db.execute("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,modo,etapa,contexto,quantidade) "
+                           "VALUES(?,1,1,'manual','preparar','{}',0)",(lote,))
                 db.commit()
             tokens={l:secrets.token_hex(32) for l in ROLES}
-            env={'IVB_TEST_FILA':str(fila),'IVB_E1_CADASTROS_EXECUCAO':'S','IVB_E1_CADASTROS_AUTO':'N',
+            env={'IVB_TEST_FILA':str(fila),'IVB_E1_CADASTROS_EXECUCAO':'S',
                  **{'IVB_E1_PRODUCAO_'+l.upper()+'_SHA256':hashlib.sha256(t.encode()).hexdigest()
                     for l,t in tokens.items()}}
             with canal(raiz,tokens,dest/'ivb_cadastros_executor.php',env) as (url,cert,_):

@@ -1,13 +1,12 @@
 <?php
 require_once __DIR__.'/../modulos/fechamentodecaixa/ivb_cadastros_execucoes.php';
-putenv('IVB_E1_CADASTROS_AUTO=N');
 function checkCad($b) { if (!$b) { throw new Exception('Falha na fila de cadastros'); } }
 $db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $db->sqliteCreateFunction('UTC_TIMESTAMP',static function(){ return gmdate('Y-m-d H:i:s'); });
 $db->exec('CREATE TABLE ivb_cadastros_execucoes (id TEXT PRIMARY KEY,empresa INT,chave TEXT,ativo INT,modo TEXT,operador INT,etapa TEXT,contexto TEXT,plano TEXT,assinatura TEXT,quantidade INT,tabelas TEXT,detalhe TEXT,inicio TEXT,alterado TEXT, UNIQUE(empresa,ativo),UNIQUE(empresa,chave))');
 $db->exec('CREATE TABLE ivb_cadastros_eventos (empresa INT,lote TEXT,evento TEXT,recibo TEXT,em TEXT)');
 $db->exec('CREATE TABLE ivb_cadastros_partes (empresa INT,lote TEXT,indice INT,assinatura TEXT,tamanho INT,partes INT,trecho BLOB, PRIMARY KEY(empresa,lote,indice))');
-$db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,etapa,contexto,quantidade) VALUES('job',1,1,'preparar','{}',0)");
+$db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,modo,etapa,contexto,quantidade) VALUES('job',1,1,'manual','preparar','{}',0)");
 $run=static function($lado,$r)use($db){return ivbCadExecPasso($db,1,$lado,$r);};
 $claim=['acao'=>'retirar'];
 checkCad($run('auxiliar',$claim)['pedido']===null);
@@ -30,27 +29,42 @@ checkCad((int)$db->query('SELECT COUNT(*) FROM ivb_cadastros_eventos')->fetchCol
 $db->exec('CREATE TABLE fechamento_ivb_config (empresa_id INT,parametros TEXT)');
 $db->exec('CREATE TABLE ivb_previa_ultima_leitura (empresa_id INT,usuario_id INT,pedido_id TEXT,resultado TEXT)');
 putenv('IVB_E1_CADASTROS_EXECUCAO=S');
-putenv('IVB_E1_CADASTROS_AUTO=S');
+putenv('IVB_E1_CADASTROS_AUTO=S'); // A configuracao antiga nao pode iniciar um lote.
+$filaOciosa=static function($lotes,$eventos)use($db,$run,$claim) {
+    foreach (['principal','auxiliar','principal','auxiliar'] as $lado) {
+        checkCad($run($lado,$claim)['pedido']===null);
+    }
+    checkCad((int)$db->query('SELECT COUNT(*) FROM ivb_cadastros_execucoes')->fetchColumn()===$lotes);
+    checkCad((int)$db->query('SELECT COUNT(*) FROM ivb_cadastros_eventos')->fetchColumn()===$eventos);
+};
 $db->prepare('INSERT INTO ivb_previa_ultima_leitura VALUES(1,7,?,?)')->execute(['prev',json_encode(['empresa'=>1,'tabelas'=>[]])]);
+checkCad(!ivbCadExecAbrir($db,1,'prev',0));
+checkCad(!ivbCadExecAbrir($db,1,'',7));
+try { ivbCadExecAbrir($db,1,'prev',8); throw new Exception('Aceitou previa de outro operador'); }
+catch (RuntimeException $e) { checkCad($e->getMessage()==='Gere uma nova previa.'); }
+$filaOciosa(1,6);
 checkCad(ivbCadExecAbrir($db,1,'prev',7));
-checkCad(!ivbCadExecAbrir($db,1));
-$run('principal',$claim);
-$id=$db->query('SELECT id FROM ivb_cadastros_execucoes WHERE ativo=1')->fetchColumn();
+checkCad(!ivbCadExecAbrir($db,1,'prev',7));
+$job=$db->query('SELECT id,modo,chave,operador FROM ivb_cadastros_execucoes WHERE ativo=1')->fetch(PDO::FETCH_ASSOC);
+$id=$job['id'];
+checkCad($job['modo']==='manual' && $job['chave']==='m:prev' && (int)$job['operador']===7);
+$pedido=$run('principal',$claim)['pedido'];
+checkCad($pedido['id']===$id && $pedido['contexto']['esperados']===[]);
 $run('principal',['acao'=>'confirmar','id'=>$id,'etapa'=>'preparar','ok'=>true,'plano'=>'[]']);
 checkCad(!ivbCadExecAbrir($db,1,'prev',7));
-checkCad(ivbCadExecAbrir($db,1));
-checkCad(!ivbCadExecAbrir($db,1));
-checkCad((int)$db->query("SELECT COUNT(*) FROM ivb_cadastros_execucoes WHERE modo='automatico'")->fetchColumn()===1);
-echo "OK: entrega unica, ordem, recibos repetidos, historico e conclusao.\n";
+$filaOciosa(2,8);
+$db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,modo,etapa) VALUES('legado',1,1,'automatico','aplicar')");
+$filaOciosa(3,8);
+checkCad($db->query("SELECT etapa FROM ivb_cadastros_execucoes WHERE id='legado'")->fetchColumn()==='aplicar');
+echo "OK: fila exclusivamente manual, previa do operador, entrega unica, recibos repetidos e historico preservado.\n";
 
 // Optional fixture from the actual Python serializer; never use a real plan here.
 if (($argv[1]??null)==='--partes-sinteticas') {
-    putenv('IVB_E1_CADASTROS_AUTO=N');
     $msgs=json_decode(stream_get_contents(STDIN),true);
     $fim=array_pop($msgs);
     checkCad(count($msgs)>1 && $fim['id']==='job-sintetico');
-    $db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,etapa,contexto,quantidade)
-        VALUES('job-sintetico',2,1,'preparar_retirado','{}',0)");
+    $db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,modo,etapa,contexto,quantidade)
+        VALUES('job-sintetico',2,1,'manual','preparar_retirado','{}',0)");
     $call=static function($msg,$lado='principal',$empresa=2)use($db) {
         return ivbCadExecPasso($db,$empresa,$lado,['acao'=>'confirmar']+$msg);
     };

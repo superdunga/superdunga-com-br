@@ -5,7 +5,6 @@ $avisoCad = $_SESSION['ivb_empresas'][$empresaId]['aviso_cad'] ?? '';
 unset($_SESSION['ivb_empresas'][$empresaId]['aviso_cad']);
 ?>
 <h2 class="h6">Histórico de execução de cadastros</h2>
-<p>Automático: <?= ivbEmpresaEnv($empresaId,'IVB_CADASTROS_AUTO') === 'S' ? 'a cada 30 minutos' : 'desligado' ?></p>
 <?php if ($avisoCad): ?><p role="status"><?= $escCad($avisoCad) ?></p><?php endif; ?>
 <?php try {
     $qCad=$pdo_master->prepare('SELECT inicio,alterado,modo,operador,etapa,quantidade,tabelas,detalhe FROM ivb_cadastros_execucoes WHERE empresa=? ORDER BY inicio DESC,id DESC LIMIT 100');

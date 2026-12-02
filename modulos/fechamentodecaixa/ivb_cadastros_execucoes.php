@@ -8,16 +8,10 @@ function ivbCadExecAtivo(int $empresa): bool
     return ivbEmpresaEnv($empresa, 'IVB_CADASTROS_EXECUCAO') === 'S';
 }
 
-function ivbCadExecAbrir(PDO $db, int $empresa, string $previa = '', int $operador = 0): bool
+function ivbCadExecAbrir(PDO $db, int $empresa, string $previa, int $operador): bool
 {
-    $manual = $operador > 0;
-    if (!ivbCadExecAtivo($empresa) || (!$manual && ivbEmpresaEnv($empresa, 'IVB_CADASTROS_AUTO') !== 'S')) {
+    if ($operador <= 0 || trim($previa) === '' || !ivbCadExecAtivo($empresa)) {
         return false;
-    }
-    if (!$manual) {
-        $q=$db->prepare('SELECT 1 FROM ivb_cadastros_execucoes WHERE empresa=? AND (ativo=1 OR chave=?) LIMIT 1');
-        $q->execute([$empresa,'a:'.intdiv(time(),1800)]);
-        if ($q->fetchColumn()) { return false; }
     }
     $padrao = ivbConfigPadroes(ivbConfigDefinicao($empresa)['ivb']);
     list($config,$erros) = ivbConfigValidar(ivbConfigDefinicao($empresa)['ivb'],array_replace($padrao, ivbConfigCarregar($db, $empresa)));
@@ -29,30 +23,26 @@ function ivbCadExecAbrir(PDO $db, int $empresa, string $previa = '', int $operad
     $campos = ['EmpOrigem','EmpDestino','IntegraCadastros','ImportProduto','ImportTributacao','ImportCFOP',
         'ImportClientes','ImportFomaPagamento','ImportCidade','ImportFornecedor','ImportVendedor',
         'ImportTPRecebimento','ImportTPPagamento','ImportConhTransporte','ImportFuncionarios','ImportCaixaBanco','ImportTipoMovimetacao'];
-    $ctx = ['config'=>array_intersect_key($config,array_flip($campos))];
-    if ($manual) {
-        $q = $db->prepare('SELECT resultado FROM ivb_previa_ultima_leitura WHERE empresa_id=? AND usuario_id=? AND pedido_id=?');
-        $q->execute([$empresa,$operador,$previa]);
-        $p = json_decode((string)$q->fetchColumn(), true);
-        if (($p['empresa'] ?? null) !== $empresa || !is_array($p['tabelas'] ?? null)) {
-            throw new RuntimeException('Gere uma nova previa.');
-        }
-        $ctx['esperados'] = [];
-        foreach ($p['tabelas'] as $t=>$linhas) {
-            foreach ($linhas as $r) {
-                if (!isset($r['regstamp_origem'])) { throw new RuntimeException('Atualize o agente de previa e gere uma nova previa.'); }
-                $ctx['esperados'][] = [$t,$r['chave'],$r['regstamp_origem']];
-            }
+    $q = $db->prepare('SELECT resultado FROM ivb_previa_ultima_leitura WHERE empresa_id=? AND usuario_id=? AND pedido_id=?');
+    $q->execute([$empresa,$operador,$previa]);
+    $p = json_decode((string)$q->fetchColumn(), true);
+    if (($p['empresa'] ?? null) !== $empresa || !is_array($p['tabelas'] ?? null)) {
+        throw new RuntimeException('Gere uma nova previa.');
+    }
+    $ctx = ['config'=>array_intersect_key($config,array_flip($campos)), 'esperados'=>[]];
+    foreach ($p['tabelas'] as $t=>$linhas) {
+        foreach ($linhas as $r) {
+            if (!isset($r['regstamp_origem'])) { throw new RuntimeException('Atualize o agente de previa e gere uma nova previa.'); }
+            $ctx['esperados'][] = [$t,$r['chave'],$r['regstamp_origem']];
         }
     }
     $json = json_encode($ctx, JSON_UNESCAPED_UNICODE);
     if (!is_string($json)) { throw new RuntimeException('Contexto invalido.'); }
     $q = $db->prepare("INSERT INTO ivb_cadastros_execucoes
         (id,empresa,chave,ativo,modo,operador,etapa,contexto,inicio,alterado)
-        VALUES(?,?,?,1,?,?,'preparar',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+        VALUES(?,?,?,1,'manual',?,'preparar',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())");
     try {
-        $q->execute([bin2hex(random_bytes(16)), $empresa, $manual ? 'm:'.$previa : 'a:'.intdiv(time(),1800),
-            $manual?'manual':'automatico',$manual?$operador:null,$json]);
+        $q->execute([bin2hex(random_bytes(16)), $empresa, 'm:'.$previa, $operador, $json]);
         return true;
     } catch (PDOException $e) {
         if ((int)($e->errorInfo[1] ?? 0) === 1062 || ($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
@@ -64,11 +54,12 @@ function ivbCadExecAbrir(PDO $db, int $empresa, string $previa = '', int $operad
 function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
 {
     $retirar = ($req['acao'] ?? '') === 'retirar';
-    if ($retirar && $lado === 'principal') { ivbCadExecAbrir($db,$empresa); }
     $db->beginTransaction();
     try {
         $lock = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
-        $q = $db->prepare('SELECT * FROM ivb_cadastros_execucoes WHERE empresa=? AND ativo=1'.$lock);
+        // Somente pedidos manuais podem ser retirados. Aceite recibos de etapas ja entregues.
+        $q = $db->prepare('SELECT * FROM ivb_cadastros_execucoes WHERE empresa=? AND ativo=1'
+            .($retirar ? " AND modo='manual'" : '').$lock);
         $q->execute([$empresa]); $r = $q->fetch(PDO::FETCH_ASSOC);
         $recibo=null;
         if (!$retirar) {

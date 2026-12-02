@@ -1,12 +1,11 @@
-# Execucao exclusiva de cadastros
+# Execucao manual de cadastros
 
-A fila desta rotina nao consome a fila de documentos. O agente do principal consulta
-o painel a cada 15 segundos. Com o automatico habilitado, o painel abre no maximo
-um trabalho por janela UTC de 30 minutos, sem depender de navegador ou cron.
-Um indice unico reserva a empresa enquanto um dos modos estiver em andamento.
-O manual usa a ultima previa do operador e verifica chaves e REGSTAMP antes da escrita.
-Se a origem mudou, gere outra previa. As tabelas sem marcador de alteracao
-nao sao elegiveis para repeticao automatica.
+A fila desta rotina nao consome a fila de documentos. Para abrir um lote, o operador
+gera a previa na secao Cadastros e clica em Executar cadastros. A consulta periodica
+dos agentes apenas retira etapas de lotes manuais existentes; nao cria lotes.
+Um indice unico reserva a empresa enquanto o lote estiver em andamento. A mesma
+previa nao pode ser executada duas vezes. O principal confere as chaves e o REGSTAMP
+da previa antes da escrita. Se a origem mudou, gere outra previa.
 
 ## Ativacao por empresa
 
@@ -25,8 +24,7 @@ nao sao elegiveis para repeticao automatica.
 4. Na hospedagem configurar os verificadores privados dos tokens de producao
    de cada lado e `IVB_E<empresa>_CADASTROS_EXECUCAO=S`. Validar primeiro em
    copias dos bancos, inclusive simulando perda do recibo, e nao usar outro
-   integrador de cadastros concorrente. Para habilitar a agenda exclusiva
-   usar `IVB_E<empresa>_CADASTROS_AUTO=S`. Isto nao altera IntegraAuto de vendas.
+   integrador de cadastros concorrente. Nao ha agendamento para cadastros.
 
 O auxiliar confirma seu commit antes de o principal marcar os registros. Recibos
 identicos sao idempotentes. Uma escrita retirada nunca e reenviada automaticamente.
@@ -35,11 +33,16 @@ conferir o banco, os logs do agente e a tabela de eventos antes de qualquer
 intervencao. A tela apresenta os ultimos 100 trabalhos; o banco preserva os
 anteriores. Dados de escrita sao descartados quando o lote termina.
 
+Lotes automaticos antigos permanecem no historico. Se ainda houver um deles
+ativo, os agentes nao retiram outra etapa dele; um recibo de etapa ja entregue
+pode ser confirmado. Antes de liberar uma reserva antiga, confira o historico
+e os dois bancos. A mudanca nao cancela nem reenvia lotes existentes.
+
 ## Transporte e recuperacao de confirmacoes
 
 Aplicar primeiro a migracao aditiva de `ivb_cadastros_partes` do SQL acima e
-publicar o receptor antes de atualizar os agentes. Nada disso reabre lotes ou
-requer habilitar o automatico. Nunca reiniciar o agente antigo com um recibo
+publicar o receptor antes de atualizar os agentes. Nada disso reabre lotes.
+Nunca reiniciar o agente antigo com um recibo
 ainda somente em memoria para tentar recuperar um lote.
 
 Cada POST do agente de cadastros tem no maximo 750 KiB de JSON serializado.
