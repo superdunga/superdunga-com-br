@@ -25,7 +25,7 @@ def hex_valido(valor, tamanho):
     return isinstance(valor, str) and re.fullmatch(r'[a-f0-9]{%s}' % tamanho, valor) is not None
 
 
-def transporte(url, token, ca=None, *, empresa=1):
+def transporte(url, token, ca=None, *, empresa=1, limite=LIMITE):
     if type(empresa) is not int or not 1 <= empresa <= 999999999:
         raise ValueError('Empresa do agente invalida.')
     partes = urlsplit(url)
@@ -38,13 +38,13 @@ def transporte(url, token, ca=None, *, empresa=1):
         if acao not in ('retirar', 'confirmar'):
             raise ValueError('Acao fora do canal.')
         corpo = serializar(dados or {}).encode()
-        if len(corpo) > LIMITE:
+        if len(corpo) > limite:
             raise ValueError('Pedido acima do limite.')
         req = Request(f'{url}?acao={acao}&empresa={empresa}', data=corpo,
                       headers={'X-IVB-Producao-Token': token, 'Content-Type': 'application/json'})
         with cliente.open(req, timeout=12) as resposta:
-            raw = resposta.read(LIMITE + 1)
-            if len(raw) > LIMITE:
+            raw = resposta.read(limite + 1)
+            if len(raw) > limite:
                 raise ValueError('Resposta acima do limite.')
             return json.loads(raw)
 

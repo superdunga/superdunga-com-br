@@ -122,8 +122,13 @@
     const chaveUltima = 'ivb-previa:ultimo-pedido:' + (gerar.closest('[data-empresa]')?.dataset.empresa || '1');
     let solicitada = false;
 
-    function mostrar(dados) {
+    function mostrar(dados, id) {
         registros = lerPrevia(dados);
+        const executar = byId('executar');
+        if (executar) {
+            executar.value = id;
+            executar.disabled = !registros.length || registros.some(r => !r.regstamp_origem);
+        }
         const ignoradas = dados.tabelas_ignoradas ?? [];
         listarCadastros(ignoradas);
         const incluir = registros.filter((r) => r.acao === 'incluir').length;
@@ -148,7 +153,7 @@
             const id = localStorage.getItem(chaveUltima);
             if (!/^[a-f0-9]{32}$/.test(id || '')) return;
             const resposta = await chamarPrevia(id);
-            if (!solicitada && resposta.situacao === 'pronta') mostrar(resposta.previa);
+            if (!solicitada && resposta.situacao === 'pronta') mostrar(resposta.previa, id);
         } catch (_) { /* No visible data without a successful authorized read. */ }
     }
     restaurar();
@@ -163,7 +168,7 @@
             const pedido = await chamarPrevia();
             if (!/^[a-f0-9]{32}$/.test(pedido.id)) throw new Error('Pedido de prévia inválido.');
             const dados = await aguardarPrevia(pedido.id);
-            mostrar(dados);
+            mostrar(dados, pedido.id);
             try { localStorage.setItem(chaveUltima, pedido.id); } catch (_) { /* Optional browser storage. */ }
         } catch (erro) {
             estado.textContent = ['SyntaxError', 'TypeError', 'TimeoutError'].includes(erro.name)

@@ -52,12 +52,14 @@ def empacotar(valor):
     raise ValueError('Tipo de cadastro nao suportado pelo canal.')
 
 
-def montar(origem, mapa, config, *, empresa=1):
+def montar(origem, mapa, config, *, empresa=1, somente_pendentes=False):
     """Use an origin read-only transaction. No auxiliary read or approval is required."""
     operacoes = []
     origem_id = codigo_empresa(config.get('EmpOrigem', 1 if empresa == 1 else None))
     destino_id = codigo_empresa(config.get('EmpDestino', 1 if empresa == 1 else None))
     for spec, chaves, marcar in selecionar(mapa, config):
+        if somente_pendentes and not marcar:
+            continue
         tabela = spec['tabela']
         extras = (*chaves, 'REGSTAMP') if marcar else chaves
         filtro = "EMPRESA = ? AND REGIMPORT = 'N'" if marcar else 'EMPRESA = ?'
@@ -74,14 +76,14 @@ def montar(origem, mapa, config, *, empresa=1):
             'operacoes': operacoes, 'hash_operacoes': assinatura(operacoes)}
 
 
-def preparar(principal, mapa, config, *, empresa=1):
+def preparar(principal, mapa, config, *, empresa=1, somente_pendentes=False):
     from fdb.ibase import isc_tpb_version3, isc_tpb_read, isc_tpb_concurrency, isc_tpb_nowait
 
     tpb = bytes((isc_tpb_version3, isc_tpb_read, isc_tpb_concurrency, isc_tpb_nowait))
     principal.begin(tpb=tpb)
     try:
         with closing(principal.cursor()) as origem:
-            return montar(origem, mapa, config, empresa=empresa)
+            return montar(origem, mapa, config, empresa=empresa, somente_pendentes=somente_pendentes)
     finally:
         principal.rollback()
 

@@ -18,7 +18,8 @@ class PreviaCadastrosTest(unittest.TestCase):
     def test_classifica_pela_chave_do_ivb_sem_gravar(self):
         origem = self.principal.cursor.return_value
         destino = self.auxiliar.cursor.return_value
-        linhas = {'EST003': [(10, 4, 'BEBIDAS')], 'EST004': [('000001', 'GELATINA  ')]}
+        stamp = '2026-12-02 09:00:00'
+        linhas = {'EST003': [(10, 4, 'BEBIDAS', stamp)], 'EST004': [('000001', 'GELATINA  ', stamp)]}
         origem.execute.side_effect = lambda sql, _: setattr(
             origem.__iter__, 'return_value', linhas.get(sql.split(' FROM ')[1].split()[0], [])
         )
@@ -32,6 +33,7 @@ class PreviaCadastrosTest(unittest.TestCase):
         produto = previa['tabelas']['EST004'][0]
         self.assertEqual(produto['chave'], {'CODPRODUTO': '000001'})
         self.assertEqual(produto['acao'], 'atualizar')
+        self.assertEqual(produto['regstamp_origem'], stamp)
         self.assertEqual(produto['descricao_principal'], produto['descricao_auxiliar'])
         self.assertTrue(all("REGIMPORT = 'N'" in c.args[0] and c.args[1] == (1,)
                             for c in origem.execute.call_args_list))

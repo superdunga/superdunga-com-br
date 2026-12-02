@@ -81,6 +81,20 @@ if ($apiPrevia) {
 if (!isset($_SESSION['ivb_previa_csrf'])) {
     $_SESSION['ivb_previa_csrf'] = bin2hex(random_bytes(32));
 }
+require_once __DIR__.'/ivb_cadastros_execucoes.php';
+if ($postIvb && isset($_POST['executar_apenas_cadastros'])) {
+    if ($secaoIvb !== 'cadastros' || !isset($secoesIvb['cadastros']) || !ivbCadExecAtivo($empresaId)
+        || !hash_equals($_SESSION['ivb_previa_csrf'], (string)($_POST['csrf'] ?? ''))) {
+        http_response_code(403); exit;
+    }
+    try {
+        $ok = ivbCadExecAbrir($pdo_master, $empresaId, (string)$_POST['executar_apenas_cadastros'], $usuarioIvb);
+        $_SESSION['ivb_empresas'][$empresaId]['aviso_cad'] = $ok ? 'Lote de cadastros solicitado.' : 'Lote já solicitado ou outra execução em andamento.';
+    } catch (Throwable $e) {
+        $_SESSION['ivb_empresas'][$empresaId]['aviso_cad'] = 'Não foi possível executar. Confira a configuração e gere uma nova prévia.';
+    }
+    header('Location: integracao_vendas.php?secao=cadastros',true,303); exit;
+}
 if ($postIvb && isset($_POST['disparar_ivb_producao'])) {
     require_once __DIR__ . '/ivb_producao_canal.php';
     $csrf = $_POST['csrf_ivb_producao'] ?? null;
@@ -303,6 +317,9 @@ require __DIR__ . '/../../layout/header.php';
     </section>
 <?php endif; ?>
 <section aria-labelledby="previa-titulo" data-empresa="<?= $empresaId ?>">
+    <?php if (ivbCadExecAtivo($empresaId)): ?>
+        <?php require __DIR__.'/ivb_cadastros_historico_execucao.php'; ?>
+    <?php endif; ?>
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
         <h2 id="previa-titulo" class="h5 mb-0">Prévia dos cadastros pendentes</h2>
         <span class="badge text-bg-secondary">Somente leitura</span>
@@ -313,6 +330,12 @@ require __DIR__ . '/../../layout/header.php';
     </div>
     <p id="previa-estado" class="text-muted mb-3" role="status"><?= empty($historicoIvb) ? 'Nenhuma prévia carregada nesta tela.' : 'Nenhuma nova leitura solicitada.' ?></p>
     <div id="previa-resultado" hidden>
+        <?php if (ivbCadExecAtivo($empresaId)): ?>
+        <form method="post" action="?secao=cadastros" class="mb-2">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['ivb_previa_csrf'],ENT_QUOTES,'UTF-8') ?>">
+            <button id="previa-executar" name="executar_apenas_cadastros" disabled class="btn btn-success">Executar cadastros</button>
+        </form>
+        <?php endif; ?>
         <p id="previa-totais" class="fw-semibold mb-1"></p>
         <p class="small text-muted mb-3">Classificação pela chave do IVB. As descrições identificam os registros; não são uma comparação de todos os campos.</p>
         <div class="row g-3 mb-3">

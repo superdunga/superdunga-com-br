@@ -1,0 +1,125 @@
+<?php
+require_once __DIR__ . '/ivb_configuracao.php';
+require_once __DIR__ . '/ivb_acesso.php';
+
+function ivbCadExecAtivo(int $empresa): bool
+{
+    return ivbEmpresaEnv($empresa, 'IVB_CADASTROS_EXECUCAO') === 'S';
+}
+
+function ivbCadExecAbrir(PDO $db, int $empresa, string $previa = '', int $operador = 0): bool
+{
+    $manual = $operador > 0;
+    if (!ivbCadExecAtivo($empresa) || (!$manual && ivbEmpresaEnv($empresa, 'IVB_CADASTROS_AUTO') !== 'S')) {
+        return false;
+    }
+    if (!$manual) {
+        $q=$db->prepare('SELECT 1 FROM ivb_cadastros_execucoes WHERE empresa=? AND (ativo=1 OR chave=?) LIMIT 1');
+        $q->execute([$empresa,'a:'.intdiv(time(),1800)]);
+        if ($q->fetchColumn()) { return false; }
+    }
+    $padrao = ivbConfigPadroes(ivbConfigDefinicao($empresa)['ivb']);
+    list($config,$erros) = ivbConfigValidar(ivbConfigDefinicao($empresa)['ivb'],array_replace($padrao, ivbConfigCarregar($db, $empresa)));
+    if ($erros) { throw new RuntimeException('Configuracao IVB invalida.'); }
+    if (($config['IntegraCadastros'] ?? '') !== 'S') { return false; }
+    if (!ivbConfigConexoesConferem($empresa, $config, $padrao)) {
+        throw new RuntimeException('Conexoes da empresa nao conferem.');
+    }
+    $campos = ['EmpOrigem','EmpDestino','IntegraCadastros','ImportProduto','ImportTributacao','ImportCFOP',
+        'ImportClientes','ImportFomaPagamento','ImportCidade','ImportFornecedor','ImportVendedor',
+        'ImportTPRecebimento','ImportTPPagamento','ImportConhTransporte','ImportFuncionarios','ImportCaixaBanco','ImportTipoMovimetacao'];
+    $ctx = ['config'=>array_intersect_key($config,array_flip($campos))];
+    if ($manual) {
+        $q = $db->prepare('SELECT resultado FROM ivb_previa_ultima_leitura WHERE empresa_id=? AND usuario_id=? AND pedido_id=?');
+        $q->execute([$empresa,$operador,$previa]);
+        $p = json_decode((string)$q->fetchColumn(), true);
+        if (($p['empresa'] ?? null) !== $empresa || !is_array($p['tabelas'] ?? null)) {
+            throw new RuntimeException('Gere uma nova previa.');
+        }
+        $ctx['esperados'] = [];
+        foreach ($p['tabelas'] as $t=>$linhas) {
+            foreach ($linhas as $r) {
+                if (!isset($r['regstamp_origem'])) { throw new RuntimeException('Atualize o agente de previa e gere uma nova previa.'); }
+                $ctx['esperados'][] = [$t,$r['chave'],$r['regstamp_origem']];
+            }
+        }
+    }
+    $json = json_encode($ctx, JSON_UNESCAPED_UNICODE);
+    if (!is_string($json)) { throw new RuntimeException('Contexto invalido.'); }
+    $q = $db->prepare("INSERT INTO ivb_cadastros_execucoes
+        (id,empresa,chave,ativo,modo,operador,etapa,contexto,inicio,alterado)
+        VALUES(?,?,?,1,?,?,'preparar',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+    try {
+        $q->execute([bin2hex(random_bytes(16)), $empresa, $manual ? 'm:'.$previa : 'a:'.intdiv(time(),1800),
+            $manual?'manual':'automatico',$manual?$operador:null,$json]);
+        return true;
+    } catch (PDOException $e) {
+        if ((int)($e->errorInfo[1] ?? 0) === 1062 || ($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+            && strpos($e->getMessage(),'UNIQUE constraint failed')!==false)) { return false; }
+        throw $e;
+    }
+}
+
+function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
+{
+    $retirar = ($req['acao'] ?? '') === 'retirar';
+    if ($retirar && $lado === 'principal') { ivbCadExecAbrir($db,$empresa); }
+    $db->beginTransaction();
+    try {
+        $lock = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $q = $db->prepare('SELECT * FROM ivb_cadastros_execucoes WHERE empresa=? AND ativo=1'.$lock);
+        $q->execute([$empresa]); $r = $q->fetch(PDO::FETCH_ASSOC);
+        $recibo=null;
+        if (!$retirar) {
+            $recibo=hash('sha256',$lado.':'.json_encode($req));
+            $q=$db->prepare('SELECT 1 FROM ivb_cadastros_eventos WHERE empresa=? AND lote=? AND recibo=?');
+            $q->execute([$empresa,$req['id']??'',$recibo]);
+            if ($q->fetchColumn()) { $db->commit(); return ['ok'=>true]; }
+        }
+        $out = ['pedido'=>null]; $evento=null;
+        if ($retirar && $r && in_array($r['etapa'],$lado==='principal'?['preparar','marcar']:['aplicar'],true)) {
+            $out['pedido'] = ['id'=>$r['id'],'etapa'=>$r['etapa'],'empresa'=>$empresa,
+                'contexto'=>json_decode($r['contexto'],true),'plano'=>$r['plano'],'assinatura'=>$r['assinatura']];
+            $db->prepare("UPDATE ivb_cadastros_execucoes SET etapa=?,alterado=UTC_TIMESTAMP() WHERE id=?")
+                ->execute([$r['etapa'].'_retirado',$r['id']]);
+            $evento=$r['etapa'].'_retirado';
+        } elseif (!$retirar) {
+            if (!$r || $r['id'] !== ($req['id'] ?? '') || $r['etapa'] !== ($req['etapa'] ?? '').'_retirado'
+                || !in_array($req['etapa'],$lado==='principal'?['preparar','marcar']:['aplicar'],true)) {
+                throw new RuntimeException('Recibo fora de ordem.');
+            }
+            $plano=$r['plano']; $hash=$r['assinatura']; $n=(int)$r['quantidade']; $det=''; $tabelas=$r['tabelas'];
+            if (($req['ok'] ?? null) === false) {
+                $etapa=$req['etapa']==='preparar'?'falhou':'conferencia';
+                $det=substr(preg_replace('/[^A-Za-z0-9_ .:-]/','',(string)($req['erro']??'Erro no conector')),0,160);
+            } elseif (($req['ok'] ?? null) !== true) { throw new RuntimeException('Resposta invalida.'); }
+            elseif ($req['etapa']==='preparar') {
+                $plano=$req['plano']??null;
+                $ops=is_string($plano)?json_decode($plano,true):null;
+                if (!is_array($ops) || count($ops)>1000 || substr(ltrim($plano),0,1)!=='[') { throw new RuntimeException('Plano invalido.'); }
+                $totais=[];
+                foreach ($ops as $op) {
+                    $t=$op['tabela']??'';
+                    if (!in_array($t,['EST002','EST003','EST004','EST017','EST021','EST038','EST018','CR002','REP003','REP004','CP003','EST001','CR004','CP002','REP001','BNC003','BNC004','BNC002','BNC005','BNC008','BNC014'],true)
+                        || ($op['acao']??'')!=='upsert') { throw new RuntimeException('Operacao fora de cadastros.'); }
+                    $totais[$t]=($totais[$t]??0)+1;
+                }
+                $tabelas=json_encode($totais);
+                $n=count($ops); $hash=hash('sha256',$plano); $etapa=$n?'aplicar':'sem_pendencias';
+            } else {
+                if (!is_string($req['prova']??null) || !hash_equals($hash,$req['prova'])) { throw new RuntimeException('Comprovante invalido.'); }
+                $etapa=$req['etapa']==='aplicar'?'marcar':'concluido';
+            }
+            $ativo=in_array($etapa,['falhou','sem_pendencias','concluido'],true)?null:1;
+            $db->prepare('UPDATE ivb_cadastros_execucoes SET etapa=?,ativo=?,plano=?,contexto=?,assinatura=?,quantidade=?,tabelas=?,detalhe=?,alterado=UTC_TIMESTAMP() WHERE id=?')
+                ->execute([$etapa,$ativo,$ativo?$plano:null,$ativo?$r['contexto']:null,$hash,$n,$tabelas,$det,$r['id']]);
+            $evento=$etapa;
+            $out=['ok'=>true];
+        }
+        if ($evento !== null) {
+            $db->prepare('INSERT INTO ivb_cadastros_eventos (empresa,lote,evento,recibo,em) VALUES(?,?,?,?,UTC_TIMESTAMP())')
+                ->execute([$empresa,$r['id'],$evento,$recibo]);
+        }
+        $db->commit(); return $out;
+    } catch (Throwable $e) { $db->rollBack(); throw $e; }
+}

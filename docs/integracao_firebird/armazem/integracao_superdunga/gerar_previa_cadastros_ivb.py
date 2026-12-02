@@ -60,13 +60,13 @@ def gerar_previa(principal, auxiliar, ignorar=(), *, empresa=1,
                     campos = ', '.join(chaves)
                     correspondencia = ' AND '.join(f'{chave} = ?' for chave in chaves)
                     origem.execute(
-                        f"SELECT {campos}, {descricao} FROM {tabela} "
+                        f"SELECT {campos}, {descricao}, REGSTAMP FROM {tabela} "
                         f"WHERE EMPRESA = ? AND REGIMPORT = 'N' ORDER BY {campos}",
                         (codigo_origem,),
                     )
                     registros = []
                     for linha in origem:
-                        valores = linha[:-1]
+                        valores = linha[:-2]
                         destino.execute(
                             f'SELECT {descricao} FROM {tabela} WHERE EMPRESA = ? AND {correspondencia}',
                             (codigo_destino, *valores),
@@ -75,7 +75,8 @@ def gerar_previa(principal, auxiliar, ignorar=(), *, empresa=1,
                         registros.append({
                             'chave': {campo: texto(valor) for campo, valor in zip(chaves, valores)},
                             'acao': 'atualizar' if atual is not None else 'incluir',
-                            'descricao_principal': texto(linha[-1]),
+                            'descricao_principal': texto(linha[-2]),
+                            'regstamp_origem': texto(linha[-1]),
                             'descricao_auxiliar': texto(atual[0]) if atual is not None else None,
                         })
                     tabelas[tabela] = registros
