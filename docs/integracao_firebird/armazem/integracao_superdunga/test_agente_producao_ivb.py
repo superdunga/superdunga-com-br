@@ -42,7 +42,7 @@ def agendar(privado, pedido):
 
 
 @contextmanager
-def canal(raiz, tokens):
+def canal(raiz, tokens, endpoint=ENDPOINT, extra_env=None):
     web, privado = raiz / 'web', raiz / 'privado'
     web.mkdir()
     privado.mkdir()
@@ -60,10 +60,10 @@ require getenv('IVB_TEST_ENDPOINT');
                     '-nodes', '-days', '1', '-subj', '/CN=localhost',
                     '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', str(chave), '-out', str(cert)],
                    capture_output=True, check=True)
-    env = {**os.environ, 'IVB_TEST_PROXY': proxy, 'IVB_TEST_ENDPOINT': str(ENDPOINT),
+    env = {**os.environ, 'IVB_TEST_PROXY': proxy, 'IVB_TEST_ENDPOINT': str(endpoint),
            'IVB_PRODUCAO_CANAL': 'S', 'IVB_PRODUCAO_CANAL_DIR': str(privado),
            **{f'IVB_PRODUCAO_{lado.upper()}_SHA256': hashlib.sha256(t.encode()).hexdigest()
-              for lado, t in tokens.items()}}
+              for lado, t in tokens.items()}, **(extra_env or {})}
     php_porta = porta()
     with subprocess.Popen([PHP, '-S', f'127.0.0.1:{php_porta}', '-t', str(web), str(router)], env=env,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -102,7 +102,7 @@ require getenv('IVB_TEST_ENDPOINT');
                 net = threading.Thread(target=server.serve_forever, daemon=True)
                 net.start()
                 try:
-                    yield f'https://127.0.0.1:{server.server_port}/ivb_producao_agente.php', cert, privado
+                    yield f'https://127.0.0.1:{server.server_port}/{endpoint.name}', cert, privado
                 finally:
                     server.shutdown()
                     net.join()

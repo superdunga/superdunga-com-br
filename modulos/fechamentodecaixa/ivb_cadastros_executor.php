@@ -15,7 +15,10 @@ try {
     $raw=file_get_contents('php://input',false,null,0,16777217);
     $dados=strlen($raw)<=16777216?json_decode($raw,true):null;
     if (!is_array($dados) || !in_array($_GET['acao']??'',['retirar','confirmar'],true)) { http_response_code(400); exit; }
+    if (array_key_exists('envio',$dados) && strlen($raw)>750*1024) { http_response_code(413); exit; }
     require __DIR__.'/../../config/conexao.php';
     $dados['acao']=$_GET['acao'];
     echo json_encode(ivbCadExecPasso($pdo_master,$empresa,$lado,$dados));
-} catch (Throwable $e) { error_log('IVB cadastros: '.get_class($e)); http_response_code(503); echo '{"erro":"Canal indisponivel"}'; }
+} catch (DomainException $e) { http_response_code(409); echo '{"erro":"Conflito na confirmacao"}'; }
+catch (InvalidArgumentException $e) { http_response_code(400); echo '{"erro":"Confirmacao invalida"}'; }
+catch (Throwable $e) { error_log('IVB cadastros: '.get_class($e)); http_response_code(503); echo '{"erro":"Canal indisponivel"}'; }

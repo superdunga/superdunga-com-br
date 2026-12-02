@@ -6,6 +6,7 @@ $db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTI
 $db->sqliteCreateFunction('UTC_TIMESTAMP',static function(){ return gmdate('Y-m-d H:i:s'); });
 $db->exec('CREATE TABLE ivb_cadastros_execucoes (id TEXT PRIMARY KEY,empresa INT,chave TEXT,ativo INT,modo TEXT,operador INT,etapa TEXT,contexto TEXT,plano TEXT,assinatura TEXT,quantidade INT,tabelas TEXT,detalhe TEXT,inicio TEXT,alterado TEXT, UNIQUE(empresa,ativo),UNIQUE(empresa,chave))');
 $db->exec('CREATE TABLE ivb_cadastros_eventos (empresa INT,lote TEXT,evento TEXT,recibo TEXT,em TEXT)');
+$db->exec('CREATE TABLE ivb_cadastros_partes (empresa INT,lote TEXT,indice INT,assinatura TEXT,tamanho INT,partes INT,trecho BLOB, PRIMARY KEY(empresa,lote,indice))');
 $db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,etapa,contexto,quantidade) VALUES('job',1,1,'preparar','{}',0)");
 $run=static function($lado,$r)use($db){return ivbCadExecPasso($db,1,$lado,$r);};
 $claim=['acao'=>'retirar'];
@@ -41,3 +42,55 @@ checkCad(ivbCadExecAbrir($db,1));
 checkCad(!ivbCadExecAbrir($db,1));
 checkCad((int)$db->query("SELECT COUNT(*) FROM ivb_cadastros_execucoes WHERE modo='automatico'")->fetchColumn()===1);
 echo "OK: entrega unica, ordem, recibos repetidos, historico e conclusao.\n";
+
+// Optional fixture from the actual Python serializer; never use a real plan here.
+if (($argv[1]??null)==='--partes-sinteticas') {
+    putenv('IVB_E1_CADASTROS_AUTO=N');
+    $msgs=json_decode(stream_get_contents(STDIN),true);
+    $fim=array_pop($msgs);
+    checkCad(count($msgs)>1 && $fim['id']==='job-sintetico');
+    $db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,etapa,contexto,quantidade)
+        VALUES('job-sintetico',2,1,'preparar_retirado','{}',0)");
+    $call=static function($msg,$lado='principal',$empresa=2)use($db) {
+        return ivbCadExecPasso($db,$empresa,$lado,['acao'=>'confirmar']+$msg);
+    };
+    $rejeita=static function($acao) {
+        try { $acao(); } catch (DomainException $e) { return; }
+        throw new Exception('Deveria rejeitar o recibo.');
+    };
+    $rejeita(function()use($call,$msgs){$call($msgs[0],'auxiliar');});
+    $rejeita(function()use($call,$msgs){$call($msgs[0],'principal',1);});
+    $primeira=array_shift($msgs);
+    foreach (array_reverse($msgs) as $msg) {
+        checkCad($call($msg)['indice']===$msg['indice']);
+        checkCad($call($msg)['indice']===$msg['indice']);
+    }
+    $rejeita(function()use($call,$fim){$call($fim);});
+    checkCad(ivbCadExecPasso($db,2,'auxiliar',['acao'=>'retirar'])['pedido']===null);
+    $aviso=['id'=>$fim['id'],'etapa'=>'preparar','aviso'=>'HTTP 413; tentativa 1; parte 0'];
+    checkCad($call($aviso)['ok'] && $call($aviso)['ok']);
+    checkCad($db->query('SELECT etapa FROM ivb_cadastros_execucoes WHERE empresa=2')->fetchColumn()==='preparar_retirado');
+    $trocada=$msgs[0]; $trocada['trecho'].='x';
+    $rejeita(function()use($call,$trocada){$call($trocada);});
+    $trocada=$primeira; $trocada['hash']=str_repeat('0',64);
+    $rejeita(function()use($call,$trocada){$call($trocada);});
+    // Same manifest, bad aggregate hash must never release an auxiliary write.
+    $db->exec("UPDATE ivb_cadastros_partes SET trecho='X'||substr(CAST(trecho AS BLOB),2) WHERE indice=1");
+    $call($primeira);
+    $rejeita(function()use($call,$fim){$call($fim);});
+    $db->prepare('UPDATE ivb_cadastros_partes SET trecho=? WHERE indice=1')->execute([$msgs[0]['trecho']]);
+    checkCad($call($fim)['ok'] && $call($fim)['ok']);
+    checkCad((int)$db->query('SELECT COUNT(*) FROM ivb_cadastros_partes')->fetchColumn()===0);
+    $pedido=ivbCadExecPasso($db,2,'auxiliar',$claim)['pedido'];
+    checkCad($pedido['assinatura']===$fim['hash'] && hash('sha256',$pedido['plano'])===$fim['hash']);
+    checkCad(count(json_decode($pedido['plano'],true))===539);
+    checkCad(ivbCadExecPasso($db,2,'auxiliar',$claim)['pedido']===null);
+    $prova=['id'=>$fim['id'],'etapa'=>'aplicar','ok'=>true,'prova'=>$fim['hash']];
+    checkCad($call($prova,'auxiliar')['ok'] && $call($prova,'auxiliar')['ok']);
+    checkCad(ivbCadExecPasso($db,2,'principal',$claim)['pedido']['etapa']==='marcar');
+    checkCad(ivbCadExecPasso($db,2,'principal',$claim)['pedido']===null);
+    $prova['etapa']='marcar';
+    checkCad($call($prova)['ok'] && $call($prova)['ok'] && $call($fim)['ok']);
+    checkCad((int)$db->query("SELECT COUNT(*) FROM ivb_cadastros_eventos WHERE empresa=2")->fetchColumn()===6);
+    echo "OK: 539 ficticios, hash integral, retirada unica por lado; sem Firebird.\n";
+}

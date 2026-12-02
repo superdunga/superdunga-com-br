@@ -34,3 +34,47 @@ Se um agente parar entre a retirada e o recibo, o trabalho continua reservado;
 conferir o banco, os logs do agente e a tabela de eventos antes de qualquer
 intervencao. A tela apresenta os ultimos 100 trabalhos; o banco preserva os
 anteriores. Dados de escrita sao descartados quando o lote termina.
+
+## Transporte e recuperacao de confirmacoes
+
+Aplicar primeiro a migracao aditiva de `ivb_cadastros_partes` do SQL acima e
+publicar o receptor antes de atualizar os agentes. Nada disso reabre lotes ou
+requer habilitar o automatico. Nunca reiniciar o agente antigo com um recibo
+ainda somente em memoria para tentar recuperar um lote.
+
+Cada POST do agente de cadastros tem no maximo 750 KiB de JSON serializado.
+O plano grande segue em partes numeradas com o mesmo lote, tamanho e SHA-256;
+repetir uma parte identica nao a duplica. O auxiliar so pode retirar o plano
+depois de confirmar o conjunto completo. Os fragmentos sao excluidos na mesma
+transacao que avanca a etapa. Respostas perdidas de aplicar/marcar repetem
+somente o recibo, nunca a gravacao. Manter o limite da hospedagem.
+
+O agente novo salva o recibo e o progresso protegidos por DPAPI do usuario
+do servico, em `%LOCALAPPDATA%\SuperDunga-IVB-Cadastros` (a pasta base pode
+ser configurada em `IVB_CAD_ESTADO`; usar pasta privada). Na inicializacao,
+resolve a confirmacao pendente antes de retirar trabalho novo. Se houver uma
+queda entre o commit Firebird e a criacao do recibo local, a retirada continua
+reservada e exige conferencia manual; o agente nao repete o commit.
+
+Timeouts, falhas transitorias de conexao e HTTP 500/502/503/504 permitem ate
+quatro tentativas por mensagem (intervalos de 5, 10 e 20 s). Em outros erros,
+inclusive redirecionamento, 4xx e resposta JSON invalida, a confirmacao para.
+O arquivo `confirmacao-E<empresa>-<lado>.bloqueada` contem apenas o alerta.
+Quando o canal permite, um unico aviso curto e registrado no historico sem
+avancar a etapa. Antes de remover a trava, confirmar causa e estado do lote;
+preservar o arquivo DPAPI e a identidade do servico. Nao acionar Executar,
+nao mudar a etapa no banco e nao registrar corpo, token ou dados cadastrais.
+
+Para testar o transporte nos backups, definir `IVB_TEST_FBK_DIR` com os dois
+arquivos locais `ESTOQUE-principal.fbk` e `ESTOQUE-auxiliar.fbk`, e usar
+`python -B -m unittest -v test_cadastros_partes_firebird_ivb` na pasta do
+agente. O teste requer Firebird embedded (`IVB_FIREBIRD_TEST_DLL` e gbak ao
+lado da DLL), fdb, PHP com SQLite e OpenSSL. Restaura em arquivos temporarios
+novos; o painel de ensaio escuta somente em loopback. Nunca usar um DSN
+remoto neste ensaio. Um teste omitido nao libera publicacao.
+
+No piloto E1, distribuir `atualizar_agente_confirmacao_e1.ps1` junto com
+`agente_cadastros_periodico.py` fora da raiz publica. O atualizador exige
+uma versao conhecida, verifica o hash e substitui apenas o arquivo em disco,
+com backup. Nao altera credenciais, fila, inicio do servico nem processo
+em execucao. A versao em memoria so muda na proxima inicializacao segura.

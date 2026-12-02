@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/ivb_configuracao.php';
 require_once __DIR__ . '/ivb_acesso.php';
+require_once __DIR__ . '/ivb_cadastros_partes.php';
 
 function ivbCadExecAtivo(int $empresa): bool
 {
@@ -86,34 +87,61 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
         } elseif (!$retirar) {
             if (!$r || $r['id'] !== ($req['id'] ?? '') || $r['etapa'] !== ($req['etapa'] ?? '').'_retirado'
                 || !in_array($req['etapa'],$lado==='principal'?['preparar','marcar']:['aplicar'],true)) {
-                throw new RuntimeException('Recibo fora de ordem.');
+                throw new DomainException('Recibo fora de ordem.');
+            }
+            if (array_key_exists('aviso',$req)) {
+                if (count($req)!==4 || !is_string($req['aviso']) ||
+                    !preg_match('/^(HTTP [1-5][0-9]{2}|[A-Za-z]{1,45}); tentativa [1-4]; parte (final|[0-9]{1,3})$/D',$req['aviso'])) {
+                    throw new InvalidArgumentException('Aviso invalido.');
+                }
+                $db->prepare('UPDATE ivb_cadastros_execucoes SET detalhe=?,alterado=UTC_TIMESTAMP() WHERE empresa=? AND id=?')
+                    ->execute(['Confirmacao suspensa: '.$req['aviso'],$empresa,$r['id']]);
+                $db->prepare('INSERT INTO ivb_cadastros_eventos (empresa,lote,evento,recibo,em) VALUES(?,?,?,?,UTC_TIMESTAMP())')
+                    ->execute([$empresa,$r['id'],'confirmacao_suspensa',$recibo]);
+                $db->commit(); return ['ok'=>true];
+            }
+            $reunido=null;
+            if (array_key_exists('envio',$req)) {
+                if ($lado!=='principal' || $req['etapa']!=='preparar') { throw new DomainException('Etapa incorreta.'); }
+                $reunido=ivbCadReceberParte($db,$empresa,$r['id'],$req);
+                if ($reunido===null) {
+                    $db->commit(); return ['ok'=>true,'indice'=>$req['indice']];
+                }
             }
             $plano=$r['plano']; $hash=$r['assinatura']; $n=(int)$r['quantidade']; $det=''; $tabelas=$r['tabelas'];
             if (($req['ok'] ?? null) === false) {
                 $etapa=$req['etapa']==='preparar'?'falhou':'conferencia';
                 $det=substr(preg_replace('/[^A-Za-z0-9_ .:-]/','',(string)($req['erro']??'Erro no conector')),0,160);
-            } elseif (($req['ok'] ?? null) !== true) { throw new RuntimeException('Resposta invalida.'); }
+            } elseif (($req['ok'] ?? null) !== true) { throw new InvalidArgumentException('Resposta invalida.'); }
             elseif ($req['etapa']==='preparar') {
-                $plano=$req['plano']??null;
+                $plano=$reunido??($req['plano']??null);
+                if ($reunido===null) {
+                    $q=$db->prepare('SELECT 1 FROM ivb_cadastros_partes WHERE empresa=? AND lote=? LIMIT 1');
+                    $q->execute([$empresa,$r['id']]);
+                    if ($q->fetchColumn()) { throw new DomainException('Envio em partes em andamento.'); }
+                }
                 $ops=is_string($plano)?json_decode($plano,true):null;
-                if (!is_array($ops) || count($ops)>1000 || substr(ltrim($plano),0,1)!=='[') { throw new RuntimeException('Plano invalido.'); }
+                if (!is_array($ops) || count($ops)>1000 || substr(ltrim($plano),0,1)!=='[') { throw new InvalidArgumentException('Plano invalido.'); }
                 $totais=[];
                 foreach ($ops as $op) {
                     $t=$op['tabela']??'';
                     if (!in_array($t,['EST002','EST003','EST004','EST017','EST021','EST038','EST018','CR002','REP003','REP004','CP003','EST001','CR004','CP002','REP001','BNC003','BNC004','BNC002','BNC005','BNC008','BNC014'],true)
-                        || ($op['acao']??'')!=='upsert') { throw new RuntimeException('Operacao fora de cadastros.'); }
+                        || ($op['acao']??'')!=='upsert') { throw new InvalidArgumentException('Operacao fora de cadastros.'); }
                     $totais[$t]=($totais[$t]??0)+1;
                 }
                 $tabelas=json_encode($totais);
                 $n=count($ops); $hash=hash('sha256',$plano); $etapa=$n?'aplicar':'sem_pendencias';
             } else {
-                if (!is_string($req['prova']??null) || !hash_equals($hash,$req['prova'])) { throw new RuntimeException('Comprovante invalido.'); }
+                if (!is_string($req['prova']??null) || !hash_equals($hash,$req['prova'])) { throw new DomainException('Comprovante invalido.'); }
                 $etapa=$req['etapa']==='aplicar'?'marcar':'concluido';
             }
             $ativo=in_array($etapa,['falhou','sem_pendencias','concluido'],true)?null:1;
             $db->prepare('UPDATE ivb_cadastros_execucoes SET etapa=?,ativo=?,plano=?,contexto=?,assinatura=?,quantidade=?,tabelas=?,detalhe=?,alterado=UTC_TIMESTAMP() WHERE id=?')
                 ->execute([$etapa,$ativo,$ativo?$plano:null,$ativo?$r['contexto']:null,$hash,$n,$tabelas,$det,$r['id']]);
             $evento=$etapa;
+            if ($req['etapa']==='preparar') {
+                $db->prepare('DELETE FROM ivb_cadastros_partes WHERE empresa=? AND lote=?')->execute([$empresa,$r['id']]);
+            }
             $out=['ok'=>true];
         }
         if ($evento !== null) {

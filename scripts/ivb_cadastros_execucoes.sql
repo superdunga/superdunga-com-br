@@ -19,6 +19,17 @@ CREATE TABLE IF NOT EXISTS ivb_cadastros_execucoes (
   KEY historico_empresa (empresa,inicio)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS ivb_cadastros_partes (
+  empresa INT NOT NULL,
+  lote CHAR(32) NOT NULL,
+  indice INT NOT NULL,
+  assinatura CHAR(64) NOT NULL,
+  tamanho INT NOT NULL,
+  partes INT NOT NULL,
+  trecho MEDIUMBLOB NOT NULL,
+  PRIMARY KEY (empresa,lote,indice)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS ivb_cadastros_eventos (
   seq BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   empresa INT NOT NULL,
