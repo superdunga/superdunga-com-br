@@ -264,7 +264,6 @@ require __DIR__ . '/../../layout/header.php';
         <span id="execucao-cad-indisponivel" class="small text-muted">Execução indisponível neste ambiente.</span>
     <?php endif; ?>
 </section>
-<?php require __DIR__ . '/ivb_cadastros_ultima_previa.php'; ?>
 <?php endif; ?>
 
 <?php if ($secaoIvb === 'vendas'): ?>
