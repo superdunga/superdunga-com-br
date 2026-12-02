@@ -24,6 +24,46 @@ if (!$dataInicio || !$dataFim || $dataInicio->format('Y-m-d') !== $inicio ||
     $dataFim = new DateTimeImmutable($fim);
 }
 
+$editaCms = strtoupper(trim($_SESSION['nivel'] ?? '')) === 'MASTER';
+$cms = [1, 2, 3, 12];
+$erroCms = '';
+if ($editaCms && empty($_SESSION['cupons_cms_token'])) {
+    $_SESSION['cupons_cms_token'] = bin2hex(random_bytes(32));
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$editaCms || !is_string($_POST['token'] ?? null) ||
+        !hash_equals($_SESSION['cupons_cms_token'], $_POST['token'])) {
+        http_response_code(403);
+        exit('Acesso negado.');
+    }
+    $texto = $_POST['cms'] ?? null;
+    if (!is_string($texto) || strlen($texto) > 1000 ||
+        (trim($texto) !== '' && !preg_match('/^\s*[1-9][0-9]{0,8}(?:\s*,\s*[1-9][0-9]{0,8})*\s*$/D', $texto))) {
+        $erroCms = 'Informe codigos positivos separados por virgula.';
+    } else {
+        $lista = trim($texto) === '' ? [] : array_unique(array_map('intval', explode(',', $texto)));
+        sort($lista, SORT_NUMERIC);
+        $pdo_master->exec("CREATE TABLE IF NOT EXISTS fechamento_cupons_cms (
+            empresa_id INT NOT NULL PRIMARY KEY, cms VARCHAR(1000) NOT NULL
+        ) ENGINE=InnoDB");
+        $salvar = $pdo_master->prepare('INSERT INTO fechamento_cupons_cms (empresa_id,cms)
+            VALUES (?,?) ON DUPLICATE KEY UPDATE cms=VALUES(cms)');
+        $salvar->execute([$empresaId, implode(',', $lista)]);
+        header('Location: cupons_fiscais.php?' . http_build_query(['inicio'=>$inicio,'fim'=>$fim,'salvo'=>1]), true, 303);
+        exit;
+    }
+}
+try {
+    $cfg = $pdo_master->prepare('SELECT cms FROM fechamento_cupons_cms WHERE empresa_id=?');
+    $cfg->execute([$empresaId]);
+    $valorCms = $cfg->fetchColumn();
+    if ($valorCms !== false) {
+        $cms = $valorCms === '' ? [] : array_map('intval', explode(',', $valorCms));
+    }
+} catch (PDOException $e) {
+    if ($e->getCode() !== '42S02') { throw $e; }
+}
+$filtroCms = $cms ? 'CMCONTADOR IN (' . implode(',', $cms) . ')' : '1=0';
 $fiscaisDisponiveis = false;
 foreach (['armazem_est007_auxiliar', 'armazem_est026_auxiliar'] as $tabela) {
     $consulta = $pdo_master->prepare("SELECT 1 FROM $tabela WHERE EMPRESA = ? LIMIT 1");
@@ -41,7 +81,7 @@ $consultas = [
     'recebiveis' => "SELECT DATE(data_venda) AS dia, SUM(COALESCE(valor_bruto, 0)) AS total
                      FROM armazem_conciliacao_recebimentos
                      WHERE empresa_id = :empresa AND data_venda >= :inicio AND data_venda < :fim
-                       AND CMCONTADOR IN (1, 2, 3, 12)
+                       AND $filtroCms
                      GROUP BY DATE(data_venda)",
 ];
 if ($fiscaisDisponiveis) {
@@ -107,6 +147,22 @@ require '../../layout/header.php';
                 </div>
                 <button class="btn btn-primary btn-sm" type="submit">Filtrar</button>
             </form>
+            <?php if ($editaCms): ?>
+                <form method="post" class="d-flex flex-wrap align-items-end gap-2 mb-3">
+                    <input type="hidden" name="token" value="<?= htmlspecialchars($_SESSION['cupons_cms_token']) ?>">
+                    <div>
+                        <label for="cupons-cms" class="form-label small mb-1">CMs dos receb&iacute;veis</label>
+                        <input id="cupons-cms" name="cms" class="form-control form-control-sm" maxlength="1000"
+                            aria-describedby="cupons-cms-ajuda" value="<?= htmlspecialchars($erroCms && is_string($_POST['cms'] ?? null) ? $_POST['cms'] : implode(', ', $cms)) ?>">
+                        <small id="cupons-cms-ajuda" class="text-muted">Separe por v&iacute;rgula. Lista vazia: nenhum receb&iacute;vel.</small>
+                    </div>
+                    <button class="btn btn-outline-primary btn-sm" type="submit">Salvar CMs</button>
+                </form>
+                <?php if ($erroCms): ?><p class="text-danger" role="alert"><?= htmlspecialchars($erroCms) ?></p>
+                <?php elseif (isset($_GET['salvo'])): ?><p class="text-success" role="status">CMs salvos.</p><?php endif; ?>
+            <?php else: ?>
+                <p>CMs dos receb&iacute;veis: <?= $cms ? implode(', ', $cms) : 'Nenhum' ?></p>
+            <?php endif; ?>
             <?php if ($erroPeriodo): ?>
                 <div class="alert alert-warning" role="alert"><?= htmlspecialchars($erroPeriodo) ?></div>
             <?php endif; ?>
