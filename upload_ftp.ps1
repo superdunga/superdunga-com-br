@@ -15,9 +15,7 @@ param(
     [string]$RemoteBase,
 
     [Parameter(Mandatory = $true)]
-    [string[]]$Files,
-
-    [switch]$IgnoreInvalidCertificate
+    [string[]]$Files
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,15 +36,11 @@ function Send-FtpFile {
     $remoteUri = "ftp://$Server`:$Port$RemoteBase/$remotePath"
 
     $curlArgs = @(
-        '--silent', '--show-error', '--fail', '--ssl-reqd', '--ftp-pasv', '--ftp-create-dirs',
+        '--disable', '--silent', '--show-error', '--fail', '--ssl-reqd', '--ftp-pasv', '--ftp-create-dirs',
         '--user', "$Username`:$Password",
         '--upload-file', $localPath,
         $remoteUri
     )
-    if ($IgnoreInvalidCertificate) {
-        $curlArgs = @('--insecure') + $curlArgs
-    }
-
     & $curl @curlArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Falha ao enviar por FTPS: $RelativePath (curl $LASTEXITCODE)."

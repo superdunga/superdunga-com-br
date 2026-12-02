@@ -35,6 +35,8 @@ foreach ($assignment in $assignments) {
 if (-not $settings.ftpServer -or -not $settings.username -or -not $settings.password) {
     throw 'Host, usuario ou senha ausente na configuracao local de FTP.'
 }
+# O certificado do servico FTPS cobre o nome canonico, nao o alias legado.
+$server = if ($settings.ftpServer -ieq 'ftp.e-telematica.com.br') { 'srv.sempihost26.com.br' } else { $settings.ftpServer }
 
 $relativeFiles = foreach ($file in $Files) {
     $absolute = [System.IO.Path]::GetFullPath((Join-Path $root $file))
@@ -48,20 +50,19 @@ $relativeFiles = foreach ($file in $Files) {
 Push-Location $root
 try {
     & (Join-Path $root 'upload_ftp.ps1') `
-        -Server $settings.ftpServer -Port 21 `
+        -Server $server -Port 21 `
         -Username $settings.username -Password $settings.password `
-        -RemoteBase '/superdunga.com.br' -Files $relativeFiles `
-        -IgnoreInvalidCertificate
+        -RemoteBase '/superdunga.com.br' -Files $relativeFiles
 
     $curl = (Get-Command curl.exe -ErrorAction Stop).Source
     foreach ($file in $relativeFiles) {
         $temporario = [System.IO.Path]::GetTempFileName()
         try {
             & $curl `
-                --silent --show-error --fail --ssl-reqd --insecure --ftp-pasv `
+                --disable --silent --show-error --fail --ssl-reqd --ftp-pasv `
                 --user "$($settings.username):$($settings.password)" `
                 --output $temporario `
-                "ftp://$($settings.ftpServer)/superdunga.com.br/$file"
+                "ftp://$server/superdunga.com.br/$file"
             if ($LASTEXITCODE -ne 0) {
                 throw "Falha ao baixar arquivo publicado para verificacao: $file (curl $LASTEXITCODE)."
             }

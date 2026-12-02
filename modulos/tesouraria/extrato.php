@@ -1,6 +1,7 @@
 <?php
 require '../../config/auth.php';
 require '../../config/conexao.php';
+require_once __DIR__ . '/comprovantes_lib.php';
 require_once __DIR__ . '/fechamento_troco_lib.php';
 
 garantirTabelasFechamentoTroco($pdo_master);
@@ -124,17 +125,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'excluir
 
         $pdo_master->commit();
 
-        $baseUploads = realpath(__DIR__ . '/../../uploads/comprovantes');
-        if ($baseUploads) {
-            foreach ($arquivosRemover as $arquivo) {
-                $arquivoRelativo = str_replace(['\\', '/'], DIRECTORY_SEPARATOR, (string)$arquivo);
-                $arquivoRelativo = preg_replace('#^uploads[\\\\/]comprovantes[\\\\/]#', '', $arquivoRelativo);
-                $caminho = realpath($baseUploads . DIRECTORY_SEPARATOR . $arquivoRelativo);
-
-                if ($caminho && strpos($caminho, $baseUploads) === 0 && is_file($caminho)) {
-                    @unlink($caminho);
-                }
-            }
+        foreach ($arquivosRemover as $arquivo) {
+            $caminho = tesComprovanteLocalizar((string)$arquivo);
+            if ($caminho !== null) { @unlink($caminho); }
         }
 
         $separador = strpos($redirectUrl, '?') === false ? '?' : '&';

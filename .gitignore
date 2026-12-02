@@ -18,6 +18,8 @@ error_log
 /backups/
 /uploads/extratos_bancarios/
 /uploads/relatorios/
+/uploads/comprovantes/*
+!/uploads/comprovantes/.htaccess
 
 # Utilitários locais de manutenção
 /docs/integracao_firebird/armazem/integracao_superdunga/reenviar_todas_tabelas_empresa1.py

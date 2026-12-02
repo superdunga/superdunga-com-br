@@ -5,6 +5,7 @@ error_reporting(E_ALL);
 require '../../config/auth.php';
 require '../../config/conexao.php';
 require_once __DIR__ . '/fechamento_troco_lib.php';
+require_once __DIR__ . '/comprovantes_lib.php';
 
 garantirTabelasFechamentoTroco($pdo_master);
 
@@ -49,9 +50,9 @@ if ($modoEdicao) {
     $stmt = $pdo_master->prepare("
         SELECT *
         FROM tesouraria_movimentacoes
-        WHERE id = ?
+        WHERE id = ? AND empresa_id = ?
     ");
-    $stmt->execute([$id]);
+    $stmt->execute([$id, (int)($_SESSION['empresa_id'] ?? 0)]);
     $mov = $stmt->fetch(PDO::FETCH_ASSOC);
 
     if (!$mov) {
@@ -269,14 +270,13 @@ if ($modoEdicao) {
         die('Informe o histórico.');
     }
 
-    $totalArquivos = 0;
-    if (isset($_FILES['comprovante']['name']) && is_array($_FILES['comprovante']['name'])) {
-        foreach ($_FILES['comprovante']['name'] as $nomeArquivo) {
-            if (trim($nomeArquivo) !== '') {
-                $totalArquivos++;
-            }
-        }
+    try {
+        $anexos = tesComprovantesRecebidos($_FILES['comprovante'] ?? null);
+    } catch (InvalidArgumentException $e) {
+        http_response_code(422);
+        exit($e->getMessage());
     }
+    $totalArquivos = count($anexos);
 
     $totalArquivosExistentes = 0;
     if ($modoEdicao) {
@@ -332,6 +332,7 @@ if ($modoEdicao) {
         }
     }
 
+    $anexosGravados = [];
     try {
         $pdo_master->beginTransaction();
 
@@ -498,12 +499,10 @@ if ($modoEdicao) {
         /* =========================
            SALVAR COMPROVANTES
         ========================= */
-        if (!empty($_FILES['comprovante']['name'][0])) {
-
-            $pastaBase = __DIR__ . "/../../uploads/comprovantes/";
-
-            if (!is_dir($pastaBase)) {
-                mkdir($pastaBase, 0777, true);
+        if ($anexos) {
+            $pastaBase = tesComprovantePastaPrivada();
+            if (!is_dir($pastaBase) && !@mkdir($pastaBase, 0700, true) && !is_dir($pastaBase)) {
+                throw new RuntimeException('Nao foi possivel guardar os comprovantes.');
             }
 
             $stmtComp = $pdo_master->prepare("
@@ -512,35 +511,15 @@ if ($modoEdicao) {
                 VALUES (?, ?, ?, ?)
             ");
 
-            foreach ($_FILES['comprovante']['name'] as $key => $nomeOriginal) {
-
-                if (trim($nomeOriginal) === '') {
-                    continue;
+            foreach ($anexos as $anexo) {
+                $novoNome = bin2hex(random_bytes(16)) . '.' . $anexo['ext'];
+                $destino = $pastaBase . DIRECTORY_SEPARATOR . $novoNome;
+                if (!@move_uploaded_file($anexo['tmp'], $destino)) {
+                    throw new RuntimeException('Falha ao guardar o comprovante.');
                 }
-
-                $tmp = $_FILES['comprovante']['tmp_name'][$key] ?? '';
-                $erro = $_FILES['comprovante']['error'][$key] ?? UPLOAD_ERR_NO_FILE;
-
-                if ($erro !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
-                    continue;
-                }
-
-                $nomeOriginalSeguro = nomeArquivoSeguroTesouraria((string)$nomeOriginal);
-                $ext = strtolower(pathinfo($nomeOriginalSeguro, PATHINFO_EXTENSION));
-                $ext = preg_replace('/[^a-z0-9]+/', '', (string)$ext);
-                $novoNome = uniqid('comp_', true) . ($ext ? "." . $ext : '');
-                $destino = $pastaBase . $novoNome;
-
-                if (move_uploaded_file($tmp, $destino)) {
-                    $caminhoBanco = "uploads/comprovantes/" . $novoNome;
-
-                    $stmtComp->execute([
-                        $mov_id,
-                        $caminhoBanco,
-                        $nomeOriginalSeguro,
-                        $usuario_id
-                    ]);
-                }
+                $anexosGravados[] = $destino;
+                $stmtComp->execute([$mov_id, 'privado/comprovantes/' . $novoNome,
+                    nomeArquivoSeguroTesouraria($anexo['nome']), $usuario_id]);
             }
         }
 
@@ -645,6 +624,7 @@ if ($modoEdicao) {
     } catch (Throwable $e) {
         if ($pdo_master->inTransaction()) {
             $pdo_master->rollBack();
+            foreach ($anexosGravados as $arquivo) { @unlink($arquivo); }
         }
 
         die("Erro ao salvar movimentação: " . $e->getMessage());
@@ -679,11 +659,12 @@ $colunaDinheiro = ($mostrarEntrada && $mostrarSaida) || $fluxo === 'fechamento' 
 
 if ($mov_id) {
     $stmt = $pdo_master->prepare("
-        SELECT *
-        FROM tesouraria_comprovantes
-        WHERE movimentacao_id = ?
+        SELECT c.*
+        FROM tesouraria_comprovantes c
+        INNER JOIN tesouraria_movimentacoes m ON m.id=c.movimentacao_id
+        WHERE c.movimentacao_id = ? AND m.empresa_id = ?
     ");
-    $stmt->execute([$mov_id]);
+    $stmt->execute([$mov_id, (int)($_SESSION['empresa_id'] ?? 0)]);
     $comprovantes = $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 ?>
@@ -1510,7 +1491,7 @@ textarea {
 
                             <?php foreach ($comprovantes as $c): ?>
                                 <div>
-                                    <a href="/<?= htmlspecialchars($c['caminho_arquivo']) ?>" target="_blank">
+                                    <a href="download.php?file=<?= rawurlencode($c['caminho_arquivo']) ?>" target="_blank" rel="noopener">
                                         📎 <?= htmlspecialchars($c['nome_original']) ?>
                                     </a>
                                 </div>
@@ -1518,7 +1499,8 @@ textarea {
                         </div>
                     <?php endif; ?>
 
-                    <input type="file" id="comprovante" name="comprovante[]" multiple class="form-control">
+                    <input type="file" id="comprovante" name="comprovante[]" multiple class="form-control" accept=".jpg,.jpeg,.png,.pdf,.csv,.docx">
+                    <small class="text-muted">JPG, PNG, PDF, CSV ou DOCX. At&eacute; 10 MB por arquivo.</small>
                     <div id="listaArquivos"></div>
                 </div>
                 <?php endif; ?>
@@ -1585,7 +1567,10 @@ function renderListaArquivos() {
     Array.from(input.files).forEach(function(arquivo) {
         const item = document.createElement('div');
         item.className = 'arquivo-item';
-        item.innerHTML = `<span class="nome-arquivo">📎 ${arquivo.name}</span>`;
+        const nome = document.createElement('span');
+        nome.className = 'nome-arquivo';
+        nome.textContent = arquivo.name;
+        item.appendChild(nome);
         lista.appendChild(item);
     });
 }

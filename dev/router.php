@@ -3,6 +3,14 @@
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $path = realpath(__DIR__ . '/..' . $uri);
 $root = realpath(__DIR__ . '/..');
+$anexos = '/uploads/comprovantes/';
+$diretorio = realpath(__DIR__ . '/..' . $anexos);
+if (stripos(rawurldecode($uri) . '/', $anexos) === 0 ||
+    ($diretorio && ($real = realpath(__DIR__ . '/..' . rawurldecode($uri))) &&
+     stripos($real . DIRECTORY_SEPARATOR, $diretorio . DIRECTORY_SEPARATOR) === 0)) {
+    http_response_code(403);
+    exit;
+}
 
 $bloqueados = [
     '/.git',

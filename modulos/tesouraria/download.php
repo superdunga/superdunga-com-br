@@ -1,29 +1,20 @@
 <?php
 require '../../config/auth.php';
+require '../../config/conexao.php';
+require_once __DIR__ . '/comprovantes_lib.php';
 
-$arquivo = $_GET['file'] ?? '';
-
-// segurança
-$arquivo = str_replace(['..', '\\'], '', $arquivo);
-
-// 🔥 REMOVE DOMÍNIO DUPLICADO
-$arquivo = str_replace('superdunga.com.br/', '', $arquivo);
-
-// monta caminho correto
-$caminho = $_SERVER['DOCUMENT_ROOT'] . '/' . ltrim($arquivo, '/');
-
-if (!file_exists($caminho)) {
-    die('Arquivo não encontrado: ' . $caminho);
+$empresa = (int)($_SESSION['empresa_id'] ?? 0);
+$chave = $_GET['file'] ?? null;
+$caminho = tesComprovanteDaEmpresa($pdo_master, $empresa, $chave);
+if (!$caminho || !is_readable($caminho)) {
+    http_response_code(404);
+    exit('Comprovante nao encontrado.');
 }
 
-// tipo do arquivo
-$tipo = mime_content_type($caminho);
-
-// headers download
-header('Content-Description: File Transfer');
-header('Content-Type: ' . $tipo);
-header('Content-Disposition: attachment; filename="' . basename($caminho) . '"');
+header('Cache-Control: private, no-store');
+header('X-Content-Type-Options: nosniff');
+header("Content-Security-Policy: sandbox; default-src 'none'");
+header('Content-Type: ' . tesComprovanteTipos()[strtolower(pathinfo($caminho, PATHINFO_EXTENSION))]);
+header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode(basename($caminho)));
 header('Content-Length: ' . filesize($caminho));
-
 readfile($caminho);
-exit;

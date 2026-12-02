@@ -23,10 +23,10 @@ $stmt = $pdo_master->prepare("
     FROM tesouraria_movimentacoes m
     LEFT JOIN tesouraria_comprovantes c 
         ON c.movimentacao_id = m.id
-    WHERE m.id = ?
+    WHERE m.id = ? AND m.empresa_id = ?
     GROUP BY m.id
 ");
-$stmt->execute([$id]);
+$stmt->execute([$id, (int)($_SESSION['empresa_id'] ?? 0)]);
 $mov = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$mov) {
