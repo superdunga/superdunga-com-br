@@ -227,10 +227,14 @@ if ($modoEdicao) {
 
     $observacao = trim($_POST['observacao'] ?? '');
 
-    /* 🔥 CORREÇÃO DA DATA */
-    $data_mov = !empty($_POST['data_mov']) 
-    ? date('Y-m-d H:i:s', strtotime($_POST['data_mov'])) 
-    : date('Y-m-d H:i:s');
+    if (!empty($_POST['data_mov'])) {
+        $data_mov = date('Y-m-d H:i:s', strtotime($_POST['data_mov']));
+    } elseif (!$modoEdicao) {
+        // A base de fusos do PHP 7.2 da hospedagem ainda aplica o horario de verao antigo.
+        $data_mov = (new DateTimeImmutable('now', new DateTimeZone('-03:00')))->format('Y-m-d H:i:s');
+    } else {
+        $data_mov = date('Y-m-d H:i:s');
+    }
 
     $entrada = $_POST['entrada'] ?? [];
     $saida   = $_POST['saida'] ?? [];
