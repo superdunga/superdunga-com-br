@@ -23,9 +23,10 @@ $ultimosVenda = [];
 $ativoVenda = null;
 $ultimoPedidoId = null;
 $ativoEmConferenciaVenda = false;
+$previaEmAndamentoVenda = false;
 try {
     if ($manualVendaAtivo) {
-        [$ativoVenda, $ultimosVenda, $ultimoPedidoId, $ativoEmConferenciaVenda] = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
+        [$ativoVenda, $ultimosVenda, $ultimoPedidoId, $ativoEmConferenciaVenda, $previaEmAndamentoVenda] = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
             $lista = array_filter(array_reverse($estado['pedidos'] ?? []), static function ($p) use ($usuarioIvb) {
                 return $p['operador'] === $usuarioIvb;
             });
@@ -33,7 +34,7 @@ try {
             $ultimo = end($pedidos);
             $ativo = $estado['ativo'] ?? null;
             return [$ativo, array_slice($lista, 0, 10), $ultimo['id'] ?? null,
-                ($pedidos[$ativo]['situacao'] ?? '') === 'conferencia'];
+                ($pedidos[$ativo]['situacao'] ?? '') === 'conferencia', ($estado['ativo_previa'] ?? null) !== null];
         }, $empresaId);
     }
 } catch (Throwable $erro) {
@@ -46,7 +47,7 @@ try {
     <?php if (!$manualVendaAtivo): ?><p role="status">Execução manual de vendas desabilitada.</p><?php endif; ?>
     <?php if (!$filaVendaOk): ?><p role="alert">Fila de vendas indisponível.</p><?php endif; ?>
     <?php if (!$configVendaOk): ?><p role="alert">Data inicial da configuração indisponível ou posterior a hoje.</p><?php endif; ?>
-    <?php if ($ativoEmConferenciaVenda): ?><p role="alert">Há um lote aguardando conferência.</p><?php endif; ?>
+    <?php if ($ativoEmConferenciaVenda): ?><p role="alert">Envios bloqueados: há um lote aguardando conferência. Consultas continuam disponíveis.</p><?php endif; ?>
     <form method="post" action="?secao=vendas" class="d-flex flex-wrap align-items-end gap-2 mb-3">
         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
         <div><label for="ivb-inicio-manual">Data inicial</label>
@@ -56,7 +57,8 @@ try {
             <input class="form-control" type="date" id="ivb-fim-manual" name="fim"
                    value="<?= $hojeVenda ?>" min="<?= $escVenda($inicioVenda) ?>" max="<?= $hojeVenda ?>" required></div>
         <button class="btn btn-primary" name="integrar_vendas_manual" value="<?= bin2hex(random_bytes(16)) ?>"
-                <?= !$manualVendaAtivo || !$filaVendaOk || !$configVendaOk || $ativoVenda !== null ? 'disabled' : '' ?>>Consultar vendas</button>
+                <?= !$manualVendaAtivo || !$filaVendaOk || !$configVendaOk || $previaEmAndamentoVenda
+                    || ($ativoVenda !== null && !$ativoEmConferenciaVenda) ? 'disabled' : '' ?>>Consultar vendas</button>
     </form>
     <?php foreach ($ultimosVenda as $pedidoVenda): ?>
         <?php
@@ -69,7 +71,9 @@ try {
         $ePreviaVenda = ($pedidoVenda['modo'] ?? '') === 'previa';
         $linhasPreviaVenda = $resultadoVenda['previa_vendas'] ?? [];
         $podeUsarPrevia = $ePreviaVenda && $concluidoVenda && $configVendaOk && $inicioPedidoVenda >= $inicioVenda
-            && $ativoVenda === null && $pedidoVenda['id'] === $ultimoPedidoId;
+            && !$previaEmAndamentoVenda && ($ativoVenda === null || $ativoEmConferenciaVenda)
+            && $pedidoVenda['id'] === $ultimoPedidoId;
+        $podeEnviarPrevia = $podeUsarPrevia && $ativoVenda === null;
         $formPreviaVenda = 'ivb-enviar-' . $pedidoVenda['id'];
         $qtAptasVenda = $relatorioVenda['aptas'] ?? null;
         $pendenciasPorVenda = array_column($resultadoVenda['pendencias'] ?? [], null, 'origem');
@@ -123,7 +127,7 @@ try {
                 <p role="status" class="text-danger"><?= $escVenda($avisosPreviaVenda[$resultadoVenda['revisar_previa']]) ?></p>
             <?php endif; ?>
             <?php if ($linhasPreviaVenda): ?>
-                <?php if ($podeUsarPrevia && $qtAptasVenda > 0): ?>
+                <?php if ($podeEnviarPrevia && $qtAptasVenda > 0): ?>
                     <form id="<?= $escVenda($formPreviaVenda) ?>" method="post" action="?secao=vendas" class="mb-2">
                         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
                         <input type="hidden" name="inicio" value="<?= $escVenda($inicioPedidoVenda) ?>">
@@ -151,7 +155,7 @@ try {
                                 <tr>
                                     <?php if ($primeiroItem): ?>
                                         <td rowspan="<?= count($itensPrevia) ?>">
-                                            <?php if ($podeUsarPrevia && $envioApto): ?>
+                                            <?php if ($podeEnviarPrevia && $envioApto): ?>
                                                 <input class="form-check-input" type="checkbox" form="<?= $escVenda($formPreviaVenda) ?>"
                                                        name="vendas[]" value="<?= (int)$vendaPrevia['origem'] ?>"
                                                        aria-label="Enviar venda <?= (int)$vendaPrevia['origem'] ?>"

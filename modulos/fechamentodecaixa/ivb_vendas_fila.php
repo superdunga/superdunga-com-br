@@ -53,7 +53,10 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     if (isset($estado['pedidos'][$id])) {
         return [409, ['erro' => 'Identificador já utilizado.']];
     }
-    if (($estado['ativo'] ?? null) !== null || count($estado['pedidos'] ?? []) >= 128) {
+    $ativo = $estado['ativo'] ?? null;
+    $emConferencia = $ativo !== null && ($estado['pedidos'][$ativo]['situacao'] ?? '') === 'conferencia';
+    if (($estado['ativo_previa'] ?? null) !== null || ($ativo !== null && ($modo === 'gravar' || !$emConferencia))
+        || count($estado['pedidos'] ?? []) >= 128) {
         return [409, ['erro' => 'Há um lote em andamento ou aguardando conferência.']];
     }
     $trocas = [];
@@ -130,13 +133,14 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
         $estado['pedidos'][$id]['aptas_fora_do_envio'] = count(array_filter($aptas)) - count($selecionadas);
     }
     if ($ajuste !== null) { $estado['pedidos'][$id]['ajuste_solicitado'] = $ajuste; }
-    $estado['ativo'] = $id;
+    $estado['ativo'] = $ativo;
+    $estado[$modo === 'previa' ? 'ativo_previa' : 'ativo'] = $id;
     return [202, ['id' => $id]];
 }
 
 function ivbVendasRetirar(array &$estado): array
 {
-    $id = $estado['ativo'] ?? null;
+    $id = $estado['ativo_previa'] ?? $estado['ativo'] ?? null;
     if ($id === null || ($estado['pedidos'][$id]['situacao'] ?? '') !== 'pendente'
         || !in_array($estado['pedidos'][$id]['modo'] ?? null, ['previa', 'gravar'], true)) {
         return [200, ['pedido' => null]];
@@ -203,10 +207,11 @@ function ivbVendasConcluir(array &$estado, array $recibo): array
             : $pedido['resultado'] === $resultado;
         return $igual ? [200, ['ok' => true]] : [409, ['erro' => 'Recibo divergente.']];
     }
-    if (($estado['ativo'] ?? null) !== $id || ($pedido['situacao'] ?? '') !== 'executando') {
+    $modo = $pedido['modo'] ?? null;
+    $slot = $modo === 'previa' && ($estado['ativo_previa'] ?? null) === $id ? 'ativo_previa' : 'ativo';
+    if (($estado[$slot] ?? null) !== $id || ($pedido['situacao'] ?? '') !== 'executando') {
         return [409, ['erro' => 'Pedido não retirado.']];
     }
-    $modo = $pedido['modo'] ?? null;
     if ((isset($resultado['previa_vendas']) && ($modo !== 'previa' || !is_array($resultado['previa_vendas'])))
         || ($modo === 'previa' && ($resultado['integradas'] !== 0 || !empty($resultado['relatorio']['vendas_confirmadas_auxiliar'])))
         || (isset($resultado['revisar_previa']) && !in_array($resultado['revisar_previa'],
@@ -225,7 +230,7 @@ function ivbVendasConcluir(array &$estado, array $recibo): array
     $estado['pedidos'][$id]['resultado'] = $resultado;
     $estado['pedidos'][$id]['situacao'] = $resultado['situacao'];
     if ($resultado['situacao'] === 'concluido') {
-        $estado['ativo'] = null;
+        $estado[$slot] = null;
     }
     return [200, ['ok' => true]];
 }

@@ -92,6 +92,15 @@ try {
     conferirVendasManual(202, ivbVendasPedir($copiaEstado, 7, $novo, $inicio, $fim, $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
     conferirVendasManual([['origem' => 41, 'hash' => str_repeat('a', 64)]], ivbVendasRetirar($copiaEstado)[1]['pedido']['selecionadas']);
     conferirVendasManual(1, $copiaEstado['pedidos'][$novo]['aptas_fora_do_envio']);
+    $travado = ['ativo' => $codigo, 'pedidos' => [$codigo => ['situacao' => 'conferencia']]];
+    conferirVendasManual(202, ivbVendasPedir($travado, 7, $novo, $inicio, $fim, $config)[0]);
+    conferirVendasManual($novo, ivbVendasRetirar($travado)[1]['pedido']['id']);
+    $reciboPrevia = array_replace($recibo, ['id' => $novo]);
+    conferirVendasManual(200, ivbVendasConcluir($travado, $reciboPrevia)[0]);
+    conferirVendasManual($codigo, $travado['ativo']);
+    conferirVendasManual('conferencia', $travado['pedidos'][$codigo]['situacao']);
+    conferirVendasManual(409, ivbVendasPedir($travado, 7, str_repeat('c', 32), $inicio, $fim, $config,
+        ['lote' => $novo], 'gravar', ['41'])[0]);
     conferirVendasManual(422, ivbVendasFila(static function (&$estado) use ($novo, $minimo, $fim, $config, $revisao) {
         return ivbVendasPedir($estado, 7, $novo, $minimo, $fim, $config, $revisao);
     }, 1)[0]);
