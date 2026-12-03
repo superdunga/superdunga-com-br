@@ -69,7 +69,8 @@ def conferir_bancos(fdb, conexoes):
                     views = (['SD_IVB_VR_E1_' + t for t in VIEWS[lado]] if tipo == 'leitura'
                              else [acesso(lado, 'EST007')] + ([acesso(lado, 'EST008')] if lado == 'auxiliar' else []))
                     for view in views:
-                        cur.execute(f'SELECT EMPRESA FROM {view} WHERE 1=0').fetchall()
+                        campos = 'EMPRESA, PESADO, UNIDADE' if view == 'SD_IVB_VR_E1_EST004' else 'EMPRESA'
+                        cur.execute(f'SELECT {campos} FROM {view} WHERE 1=0').fetchall()
                 finally:
                     con.rollback()
         resultado[lado] = 'identidade e acesso conferidos'
