@@ -7,7 +7,8 @@ $fila = $privado . '/ivb-vendas-e1';
 $marcador = $fila . '/manual.habilitado';
 $hash = $privado . '/ivb-vendas-e1.sha256';
 $codigo = str_repeat('a', 32);
-$fontes = ['ivb_acesso.php', 'ivb_producao_canal.php', 'ivb_vendas_fila.php'];
+$fontes = ['ivb_acesso.php', 'ivb_producao_canal.php', 'ivb_vendas_fila.php', 'ivb_configuracao.php', 'ivb_parametros.php',
+    'ivb_vendas_manual_painel.php', 'ivb_vendas_previa.js'];
 
 function conferirVendasManual($esperado, $real): void
 {
@@ -183,6 +184,28 @@ try {
         return ivbVendasPedir($estado, 7, $novo, $inicio, $fim, $config, $revisao);
     }, 1)[0]);
     conferirVendasManual([1 => '1', 2 => '2'], ivbVendasFila('ivbVendasRetirar', 1)[1]['pedido']['trocas'][0]['quantidades_auxiliares']);
+
+    $estadoTela = $estadoOutroProduto;
+    $estadoTela['pedidos'][$novo]['revisao_solicitada'] = ['previa' => $codigo, 'total_sugestoes' => 2];
+    $estadoTela['pedidos'][$novo]['resultado']['previa_vendas'][0]['data_venda'] = $inicio . 'T10:30';
+    ivbVendasFila(static function (&$estado) use ($estadoTela): array { $estado = $estadoTela; return []; }, 1);
+    $pdo_master = new PDO('sqlite::memory:');
+    $pdo_master->exec('CREATE TABLE fechamento_ivb_config (empresa_id INT, parametros TEXT)');
+    $pdo_master->prepare('INSERT INTO fechamento_ivb_config VALUES (1, ?)')->execute([json_encode($config)]);
+    $empresaId = 1;
+    $usuarioIvb = 7;
+    $_SESSION = ['ivb_previa_csrf' => 'fixture'];
+    $_GET['revisao_venda'] = $novo;
+    ob_start();
+    require $mod . '/ivb_vendas_manual_painel.php';
+    $tela = ob_get_clean();
+    conferirVendasManual(true, strpos($tela, 'Prévia atual') !== false);
+    conferirVendasManual(true, strpos($tela, 'Histórico de consultas e envios') !== false);
+    conferirVendasManual(true, strpos($tela, 'Aptas (3)') !== false);
+    conferirVendasManual(true, strpos($tela, 'Pendentes (0)') !== false);
+    conferirVendasManual(true, strpos($tela, 'Sugestões revisadas. Nenhuma venda enviada.') !== false);
+    conferirVendasManual(1, substr_count($tela, 'name="modo_vendas" value="gravar"'));
+    conferirVendasManual(true, strpos($tela, '<details class="border-top pt-3 mb-3" >') !== false);
     unset($_SERVER['HTTPS']);
     conferirVendasManual(false, ivbVendasAtivo(1));
 } finally {
