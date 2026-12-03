@@ -46,6 +46,26 @@ try {
     }
     $diaUnico = [];
     conferirVendasManual(202, ivbVendasPedir($diaUnico, 7, $codigo, $fim, $fim, $config)[0]);
+    $estadoPorMinuto = [];
+    foreach ([[$fim . 'T10:31', $fim . 'T10:30'], [$fim, $fim . 'T10:30'], [$fim . 'T25:00', $fim . 'T10:30']] as [$i, $f]) {
+        conferirVendasManual(422, ivbVendasPedir($estadoPorMinuto, 7, $codigo, $i, $f, $config)[0]);
+    }
+    conferirVendasManual([], $estadoPorMinuto);
+    conferirVendasManual(202, ivbVendasPedir($estadoPorMinuto, 7, $codigo, $fim . 'T10:30', $fim . 'T10:30', $config)[0]);
+    $pedidoPorMinuto = ivbVendasRetirar($estadoPorMinuto)[1]['pedido'];
+    conferirVendasManual($fim, $pedidoPorMinuto['config']['DataInicialVendas']);
+    conferirVendasManual('10:30', $pedidoPorMinuto['config']['HoraInicialVendas']);
+    conferirVendasManual($fim . 'T10:30', $pedidoPorMinuto['fim']);
+    $reciboPorMinuto = ['id' => $codigo, 'resultado' => ['situacao' => 'concluido', 'integradas' => 0, 'pendencias' => [],
+        'relatorio' => ['etapa' => 'somente_leitura', 'selecionadas' => 1, 'aptas' => 1, 'vendas_confirmadas_auxiliar' => []],
+        'previa_vendas' => [['origem' => 41, 'hash' => str_repeat('a', 64), 'itens' => [], 'data_venda' => $fim . 'T10:30']]]];
+    conferirVendasManual(200, ivbVendasConcluir($estadoPorMinuto, $reciboPorMinuto)[0]);
+    $envioPorMinuto = str_repeat('e', 32);
+    conferirVendasManual(422, ivbVendasPedir($estadoPorMinuto, 7, $envioPorMinuto, $fim . 'T10:29', $fim . 'T10:30',
+        $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
+    conferirVendasManual(202, ivbVendasPedir($estadoPorMinuto, 7, $envioPorMinuto, $fim . 'T10:30', $fim . 'T10:30',
+        $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
+    conferirVendasManual('10:30', ivbVendasRetirar($estadoPorMinuto)[1]['pedido']['config']['HoraInicialVendas']);
     $pedir = static function (&$estado) use ($codigo, $inicio, $fim, $config) {
         return ivbVendasPedir($estado, 7, $codigo, $inicio, $fim, $config);
     };

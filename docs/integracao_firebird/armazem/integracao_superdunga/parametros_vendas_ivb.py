@@ -1,7 +1,7 @@
 """Eligibility settings shared by the IVB sales query and the payload builder."""
 
 import re
-from datetime import date
+from datetime import date, datetime, time, timedelta
 
 from validar_lote_ivb_armazem import INICIO_ACORDADO
 from gerar_previa_cadastros_ivb import codigo_empresa
@@ -42,6 +42,20 @@ def data_inicial_vendas(config):
         except ValueError:
             pass
     raise ValueError('DataInicialVendas invalida.')
+
+
+def janela_vendas_producao(fim, config):
+    inicio = data_inicial_vendas(config)
+    if type(fim) is date and 'HoraInicialVendas' not in config and inicio <= fim < date.max:
+        return datetime.combine(inicio, time.min), datetime.combine(fim + timedelta(days=1), time.min)
+    hora = config.get('HoraInicialVendas')
+    if (type(fim) is datetime and fim.tzinfo is None and fim.second == fim.microsecond == 0
+            and isinstance(hora, str) and re.fullmatch(r'[0-9]{2}:[0-9]{2}', hora)):
+        primeiro = datetime.combine(inicio, time.fromisoformat(hora))
+        if primeiro <= fim:
+            # Half-open range includes all seconds in the final selected minute.
+            return primeiro, fim + timedelta(minutes=1)
+    raise ValueError('Intervalo de vendas invalido.')
 
 
 def cms_validos(config):

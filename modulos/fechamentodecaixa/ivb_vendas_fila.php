@@ -29,6 +29,15 @@ function ivbVendasDataValida($data, DateTimeZone $fuso): bool
     return $convertida !== false && $convertida->format('Y-m-d') === $data;
 }
 
+function ivbVendasMinutoValido($data, DateTimeZone $fuso): bool
+{
+    if (!is_string($data) || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$/D', $data)) {
+        return false;
+    }
+    $convertida = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $data, $fuso);
+    return $convertida !== false && $convertida->format('Y-m-d\TH:i') === $data;
+}
+
 function ivbVendasMotivoPermiteSubstituto($motivo): bool
 {
     return in_array($motivo, ['saldo_insuficiente', 'saldo_indisponivel', 'produto_ausente', 'unidade_incompativel',
@@ -79,11 +88,17 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
         || ($config['IntegraAuto'] ?? '') !== 'N') {
         return [422, ['erro' => 'Pedido ou configuração de vendas inválido.']];
     }
-    if (!ivbVendasDataValida($inicio, $fuso) || !ivbVendasDataValida($fim, $fuso)
-        || $inicio < $minimo || $fim < $inicio || $fim > (new DateTimeImmutable('today', $fuso))->format('Y-m-d')) {
+    $comHorario = ivbVendasMinutoValido($inicio, $fuso) && ivbVendasMinutoValido($fim, $fuso);
+    $inicioDia = substr($inicio, 0, 10);
+    $fimDia = substr($fim, 0, 10);
+    if ((!$comHorario && (!ivbVendasDataValida($inicio, $fuso) || !ivbVendasDataValida($fim, $fuso)))
+        || $inicioDia < $minimo || $fim < $inicio || $fimDia > (new DateTimeImmutable('today', $fuso))->format('Y-m-d')) {
         return [422, ['erro' => 'Informe um intervalo válido, a partir da data inicial configurada e até hoje.']];
     }
-    $config['DataInicialVendas'] = $inicio;
+    $config['DataInicialVendas'] = $inicioDia;
+    if ($comHorario) {
+        $config['HoraInicialVendas'] = substr($inicio, 11);
+    }
     if (isset($estado['pedidos'][$id])) {
         return [409, ['erro' => 'Identificador já utilizado.']];
     }

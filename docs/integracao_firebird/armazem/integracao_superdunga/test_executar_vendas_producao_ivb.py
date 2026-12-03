@@ -1,10 +1,11 @@
 import hashlib
 from decimal import Decimal
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import sqlite3
 from unittest.mock import Mock, patch
 
 from executar_vendas_producao_ivb import (
@@ -15,6 +16,7 @@ from plano_cadastros_manual_ivb import assinatura
 from planejar_vendas_producao_ivb import itens_previa
 from homologar_vendas_ivb import VendaParaRevisar, preparar_no_auxiliar
 from consultar_substitutos_ivb import sugerir
+from parametros_vendas_ivb import consulta_vendas, janela_vendas_producao, parametros_vendas
 
 
 class ExecucaoManualVendasTest(unittest.TestCase):
@@ -152,6 +154,23 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         self.assertEqual('consulta_falhou', resultado['revisar_previa'])
         self.assertEqual('concluido', resultado['situacao'])
 
+    def test_intervalo_filtra_por_minuto_sem_perder_segundos_no_final(self):
+        dia = date(2026, 12, 2)
+        config = parametros_vendas({'DataInicialVendas': dia.isoformat()})
+        self.assertEqual((datetime(2026, 12, 2), datetime(2026, 12, 3)), janela_vendas_producao(dia, config))
+        config['HoraInicialVendas'] = '10:30'
+        with self.assertRaises(ValueError):
+            janela_vendas_producao(datetime(2026, 12, 2, 10, 29), config)
+        janela = janela_vendas_producao(datetime(2026, 12, 2, 10, 30), config)
+        sql, params = consulta_vendas((1, *janela), config)
+        con = sqlite3.connect(':memory:')
+        self.addCleanup(con.close)
+        con.execute('CREATE TABLE EST007 (VENDACONTADOR, DTVENDA TEXT, CMCONTADOR, EMPRESA, REGIMPORT, CANCELADO, DTCANCELADO, TIPOVENDA, FINANCGERADO)')
+        for numero, hora in enumerate(('10:29:59', '10:30:00', '10:30:59.9999', '10:31:00'), 1):
+            con.execute("INSERT INTO EST007 VALUES (?, ?, 2, 1, 'N', 'N', NULL, 'VE', 'S')", (numero, f'{dia} {hora}'))
+        params = tuple(valor.isoformat(sep=' ') if isinstance(valor, datetime) else valor for valor in params)
+        self.assertEqual([2, 3], [v[0] for v in con.execute(sql, params)])
+
     def test_previa_nao_grava_e_execucao_exige_mesmos_documentos_aprovados(self):
         conexoes = {}
         for lado in ('principal', 'auxiliar'):
@@ -163,7 +182,7 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         def planejar(*args, **kw):
             docs = [dict(origem=i) for i in (22, 23) if kw['selecionadas'] is None or i in kw['selecionadas']]
             if kw['detalhes'] is not None:
-                kw['detalhes'].update({doc['origem']: [] for doc in docs})
+                kw['detalhes'].update({doc['origem']: {'itens': [], 'data_venda': '2026-11-30T10:30'} for doc in docs})
             kw['relatorio']['selecionadas'] = len(docs)
             return dict(self.plano, documentos=docs, hash_documentos=assinatura(docs), pendentes=[])
 
@@ -177,6 +196,7 @@ class ExecucaoManualVendasTest(unittest.TestCase):
                                        conexoes=conexoes, **opcoes)
             previa = rodar()
             self.assertEqual([22, 23], [v['origem'] for v in previa['previa_vendas']])
+            self.assertEqual('2026-11-30T10:30', previa['previa_vendas'][0]['data_venda'])
             self.assertEqual('dados_alterados', rodar(modo='gravar', aprovadas={22: 'a' * 64})['revisar_previa'])
             self.aux.assert_not_called()
             self.princ.assert_not_called()

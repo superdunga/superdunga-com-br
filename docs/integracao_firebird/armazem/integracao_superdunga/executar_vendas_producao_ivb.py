@@ -104,7 +104,12 @@ def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, o
                         and re.fullmatch(r'[1-9][0-9]{0,8}', valor) for item, valor in qtd.items())):
                     raise ValueError('Quantidade do auxiliar invalida.')
                 escolhas[troca['origem']][troca['produto']]['quantidades_auxiliares'] = qtd
-        return integrar_vendas(diario, pedido['id'], date.fromisoformat(pedido['fim']), config=pedido['config'],
+        fim = pedido['fim']
+        if isinstance(fim, str) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}', fim):
+            fim = datetime.fromisoformat(fim)
+        else:
+            fim = date.fromisoformat(fim)
+        return integrar_vendas(diario, pedido['id'], fim, config=pedido['config'],
                                mapa=mapa, mapa_vendas=mapa_vendas, conexoes=conexoes, escolhas=escolhas,
                                empresa=empresa, origem=origem, destino=destino, modo=modo, aprovadas=aprovadas)
 
@@ -119,7 +124,7 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
     if config.get('IntegraAuto', 'N') != 'N' or set(conexoes) != {'principal', 'auxiliar'}:
         raise ValueError('Somente integracao manual de vendas com os dois bancos configurados.')
     empresa, origem, destino = map(codigo_empresa, (empresa, origem, destino))
-    if type(fim) is not date or fim > datetime.now(timezone(timedelta(hours=-3))).date():
+    if not isinstance(fim, date) or (fim.date() if isinstance(fim, datetime) else fim) > datetime.now(timezone(timedelta(hours=-3))).date():
         raise ValueError('Data final de vendas invalida.')
     contratos = contratos_documentos(mapa, mapa_vendas)
     executar = {}
@@ -160,8 +165,10 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
     hashes = {doc['origem']: assinatura_plano(doc) for doc in plano['documentos']}
     if modo == 'previa':
         previa = [dict(origem=numero, hash=hashes.get(numero),
-                       itens=[{k: v for k, v in item.items() if v is not None and v is not False} for item in itens])
-                  for numero, itens in detalhes.items()]
+                       itens=[{k: v for k, v in item.items() if v is not None and v is not False}
+                              for item in detalhe['itens']],
+                       **({'data_venda': detalhe['data_venda']} if 'data_venda' in detalhe else {}))
+                  for numero, detalhe in detalhes.items()]
         saida = dict(integradas=0, pendencias=plano['pendentes'], previa_vendas=previa, relatorio=relatorio)
         if len(serializar(saida).encode()) > 175_000:
             # Return a small receipt rather than getting stuck on an oversized report.

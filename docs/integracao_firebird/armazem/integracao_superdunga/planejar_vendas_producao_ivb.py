@@ -1,16 +1,16 @@
 """Collect a manual sales plan using tenant-scoped read-only cursors."""
 
 from collections import defaultdict
+from datetime import datetime
 from decimal import Decimal
 
 from consultar_substitutos_ivb import sugerir
 from gerar_previa_cadastros_ivb import codigo_empresa
 from gravar_cadastros_producao_ivb import nome
-from homologar_fluxo_ivb import janela_vendas_teste
 from homologar_vendas_ivb import (
     VendaParaRevisar, completar_substituicoes_auxiliar, ler_origem, preparar_no_auxiliar,
 )
-from parametros_vendas_ivb import consulta_vendas, parametros_vendas, tabela_leitura
+from parametros_vendas_ivb import consulta_vendas, janela_vendas_producao, parametros_vendas, tabela_leitura
 from plano_documentos_manual_ivb import preparar_vendas_aptas
 from preparar_venda_ivb import linhas_ativas, tem_fracao
 
@@ -76,12 +76,12 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
     opcoes = parametros_vendas(config)
     if opcoes['VerificarEstoque'] != 'S':
         raise ValueError('O executor de producao exige verificacao de estoque.')
-    janela = (origem_firebird, *janela_vendas_teste(fim, opcoes)[1:])
+    janela = (origem_firebird, *janela_vendas_producao(fim, config | {'DataInicialVendas': opcoes['DataInicialVendas']}))
     sql, binds = consulta_vendas(janela, opcoes, leitura_producao=leitura_producao)
-    candidatos = [linha[0] for linha in origem.execute(sql, binds).fetchall()]
+    candidatos = {numero: data for numero, data, _ in origem.execute(sql, binds).fetchall()}
     escolhas = escolhas or {}
     if selecionadas is not None:
-        candidatos = [numero for numero in candidatos if numero in selecionadas]
+        candidatos = {numero: data for numero, data in candidatos.items() if numero in selecionadas}
     elif set(escolhas) - set(candidatos):
         raise ValueError('Escolha fora das vendas pendentes.')
     if relatorio is not None:
@@ -99,9 +99,11 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
             descricoes[codigo] = (linha[0] or '').strip() if linha else ''
         return descricoes[codigo]
 
-    for numero in candidatos:
+    for numero, data in candidatos.items():
         entrada = None
         diagnostico = {} if detalhes is not None else None
+        if detalhes is not None:
+            detalhes[numero] = {'data_venda': data.isoformat(timespec='minutes')} if isinstance(data, datetime) else {}
         try:
             linha = origem.execute(
                 f'SELECT REGSTAMP FROM {tabela} WHERE EMPRESA=? AND VENDACONTADOR=?', (origem_firebird, numero)
@@ -126,7 +128,7 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
             outros = detalhe.pop('outros_problemas', [])
             planejados = detalhe.pop('itens_planejados', {})
             if detalhes is not None:
-                detalhes[numero] = itens_previa(entrada, planejados, {}, diagnostico, descricao_original)
+                detalhes[numero]['itens'] = itens_previa(entrada, planejados, {}, diagnostico, descricao_original)
             opcoes_troca = escolhas.get(numero, {})
             detalhe.update(detalhar_estoque(auxiliar, entrada, opcoes_troca, erro, detalhe, leitura_producao,
                                             destino, detalhes is not None))
@@ -139,7 +141,7 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
             registros.append(dict(venda_origem=numero, situacao='pendente_revisao', motivo=erro.motivo, **detalhe))
             continue
         if detalhes is not None:
-            detalhes[numero] = itens_previa(entrada, esperados, saldos, diagnostico, descricao_original)
+            detalhes[numero]['itens'] = itens_previa(entrada, esperados, saldos, diagnostico, descricao_original)
         stamps[numero] = linha[0]
         registros.append({**plano, 'situacao': 'apta'})
         for produto, quantidade in quantidades.items():

@@ -22,6 +22,10 @@ $camposTrocaVenda = static function ($pedido, $inicio, $origem, $produto) use ($
 $avisoVenda = $_SESSION['ivb_empresas'][$empresaId]['aviso_vendas'] ?? '';
 unset($_SESSION['ivb_empresas'][$empresaId]['aviso_vendas']);
 $fusoVenda = new DateTimeZone('America/Sao_Paulo');
+$formatarHoraVenda = static function ($data) use ($fusoVenda) {
+    if (!ivbVendasMinutoValido($data, $fusoVenda)) { return $data; }
+    return DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $data, $fusoVenda)->format('d/m/Y H:i');
+};
 $hojeVenda = (new DateTimeImmutable('today', $fusoVenda))->format('Y-m-d');
 $inicioVenda = '';
 $configVendaOk = false;
@@ -80,19 +84,23 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
     <?php if ($ativoEmConferenciaVenda): ?><p role="alert">Envios bloqueados: há um lote aguardando conferência. Consultas continuam disponíveis.</p><?php endif; ?>
     <form method="post" action="?secao=vendas" class="d-flex flex-wrap align-items-end gap-2 mb-3">
         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
-        <div><label for="ivb-inicio-manual">Data inicial</label>
-            <input class="form-control" type="date" id="ivb-inicio-manual" name="inicio"
-                   value="<?= $escVenda($inicioVenda) ?>" min="<?= $escVenda($inicioVenda) ?>" max="<?= $hojeVenda ?>" required></div>
-        <div><label for="ivb-fim-manual">Data final</label>
-            <input class="form-control" type="date" id="ivb-fim-manual" name="fim"
-                   value="<?= $hojeVenda ?>" min="<?= $escVenda($inicioVenda) ?>" max="<?= $hojeVenda ?>" required></div>
+        <div><label for="ivb-inicio-manual">Data e hora inicial</label>
+            <input class="form-control" type="datetime-local" step="60" id="ivb-inicio-manual" name="inicio"
+                   value="<?= $inicioVenda === '' ? '' : $escVenda($inicioVenda . 'T00:00') ?>"
+                   min="<?= $inicioVenda === '' ? '' : $escVenda($inicioVenda . 'T00:00') ?>" max="<?= $hojeVenda ?>T23:59" required></div>
+        <div><label for="ivb-fim-manual">Data e hora final</label>
+            <input class="form-control" type="datetime-local" step="60" id="ivb-fim-manual" name="fim"
+                   value="<?= $hojeVenda ?>T23:59" min="<?= $inicioVenda === '' ? '' : $escVenda($inicioVenda . 'T00:00') ?>"
+                   max="<?= $hojeVenda ?>T23:59" required></div>
         <button class="btn btn-primary" name="integrar_vendas_manual" value="<?= bin2hex(random_bytes(16)) ?>"
                 <?= !$manualVendaAtivo || !$filaVendaOk || !$configVendaOk || $previaEmAndamentoVenda
                     || ($ativoVenda !== null && !$ativoEmConferenciaVenda) ? 'disabled' : '' ?>>Consultar vendas</button>
     </form>
     <?php foreach ($ultimosVenda as $pedidoVenda): ?>
         <?php
-        $inicioPedidoVenda = $pedidoVenda['config']['DataInicialVendas'] ?? '';
+        $inicioDiaPedidoVenda = $pedidoVenda['config']['DataInicialVendas'] ?? '';
+        $inicioPedidoVenda = $inicioDiaPedidoVenda . (isset($pedidoVenda['config']['HoraInicialVendas'])
+            ? 'T' . $pedidoVenda['config']['HoraInicialVendas'] : '');
         $resultadoVenda = $pedidoVenda['resultado'] ?? null;
         $relatorioVenda = $resultadoVenda['relatorio'] ?? [];
         $confirmadasVenda = $relatorioVenda['vendas_confirmadas_auxiliar'] ?? null;
@@ -102,7 +110,7 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
         $linhasPreviaVenda = $resultadoVenda['previa_vendas'] ?? [];
         $acompanhaRevisaoVenda = $pedidoVenda['id'] === $pedidoVisivelRevisao;
         $acompanhaAceiteEmLote = $acompanhaRevisaoVenda && isset($revisaoVendaAtual['total_sugestoes']);
-        $podeUsarPrevia = $ePreviaVenda && $concluidoVenda && $configVendaOk && $inicioPedidoVenda >= $inicioVenda
+        $podeUsarPrevia = $ePreviaVenda && $concluidoVenda && $configVendaOk && $inicioDiaPedidoVenda >= $inicioVenda
             && !$previaEmAndamentoVenda && ($ativoVenda === null || $ativoEmConferenciaVenda)
             && $pedidoVenda['id'] === $ultimoPedidoId;
         $podeEnviarPrevia = $podeUsarPrevia && $ativoVenda === null;
@@ -124,7 +132,7 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
         ];
         ?>
         <details class="mb-2" <?= $podeUsarPrevia || $acompanhaRevisaoVenda ? 'open' : '' ?>>
-            <summary><?= $ePreviaVenda ? 'Prévia' : 'Integração' ?> · <?php if ($inicioPedidoVenda !== ''): ?><?= $escVenda($inicioPedidoVenda) ?> a <?php endif; ?><?= $escVenda($pedidoVenda['fim']) ?> · <?= $escVenda($pedidoVenda['situacao']) ?>
+            <summary><?= $ePreviaVenda ? 'Prévia' : 'Integração' ?> · <?php if ($inicioPedidoVenda !== ''): ?><?= $escVenda($formatarHoraVenda($inicioPedidoVenda)) ?> a <?php endif; ?><?= $escVenda($formatarHoraVenda($pedidoVenda['fim'])) ?> · <?= $escVenda($pedidoVenda['situacao']) ?>
                 <?php if (!$ePreviaVenda && ($confirmadasVenda !== null || $concluidoVenda)): ?>
                     · <?= $confirmadasVenda !== null ? count($confirmadasVenda) : (int)$resultadoVenda['integradas'] ?> confirmadas no auxiliar
                 <?php endif; ?>
@@ -243,7 +251,12 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
                                             <?php else: ?>—<?php endif; ?>
                                         </td>
                                         <?php endif; ?>
-                                        <th scope="rowgroup" rowspan="<?= count($itensPrevia) ?>"><?= (int)$vendaPrevia['origem'] ?></th>
+                                        <th scope="rowgroup" rowspan="<?= count($itensPrevia) ?>">
+                                            <?= (int)$vendaPrevia['origem'] ?>
+                                            <?php if (ivbVendasMinutoValido($vendaPrevia['data_venda'] ?? null, $fusoVenda)): ?>
+                                                <small class="d-block text-nowrap fw-normal"><?= $escVenda($formatarHoraVenda($vendaPrevia['data_venda'])) ?></small>
+                                            <?php endif; ?>
+                                        </th>
                                     <?php endif; ?>
                                     <td><?= $escVenda($itemPrevia['item'] ?? '—') ?></td>
                                     <td><strong><?= $escVenda($itemPrevia['produto'] ?? '—') ?></strong>
