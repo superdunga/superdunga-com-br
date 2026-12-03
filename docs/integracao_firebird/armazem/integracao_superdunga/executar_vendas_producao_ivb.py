@@ -3,11 +3,11 @@
 from contextlib import ExitStack, closing
 from datetime import date, datetime, timedelta, timezone
 import hashlib
-import json
 import re
 import sqlite3
 
 from controle_lote_vendas_ivb import ler_json, salvar_json
+from controle_producao_ivb import serializar
 from gravar_cadastros_producao_ivb import identidade
 from gravar_documentos_producao_ivb import contratos_documentos, executor_documentos
 from gerar_previa_cadastros_ivb import codigo_empresa
@@ -159,9 +159,11 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
     relatorio.update(etapa='preparacao_gravacao', aptas=len(plano['documentos']))
     hashes = {doc['origem']: assinatura_plano(doc) for doc in plano['documentos']}
     if modo == 'previa':
-        previa = [dict(origem=numero, itens=itens, hash=hashes.get(numero)) for numero, itens in detalhes.items()]
+        previa = [dict(origem=numero, hash=hashes.get(numero),
+                       itens=[{k: v for k, v in item.items() if v is not None and v is not False} for item in itens])
+                  for numero, itens in detalhes.items()]
         saida = dict(integradas=0, pendencias=plano['pendentes'], previa_vendas=previa, relatorio=relatorio)
-        if len(json.dumps(saida, ensure_ascii=True).encode()) > 100_000:
+        if len(serializar(saida).encode()) > 175_000:
             # Return a small receipt rather than getting stuck on an oversized report.
             relatorio.update(aptas=None, etapa='somente_leitura', vendas_confirmadas_auxiliar=[])
             return dict(integradas=0, pendencias=[], revisar_previa='intervalo_extenso', relatorio=relatorio)
