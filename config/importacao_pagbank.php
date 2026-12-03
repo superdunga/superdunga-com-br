@@ -111,7 +111,11 @@ function pagbankClassificarPagamento(string $forma, array $regra): array
 
 function pagbankLerRegistros(string $arquivo, array $regra): array
 {
-    $linhas = tonLerXlsx($arquivo);
+    return pagbankInterpretarLinhas(tonLerXlsx($arquivo), $regra);
+}
+
+function pagbankInterpretarLinhas(array $linhas, array $regra): array
+{
     if (count($linhas) < 2) {
         throw new RuntimeException('O arquivo PagBank nao possui vendas para importar.');
     }
@@ -121,7 +125,15 @@ function pagbankLerRegistros(string $arquivo, array $regra): array
         $indices[pagbankNormalizarTexto((string)$cabecalho)] = $indice;
     }
 
-    $obrigatorios = [
+    $novoLayout = isset($indices['ADQUIRENTE']) || isset($indices['TIPO DE TRANSACAO']);
+    if ($novoLayout && (int)($regra['empresa_id'] ?? 0) !== 5) {
+        throw new RuntimeException('Este layout detalhado PagBank esta habilitado somente para a empresa 5.');
+    }
+
+    $obrigatorios = $novoLayout ? [
+        'DATA DA TRANSACAO', 'ADQUIRENTE', 'ESTABELECIMENTO', 'CODIGO DA TRANSACAO',
+        'CODIGO NSU', 'TIPO DE TRANSACAO', 'STATUS', 'VALOR BRUTO R', 'TAXA R', 'VALOR LIQUIDO R',
+    ] : [
         'NOME CLIENTE', 'CODIGO DA TRANSACAO', 'DATA DA TRANSACAO',
         'DATA PREVISTA DE LIBERACAO', 'BANDEIRA', 'FORMA DE PAGAMENTO',
         'PARCELA', 'VALOR BRUTO', 'VALOR TAXA', 'VALOR LIQUIDO', 'STATUS',
@@ -156,18 +168,26 @@ function pagbankLerRegistros(string $arquivo, array $regra): array
             continue;
         }
 
-        $cliente = $valorColuna($linha, 'NOME CLIENTE');
-        if ($clienteEsperado !== '' && pagbankNormalizarTexto($cliente) !== $clienteEsperado) {
+        if ($novoLayout && pagbankNormalizarTexto($valorColuna($linha, 'ADQUIRENTE')) !== 'PAGBANK') {
+            throw new RuntimeException("Linha {$numeroLinha}: adquirente nao e PagBank.");
+        }
+
+        $cliente = $valorColuna($linha, $novoLayout ? 'ESTABELECIMENTO' : 'NOME CLIENTE');
+        $clienteInformado = !$novoLayout || ($cliente !== '' && $cliente !== '-');
+        if ($clienteInformado && $clienteEsperado !== '' && pagbankNormalizarTexto($cliente) !== $clienteEsperado) {
             throw new RuntimeException("Linha {$numeroLinha}: cliente PagBank nao pertence a esta empresa.");
         }
 
         $idTransacao = $valorColuna($linha, 'CODIGO DA TRANSACAO');
         $dataVenda = pagbankDataHora($valorColuna($linha, 'DATA DA TRANSACAO'));
         $dataPrevistaArquivo = pagbankDataHora($valorColuna($linha, 'DATA PREVISTA DE LIBERACAO'));
-        $formaPagamento = $valorColuna($linha, 'FORMA DE PAGAMENTO');
-        $valorBruto = pagbankValor($valorColuna($linha, 'VALOR BRUTO'));
-        $valorTaxa = pagbankValor($valorColuna($linha, 'VALOR TAXA'));
-        $valorLiquido = pagbankValor($valorColuna($linha, 'VALOR LIQUIDO'));
+        $formaPagamento = $valorColuna($linha, $novoLayout ? 'TIPO DE TRANSACAO' : 'FORMA DE PAGAMENTO');
+        $valorBruto = pagbankValor($valorColuna($linha, $novoLayout ? 'VALOR BRUTO R' : 'VALOR BRUTO'));
+        $valorTaxa = pagbankValor($valorColuna($linha, $novoLayout ? 'TAXA R' : 'VALOR TAXA'));
+        $valorLiquido = pagbankValor($valorColuna($linha, $novoLayout ? 'VALOR LIQUIDO R' : 'VALOR LIQUIDO'));
+        if ($novoLayout) {
+            $valorTaxa = abs($valorTaxa);
+        }
 
         if ($idTransacao === '' || $dataVenda === null || $valorBruto <= 0) {
             throw new RuntimeException("Linha {$numeroLinha}: identificador, data ou valor da venda invalido.");
@@ -196,6 +216,10 @@ function pagbankLerRegistros(string $arquivo, array $regra): array
         }
 
         $bandeira = $valorColuna($linha, 'BANDEIRA');
+        if ($novoLayout && preg_match('/^(?:DEBITO|CREDITO) (.+?)(?: A VISTA| PARCELADO [0-9]+X)?$/D',
+            pagbankNormalizarTexto($formaPagamento), $partesForma)) {
+            $bandeira = $partesForma[1];
+        }
         $numeroCartao = $valorColuna($linha, 'NUMERO DO CARTAO');
         $codigoVenda = $valorColuna($linha, 'CODIGO DA VENDA');
         $nomeComprador = $valorColuna($linha, 'NOME COMPRADOR');
@@ -218,7 +242,7 @@ function pagbankLerRegistros(string $arquivo, array $regra): array
             'identificador' => $identificador,
             'descricao' => implode(' - ', $descricaoPartes),
             'pagador' => $nomeComprador !== '' ? $nomeComprador : 'PAGBANK',
-            'total_parcelas' => pagbankTotalParcelas($valorColuna($linha, 'PARCELA')),
+            'total_parcelas' => pagbankTotalParcelas($novoLayout ? $formaPagamento : $valorColuna($linha, 'PARCELA')),
             'status' => $status,
             'cm' => $classificacao['cm'],
             'tipo_operacao' => $classificacao['tipo'],
