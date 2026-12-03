@@ -5,8 +5,9 @@
 A integracao pertence a empresa 1 e aparece no grupo **Comercial** da tela de importacao de recebimentos.
 Ela consulta a caixa postal SFTP da ALELO sem upload manual e processa os arquivos de layout fixo com 500 posicoes:
 
-- Tipo `01`: transacoes. Somente movimentos `01 - Venda` geram recebiveis.
-- Tipo `02`: pagamentos. Os dados sao armazenados em `fechamento_alelo_pagamentos` para auditoria.
+- `ALELO_01`: transacoes. Somente movimentos `01 - Venda` geram recebiveis.
+- `ALELO_02`: pagamentos. Os dados sao armazenados em `fechamento_alelo_pagamentos` para auditoria.
+- `NAIP_04`: transacoes de Multibeneficios. Usa o mesmo processamento de vendas e controle de duplicidade do `ALELO_01`.
 
 O CM das vendas da empresa 1 e `15`, definido em `fechamento_importacao_regras` e alteravel sem mudar o parser.
 A data prevista informada no EDI e sempre preservada.

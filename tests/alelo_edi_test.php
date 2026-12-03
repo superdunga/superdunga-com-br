@@ -47,6 +47,33 @@ conferirAlelo(abs($registro['valor_liquido'] - 4.84) < 0.001, 'Valor liquido inc
 conferirAlelo($registro['cm'] === 15, 'CM incorreto.');
 conferirAlelo($registro['descricao'] === 'ALELO - ALIMENTACAO PAT', 'Descricao incorreta.');
 
+$nomeNaip = '20261203_0419_NAIP_04_TESTE.txt';
+$nomes = aleloFiltrarNomesArquivos([
+    $nomeNaip, '20261203_0419_ALELO_01_TESTE.txt', '20261203_0322_ALELO_02_TESTE.txt',
+    '20261203_0419_ALELO_04_TESTE.txt', '20261203_0419_NAIP_05_TESTE.txt',
+    '20261203_0419_NAIP_01_TESTE.txt', '20261204_0419_NAIP_04_TESTE.txt',
+], '2026-12-03', '2026-12-03');
+conferirAlelo($nomes === ['20261203_0322_ALELO_02_TESTE.txt', '20261203_0419_ALELO_01_TESTE.txt', $nomeNaip],
+    'Selecao por nome ou data de processamento incorreta.');
+$headerNaip = substr_replace($headerVenda, 'NAIP 04', 49, 7);
+$vendaNaip = linhaAlelo([
+    [1, 2, '01'], [3, 30, 'CHAVE-NAIP-TESTE'], [48, 15, '123456789012345'],
+    [71, 3, '01'], [111, 8, '20261202'], [119, 6, '131509'], [125, 8, '20261204'],
+    [133, 1, '+'], [134, 13, '0000011310000'], [147, 1, '+'], [148, 13, '0000010630000'],
+    [201, 4, '0057'], [242, 8, '00123456'], [250, 6, '963214'], [279, 18, 'MOV-NAIP-TESTE-001'],
+]);
+$regraTeste = ['origem' => 'ALELO_EDI_COMERCIAL', 'cm_debito' => 15];
+$arquivoNaip = aleloLerArquivo(implode("\r\n", [$headerNaip, $vendaNaip, $vendaNaip,
+    substr_replace($vendaNaip, '04', 70, 2), linhaAlelo([[1, 2, '05']]), $trailerVenda]), $regraTeste);
+conferirAlelo(count($arquivoNaip['registros']) === 1 && $arquivoNaip['ignorados'] === 1 && !$arquivoNaip['pagamentos'],
+    'NAIP deve deduplicar a venda e nao importar ajuste nem resumo.');
+$naip = $arquivoNaip['registros'][0];
+conferirAlelo($naip['data_venda'] === '2026-12-02 13:15:09' && $naip['data_prevista'] === '2026-12-04'
+    && $naip['valor_bruto'] === 11.31 && $naip['valor_liquido'] === 10.63
+    && $naip['cm'] === 15 && $naip['descricao'] === 'ALELO - MULTIBENEFICIOS SALDO', 'Campos da venda NAIP incorretos.');
+$reemitido = aleloLerArquivo(implode("\r\n", [substr_replace($headerNaip, '0000003', 42, 7), $vendaNaip, $trailerVenda]), $regraTeste);
+conferirAlelo($reemitido['registros'][0]['identificador'] === $naip['identificador'], 'Reemissao mudou a chave da venda.');
+
 $headerPagamento = linhaAlelo([
     [1, 2, '00'], [3, 15, '6000317874'], [18, 8, '20261106'],
     [26, 8, '20261105'], [34, 8, '20261105'], [43, 7, '0000002'],

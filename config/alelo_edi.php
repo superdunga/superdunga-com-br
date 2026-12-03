@@ -180,6 +180,12 @@ function aleloNomeProduto(string $codigo): string
     return $produtos[$normalizado] ?? ('PRODUTO ' . $codigo);
 }
 
+function aleloTipoArquivoAceito(string $adquirente, string $tipo): bool
+{
+    return ($adquirente === 'ALELO' && in_array($tipo, ['01', '02'], true))
+        || ($adquirente === 'NAIP' && $tipo === '04');
+}
+
 function aleloLerArquivo(string $conteudo, array $regra): array
 {
     $linhas = preg_split('/\r\n|\r|\n/', $conteudo, -1, PREG_SPLIT_NO_EMPTY);
@@ -199,13 +205,14 @@ function aleloLerArquivo(string $conteudo, array $regra): array
         'versao' => aleloCampo($header, 107, 5),
         'cnpj_adquirente' => aleloCampo($header, 112, 14),
     ];
-    if ($cabecalho['adquirente'] !== 'ALELO') {
+    if (!in_array($cabecalho['adquirente'], ['ALELO', 'NAIP'], true)) {
         throw new RuntimeException('Arquivo nao pertence a ALELO.');
     }
-    if (!in_array($cabecalho['tipo_arquivo'], ['01', '02'], true)) {
+    if (!aleloTipoArquivoAceito($cabecalho['adquirente'], $cabecalho['tipo_arquivo'])) {
         throw new RuntimeException('Tipo de arquivo ALELO ainda nao suportado: ' . $cabecalho['tipo_arquivo'] . '.');
     }
 
+    $transacional = in_array($cabecalho['tipo_arquivo'], ['01', '04'], true);
     $registros = [];
     $pagamentos = [];
     $ignorados = 0;
@@ -215,7 +222,7 @@ function aleloLerArquivo(string $conteudo, array $regra): array
             continue;
         }
         $tipoRegistro = aleloCampo($linha, 1, 2);
-        if ($tipoRegistro === '01' && $cabecalho['tipo_arquivo'] === '01') {
+        if ($tipoRegistro === '01' && $transacional) {
             $tipoMovimento = aleloCampo($linha, 71, 3);
             if ($tipoMovimento !== '01') {
                 $ignorados++;
@@ -336,18 +343,15 @@ function garantirTabelasAlelo(PDO $pdo): void
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
 
-function aleloListarArquivos(SFTP $sftp, array $config, string $dataInicial, string $dataFinal): array
+function aleloFiltrarNomesArquivos(array $lista, string $dataInicial, string $dataFinal): array
 {
-    $lista = $sftp->nlist((string)$config['diretorio_remoto']);
-    if (!is_array($lista)) {
-        throw new RuntimeException('Nao foi possivel listar a caixa postal SFTP da ALELO.');
-    }
     $inicial = str_replace('-', '', $dataInicial);
     $final = str_replace('-', '', $dataFinal);
     $arquivos = [];
     foreach ($lista as $nome) {
         $nome = basename((string)$nome);
-        if (!preg_match('/^(\d{8})_\d{4}_ALELO_(01|02)_[A-Z0-9_]+\.txt$/i', $nome, $partes)) {
+        if (!preg_match('/^(\d{8})_\d{4}_(ALELO|NAIP)_(\d{2})_[A-Z0-9_]+\.txt$/i', $nome, $partes)
+            || !aleloTipoArquivoAceito(strtoupper($partes[2]), $partes[3])) {
             continue;
         }
         if ($partes[1] >= $inicial && $partes[1] <= $final) {
@@ -356,6 +360,15 @@ function aleloListarArquivos(SFTP $sftp, array $config, string $dataInicial, str
     }
     sort($arquivos, SORT_STRING);
     return $arquivos;
+}
+
+function aleloListarArquivos(SFTP $sftp, array $config, string $dataInicial, string $dataFinal): array
+{
+    $lista = $sftp->nlist((string)$config['diretorio_remoto']);
+    if (!is_array($lista)) {
+        throw new RuntimeException('Nao foi possivel listar a caixa postal SFTP da ALELO.');
+    }
+    return aleloFiltrarNomesArquivos($lista, $dataInicial, $dataFinal);
 }
 
 function aleloSincronizarRecebimentos(PDO $pdo, int $empresaId, array $regra, array $config, string $dataInicial, string $dataFinal): array
