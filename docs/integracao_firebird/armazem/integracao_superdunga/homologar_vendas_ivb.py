@@ -110,7 +110,8 @@ def completar_substituicoes_auxiliar(cursor, entrada, config, *, leitura_produca
 
 
 def preparar_no_auxiliar(cursor, mapa, entrada, somente_confirmar, consumos_previstos=None, *, parametros=None,
-                        numero_provisorio=None, leitura_producao=False, origem_firebird=1, destino=1):
+                        numero_provisorio=None, leitura_producao=False, origem_firebird=1, destino=1,
+                        diagnostico=None):
     venda = entrada['venda']
     origem = venda['VENDACONTADOR']
     numdoc = f'I{origem}'
@@ -148,20 +149,33 @@ def preparar_no_auxiliar(cursor, mapa, entrada, somente_confirmar, consumos_prev
         if cancelado == 'N':
             quantidades[codigo] += quantidade
     saldos = {}
+    problemas = []
     produtos = tabela_leitura('EST004', leitura_producao)
     sql_saldo = (f'SELECT DESCPRODUTO, SALDO FROM {produtos} WHERE EMPRESA = ? AND CODPRODUTO = ?'
                  if leitura_producao else SQL_ESTOQUE_IVB)
     for codigo, quantidade in quantidades.items():
         linha = cursor.execute(sql_saldo, (destino, codigo)).fetchone()
-        if linha is None or linha[1] is None:
+        erro = None
+        saldo = None if linha is None or linha[1] is None else Decimal(str(linha[1])) - (consumos_previstos or {}).get(codigo, Decimal(0))
+        if diagnostico is not None:
+            diagnostico[codigo] = ((linha[0] or '').strip() if linha else '', saldo)
+        if saldo is None:
             motivo = 'produto_ausente' if linha is None else 'saldo_indisponivel'
-            raise VendaParaRevisar(motivo, f'Estoque nao confirmado para {codigo}.',
-                                  produto=codigo, quantidade=str(quantidade))
-        saldo = Decimal(str(linha[1])) - (consumos_previstos or {}).get(codigo, Decimal(0))
-        if saldo < quantidade:
-            raise VendaParaRevisar('saldo_insuficiente', f'Estoque insuficiente para a venda {origem}.',
-                                  produto=codigo, saldo=str(saldo), quantidade=str(quantidade))
-        saldos[codigo] = saldo
+            erro = VendaParaRevisar(motivo, f'Estoque nao confirmado para {codigo}.',
+                                   produto=codigo, quantidade=str(quantidade))
+        elif saldo < quantidade:
+            erro = VendaParaRevisar('saldo_insuficiente', f'Estoque insuficiente para a venda {origem}.',
+                                   produto=codigo, saldo=str(saldo), quantidade=str(quantidade))
+        if erro is not None:
+            if diagnostico is None:
+                raise erro
+            problemas.append(erro)
+        else:
+            saldos[codigo] = saldo
+    if problemas:
+        primeiro = problemas[0]
+        primeiro.detalhes.update(outros_problemas=problemas[1:], itens_planejados=esperado)
+        raise primeiro
     return numero, plano, esperado, quantidades, saldos
 
 

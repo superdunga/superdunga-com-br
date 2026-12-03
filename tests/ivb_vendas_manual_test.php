@@ -79,12 +79,22 @@ try {
         ['origem' => 42, 'hash' => null, 'itens' => []],
         ['origem' => 43, 'hash' => str_repeat('c', 64), 'itens' => []],
     ];
+    $recibo['resultado']['pendencias'][0]['outros_produtos'] = [
+        ['produto' => '000008', 'motivo' => 'saldo_insuficiente', 'sugestao' => ['codigo' => '000009']],
+    ];
     $concluir = static function (&$estado) use ($recibo) { return ivbVendasConcluir($estado, $recibo); };
     conferirVendasManual(200, ivbVendasFila($concluir, 1)[0]);
     conferirVendasManual(200, ivbVendasFila($concluir, 1)[0]);
     $revisao = ['lote' => $codigo, 'origem' => '42', 'substituto' => '000002', 'quantidades_auxiliares' => [1 => '1', 2 => '2']];
     $novo = str_repeat('b', 32);
     $copiaEstado = ivbVendasFila(static function (&$estado) { return $estado; }, 1);
+    $outroProduto = ['lote' => $codigo, 'origem' => '42', 'produto' => '000008', 'substituto' => '000009'];
+    $estadoOutroProduto = $copiaEstado;
+    conferirVendasManual(422, ivbVendasPedir($estadoOutroProduto, 7, $novo, $inicio, $fim, $config,
+        array_replace($outroProduto, ['produto' => '000099']))[0]);
+    conferirVendasManual(202, ivbVendasPedir($estadoOutroProduto, 7, $novo, $inicio, $fim, $config, $outroProduto)[0]);
+    conferirVendasManual([['origem' => 42, 'produto' => '000008', 'codigo' => '000009']],
+        ivbVendasRetirar($estadoOutroProduto)[1]['pedido']['trocas']);
     foreach ([[], ['42'], ['41', '41'], ['999']] as $invalidas) {
         conferirVendasManual(422, ivbVendasPedir($copiaEstado, 7, $novo, $inicio, $fim, $config, ['lote' => $codigo], 'gravar', $invalidas)[0]);
     }

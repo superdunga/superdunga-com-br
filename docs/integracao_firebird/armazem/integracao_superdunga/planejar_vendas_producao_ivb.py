@@ -89,8 +89,19 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
     consumo = defaultdict(Decimal)
     registros, stamps = [], {}
     tabela = tabela_leitura('EST007', leitura_producao)
+    tabela_produtos = tabela_leitura('EST004', leitura_producao)
+    descricoes = {}
+
+    def descricao_original(codigo):
+        if codigo not in descricoes:
+            linha = auxiliar.execute(f'SELECT DESCPRODUTO FROM {tabela_produtos} WHERE EMPRESA=? AND CODPRODUTO=?',
+                                      (destino, codigo)).fetchone()
+            descricoes[codigo] = (linha[0] or '').strip() if linha else ''
+        return descricoes[codigo]
+
     for numero in candidatos:
         entrada = None
+        diagnostico = {} if detalhes is not None else None
         try:
             linha = origem.execute(
                 f'SELECT REGSTAMP FROM {tabela} WHERE EMPRESA=? AND VENDACONTADOR=?', (origem_firebird, numero)
@@ -106,40 +117,29 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
             _, plano, esperados, quantidades, saldos = preparar_no_auxiliar(
                 auxiliar, mapa, entrada, False, consumo, parametros=opcoes, numero_provisorio=1,
                 leitura_producao=leitura_producao, origem_firebird=origem_firebird, destino=destino,
+                diagnostico=diagnostico,
             )
             if plano is None:
                 raise VendaParaRevisar('ja_existe_no_auxiliar', 'Confira o vinculo da venda existente.')
         except VendaParaRevisar as erro:
             detalhe = dict(erro.detalhes)
+            outros = detalhe.pop('outros_problemas', [])
+            planejados = detalhe.pop('itens_planejados', {})
             if detalhes is not None:
-                detalhes[numero] = itens_previa(entrada, {}, {})
-            if entrada and detalhe.get('produto'):
-                produto = detalhe['produto']
-                troca = escolhas.get(numero, {}).get(produto)
-                linhas = linhas_ativas(entrada['itens'], produto)
-                if erro.motivo in ('saldo_insuficiente', 'produto_ausente', 'saldo_indisponivel', 'unidade_incompativel',
-                                   'substituto_ausente', 'ajuste_quantidade_invalido', 'ajuste_quantidade_indisponivel'):
-                    if not linhas and escolhas.get(numero):
-                        # The stock check may report the proposed code, not the original.
-                        atual = next(((orig, t) for orig, t in escolhas[numero].items() if t['codigo'] == produto), None)
-                        if atual:
-                            produto, troca = atual
-                            linhas = linhas_ativas(entrada['itens'], produto)
-                    if linhas:
-                        fracao = tem_fracao(linhas)
-                        quantidade = sum((Decimal(str(item['QTDE'])) for item in linhas), Decimal(0))
-                        sugestao = sugerir(auxiliar, produto, quantidade, leitura_producao=leitura_producao,
-                                           fracionado=fracao, destino=destino)
-                        detalhe.update(produto=produto, quantidade=format(quantidade, 'f'), sugestao=sugestao)
-                        if fracao and sugestao['situacao'] == 'sem_candidato':
-                            detalhe['itens_ajustaveis'] = [dict(item=item['VENDACONTA'],
-                                quantidade=format(Decimal(str(item['QTDE'])), 'f')) for item in linhas if tem_fracao([item])]
-                        if troca:
-                            detalhe['motivo_revisao'] = str(erro)
+                detalhes[numero] = itens_previa(entrada, planejados, {}, diagnostico, descricao_original)
+            opcoes_troca = escolhas.get(numero, {})
+            detalhe.update(detalhar_estoque(auxiliar, entrada, opcoes_troca, erro, detalhe, leitura_producao,
+                                            destino, detalhes is not None))
+            if outros:
+                detalhe['outros_produtos'] = [
+                    dict(motivo=e.motivo, **detalhar_estoque(auxiliar, entrada, opcoes_troca, e, e.detalhes,
+                                                           leitura_producao, destino, True))
+                    for e in outros
+                ]
             registros.append(dict(venda_origem=numero, situacao='pendente_revisao', motivo=erro.motivo, **detalhe))
             continue
         if detalhes is not None:
-            detalhes[numero] = itens_previa(entrada, esperados, saldos)
+            detalhes[numero] = itens_previa(entrada, esperados, saldos, diagnostico, descricao_original)
         stamps[numero] = linha[0]
         registros.append({**plano, 'situacao': 'apta'})
         for produto, quantidade in quantidades.items():
@@ -148,11 +148,38 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
     por_numero = {r['venda_origem']: r for r in registros}
     for item in resultado['pendentes']:
         reg = por_numero[item['origem']]
-        item.update({k: reg[k] for k in ('produto', 'quantidade', 'saldo', 'sugestao', 'itens_ajustaveis', 'motivo_revisao') if k in reg})
+        item.update({k: reg[k] for k in ('produto', 'quantidade', 'saldo', 'sugestao', 'itens_ajustaveis',
+                                        'motivo_revisao', 'outros_produtos') if k in reg})
     return resultado
 
 
-def itens_previa(entrada, esperados, saldos):
+def detalhar_estoque(cursor, entrada, escolhas, erro, detalhe, leitura_producao, destino, listar_alternativas):
+    detalhe = dict(detalhe)
+    codigo = detalhe.get('produto')
+    if not entrada or not codigo or erro.motivo not in (
+        'saldo_insuficiente', 'produto_ausente', 'saldo_indisponivel', 'unidade_incompativel',
+        'substituto_ausente', 'ajuste_quantidade_invalido', 'ajuste_quantidade_indisponivel',
+    ):
+        return detalhe
+    linhas = linhas_ativas(entrada['itens'], codigo)
+    if not linhas:
+        codigo = next((orig for orig, t in escolhas.items() if t['codigo'] == codigo), codigo)
+        linhas = linhas_ativas(entrada['itens'], codigo)
+    if linhas:
+        fracao = tem_fracao(linhas)
+        quantidade = sum((Decimal(str(item['QTDE'])) for item in linhas), Decimal(0))
+        sugestao = sugerir(cursor, codigo, quantidade, leitura_producao=leitura_producao, fracionado=fracao,
+                           destino=destino, listar_alternativas=listar_alternativas)
+        detalhe.update(produto=codigo, quantidade=format(quantidade, 'f'), sugestao=sugestao)
+        if fracao and sugestao['situacao'] == 'sem_candidato':
+            detalhe['itens_ajustaveis'] = [dict(item=item['VENDACONTA'], quantidade=format(Decimal(str(item['QTDE'])), 'f'))
+                                          for item in linhas if tem_fracao([item])]
+        if codigo in escolhas:
+            detalhe['motivo_revisao'] = str(erro)
+    return detalhe
+
+
+def itens_previa(entrada, esperados, saldos, diagnostico=None, descricao_original=None):
     itens = []
     for item in (entrada or {}).get('itens', []):
         if (item.get('CANCELADO') or '').strip().upper() == 'S':
@@ -160,9 +187,14 @@ def itens_previa(entrada, esperados, saldos):
         codigo = (item.get('PRODUTO') or '').strip()
         qtd = Decimal(str(item.get('QTDE') or 0))
         alvo, qtd_alvo, _ = esperados.get(item['VENDACONTA'], (None, None, None))
+        nome_aux, saldo = (diagnostico or {}).get(alvo, ('', saldos.get(alvo)))
+        nome_original = (diagnostico or {}).get(codigo, (None, None))[0]
+        if nome_original is None and descricao_original and codigo:
+            nome_original = descricao_original(codigo)
         itens.append(dict(item=item['VENDACONTA'], produto=codigo, quantidade=format(qtd, 'f'),
+                          descricao_original=nome_original or None,
                           produto_auxiliar=alvo, quantidade_auxiliar=None if qtd_alvo is None else format(qtd_alvo, 'f'),
-                          saldo=None if alvo not in saldos else format(saldos[alvo], 'f'),
+                          descricao_auxiliar=nome_aux or None, saldo=None if saldo is None else format(saldo, 'f'),
                           produto_alterado=alvo is not None and alvo != codigo,
                           quantidade_alterada=qtd_alvo is not None and qtd_alvo != qtd))
     return itens

@@ -13,6 +13,8 @@ from executar_vendas_producao_ivb import (
 )
 from plano_cadastros_manual_ivb import assinatura
 from planejar_vendas_producao_ivb import itens_previa
+from homologar_vendas_ivb import VendaParaRevisar, preparar_no_auxiliar
+from consultar_substitutos_ivb import sugerir
 
 
 class ExecucaoManualVendasTest(unittest.TestCase):
@@ -103,6 +105,44 @@ class ExecucaoManualVendasTest(unittest.TestCase):
                                                   'produto_alterado', 'quantidade_alterada')))
         self.assertFalse(igual['produto_alterado'])
         self.assertFalse(igual['quantidade_alterada'])
+
+    def test_previa_avalia_todos_os_codigos_sem_mudar_regra_de_gravacao(self):
+        entrada = {'venda': {'VENDACONTADOR': 22}, 'itens': [
+            {'VENDACONTA': i, 'PRODUTO': codigo, 'QTDE': 2}
+            for i, codigo in enumerate(('000001', '000002', '000003'), 1)
+        ]}
+        plano = {'itens': [{'campos': item} for item in entrada['itens']]}
+        cursor = Mock()
+        cursor.execute.return_value.fetchall.return_value = []
+        cursor.execute.return_value.fetchone.side_effect = [('SEM SALDO', 0), None, ('COM ESTOQUE', 9)]
+        diagnostico = {}
+        with patch('homologar_vendas_ivb.preparar_venda', return_value=plano):
+            with self.assertRaises(VendaParaRevisar) as erro:
+                preparar_no_auxiliar(cursor, {}, entrada, False, numero_provisorio=1, diagnostico=diagnostico)
+            self.assertEqual('000001', erro.exception.detalhes['produto'])
+            self.assertEqual(['000002'], [e.detalhes['produto'] for e in erro.exception.detalhes['outros_problemas']])
+            itens = itens_previa(entrada, erro.exception.detalhes['itens_planejados'], {}, diagnostico)
+            self.assertEqual('COM ESTOQUE', itens[2]['descricao_auxiliar'])
+            self.assertEqual('9', itens[2]['saldo'])
+            cursor.reset_mock()
+            cursor.execute.return_value.fetchone.side_effect = [('SEM SALDO', 0)]
+            with self.assertRaisesRegex(VendaParaRevisar, 'Estoque insuficiente'):
+                preparar_no_auxiliar(cursor, {}, entrada, False, numero_provisorio=1)
+            self.assertEqual(1, cursor.execute.return_value.fetchone.call_count)
+
+    def test_alternativas_mantem_a_primeira_sugestao_e_nao_repetem_codigo(self):
+        cursor = Mock()
+        cursor.fetchone.return_value = (2, Decimal('10'), 'UN')
+        principal = ('000002', 'Mais proximo', Decimal('10'))
+        cursor.fetchall.side_effect = [
+            [principal],
+            [principal, ('000003', 'Mesmo preco', Decimal('8'))],
+            [principal, ('000003', 'Mesmo preco', Decimal('8')), ('000004', 'Outro grupo', Decimal('6'))],
+        ]
+        resultado = sugerir(cursor, '000001', Decimal('2'), listar_alternativas=True)
+        self.assertEqual('000002', resultado['codigo'])
+        self.assertEqual('mesmo_grupo_faixa_preco', resultado['criterio'])
+        self.assertEqual(['000003', '000004'], [a['codigo'] for a in resultado['alternativas']])
 
     def test_falha_na_previa_nao_deixa_lote_em_conferencia(self):
         pedido = dict(id='a' * 32, fim='2026-12-02', config={}, trocas=[], modo='previa', selecionadas=[])

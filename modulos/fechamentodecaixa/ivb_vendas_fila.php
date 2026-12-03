@@ -94,9 +94,17 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
             return [422, ['erro' => 'Código do substituto inválido.']];
         }
         $encontrou = false;
-        foreach ($anterior['resultado']['pendencias'] ?? [] as $p) {
+        $opcoesRevisao = [];
+        foreach ($anterior['resultado']['pendencias'] ?? [] as $pendencia) {
+            $opcoesRevisao[] = $pendencia;
+            foreach ($pendencia['outros_produtos'] ?? [] as $produtoPendente) {
+                $opcoesRevisao[] = ['origem' => $pendencia['origem']] + $produtoPendente;
+            }
+        }
+        foreach ($opcoesRevisao as $p) {
             if (is_int($p['origem'] ?? null) && (string)$p['origem'] === ($revisao['origem'] ?? null)
                 && isset($p['produto']) && $p['produto'] !== $revisao['substituto']
+                && (!isset($revisao['produto']) || $p['produto'] === $revisao['produto'])
                 && ivbVendasMotivoPermiteSubstituto($p['motivo'] ?? null)) {
                 $troca = ['origem' => $p['origem'], 'produto' => $p['produto'], 'codigo' => $revisao['substituto']];
                 $quantidades = $revisao['quantidades_auxiliares'] ?? [];

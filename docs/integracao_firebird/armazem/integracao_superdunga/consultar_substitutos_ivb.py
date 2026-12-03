@@ -47,7 +47,8 @@ def ler_itens_lote(lote, tpb):
     return resultado
 
 
-def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=False, destino=EMPRESA_FIREBIRD):
+def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=False, destino=EMPRESA_FIREBIRD,
+            listar_alternativas=False):
     tabela = tabela_leitura('EST004', leitura_producao)
     saldo = 'E.SALDO' if leitura_producao else ESTOQUE
     cursor.execute(f'SELECT GRUPO, COALESCE(PVENDA1, 0), UNIDADE FROM {tabela} WHERE EMPRESA = ? AND CODPRODUTO = ?',
@@ -69,17 +70,28 @@ def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=Fa
         etapas.append(('mesmo_grupo_faixa_preco', ' AND E.GRUPO = ?' + faixa, (grupo, inferior, superior)))
     etapas.extend((('qualquer_grupo_faixa_preco', faixa, (inferior, superior)),
                    ('qualquer_grupo_com_saldo', '', ())))
+    opcoes = {}
+    limite = 4 if listar_alternativas else 1
     for criterio, filtro, argumentos in etapas:
         cursor.execute(f'''
-            SELECT FIRST 1 E.CODPRODUTO, E.DESCPRODUTO, {saldo} AS SALDO
+            SELECT FIRST {limite} E.CODPRODUTO, E.DESCPRODUTO, {saldo} AS SALDO
             FROM {tabela} E
             WHERE E.EMPRESA = ? AND E.CODPRODUTO <> ?{filtro}{compatibilidade} AND {saldo} >= ?
             ORDER BY 3 DESC
         ''', (destino, codigo, *argumentos, *args_medida, quantidade))
-        candidato = cursor.fetchone()
-        if candidato:
-            return {'situacao': 'encontrado', 'criterio': criterio, 'codigo': candidato[0].strip(),
-                    'descricao': (candidato[1] or '').strip(), 'saldo': format(candidato[2], 'f')}
+        candidatos = cursor.fetchall() if listar_alternativas else [cursor.fetchone()]
+        for candidato in candidatos:
+            if candidato:
+                ref = candidato[0].strip()
+                opcoes.setdefault(ref, {'criterio': criterio, 'codigo': ref, 'descricao': (candidato[1] or '').strip(),
+                                         'saldo': format(candidato[2], 'f')})
+        if len(opcoes) >= limite:
+            break
+    if opcoes:
+        principal, *alternativas = list(opcoes.values())[:limite]
+        if alternativas:
+            principal['alternativas'] = alternativas
+        return {'situacao': 'encontrado', **principal}
     return {'situacao': 'sem_candidato'}
 
 

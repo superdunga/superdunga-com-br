@@ -1,5 +1,24 @@
 <?php
 $escVenda = static function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
+$motivoIvbVenda = static function ($motivo) {
+    return [
+        'saldo_insuficiente' => 'Estoque insuficiente',
+        'saldo_indisponivel' => 'Saldo não confirmado',
+        'produto_ausente' => 'Produto ausente no auxiliar',
+        'unidade_incompativel' => 'Unidade incompatível',
+        'substituto_ausente' => 'Substituto não encontrado',
+        'ajuste_quantidade_invalido' => 'Quantidade inválida',
+        'ajuste_quantidade_indisponivel' => 'Ajuste de quantidade indisponível',
+        'ja_existe_no_auxiliar' => 'Venda já existe no auxiliar',
+    ][$motivo] ?? ucfirst(str_replace('_', ' ', (string)$motivo));
+};
+$camposTrocaVenda = static function ($pedido, $inicio, $origem, $produto) use ($escVenda) {
+    $campos = ['csrf' => $_SESSION['ivb_previa_csrf'], 'inicio' => $inicio, 'fim' => $pedido['fim'],
+        'lote' => $pedido['id'], 'origem' => $origem, 'produto' => $produto];
+    foreach ($campos as $nome => $valor) {
+        echo '<input type="hidden" name="' . $escVenda($nome) . '" value="' . $escVenda($valor) . '">';
+    }
+};
 $avisoVenda = $_SESSION['ivb_empresas'][$empresaId]['aviso_vendas'] ?? '';
 unset($_SESSION['ivb_empresas'][$empresaId]['aviso_vendas']);
 $fusoVenda = new DateTimeZone('America/Sao_Paulo');
@@ -127,33 +146,50 @@ try {
                 <p role="status" class="text-danger"><?= $escVenda($avisosPreviaVenda[$resultadoVenda['revisar_previa']]) ?></p>
             <?php endif; ?>
             <?php if ($linhasPreviaVenda): ?>
+              <div data-ivb-revisao>
+                <div class="btn-group btn-group-sm mb-2" role="group" aria-label="Filtrar vendas da prévia" data-ivb-filtros hidden>
+                    <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="pendente" aria-pressed="false">Pendentes</button>
+                    <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="apta" aria-pressed="false">Aptas</button>
+                    <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="todas" aria-pressed="false">Todas</button>
+                </div>
                 <?php if ($podeEnviarPrevia && $qtAptasVenda > 0): ?>
-                    <form id="<?= $escVenda($formPreviaVenda) ?>" method="post" action="?secao=vendas" class="mb-2">
+                    <form id="<?= $escVenda($formPreviaVenda) ?>" method="post" action="?secao=vendas" class="mb-2" data-ivb-envio>
                         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
                         <input type="hidden" name="inicio" value="<?= $escVenda($inicioPedidoVenda) ?>">
                         <input type="hidden" name="fim" value="<?= $escVenda($pedidoVenda['fim']) ?>">
                         <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
                         <input type="hidden" name="modo_vendas" value="gravar">
-                        <button class="btn btn-primary btn-sm" name="integrar_vendas_manual"
+                        <button class="btn btn-primary btn-sm" name="integrar_vendas_manual" data-ivb-enviar
                                 value="<?= bin2hex(random_bytes(16)) ?>">Integrar vendas aptas selecionadas</button>
+                        <span class="small text-muted ms-2" data-ivb-marcadas role="status"></span>
                     </form>
                 <?php endif; ?>
                 <div class="table-responsive mb-2">
                     <table class="table table-sm align-middle mb-0">
-                        <thead><tr><th>Enviar</th><th>Venda</th><th>Item</th><th>Produto no principal</th><th>Qtd. original</th>
-                            <th>Produto no auxiliar</th><th>Qtd. no auxiliar</th><th>Saldo no auxiliar</th><th>Situação</th></tr></thead>
+                        <thead><tr><?php if ($podeEnviarPrevia): ?><th>Enviar</th><?php endif; ?><th>Venda</th><th>Item</th>
+                            <th>Produto no principal</th><th>Qtd. original</th><th>Produto e saldo no auxiliar</th>
+                            <th>Qtd. no auxiliar</th><th>Situação</th></tr></thead>
                         <?php foreach ($linhasPreviaVenda as $vendaPrevia):
                             $envioApto = isset($vendaPrevia['hash']);
                             $itensPrevia = $vendaPrevia['itens'] ?: [[]];
                             $primeiroItem = true;
                             $pendentePrevia = $pendenciasPorVenda[$vendaPrevia['origem']] ?? [];
+                            $problemasPrevia = array_column(array_merge([$pendentePrevia], $pendentePrevia['outros_produtos'] ?? []), null, 'produto');
+                            $revisadosPrevia = [];
                         ?>
-                            <tbody>
+                            <tbody data-ivb-venda="<?= $envioApto ? 'apta' : 'pendente' ?>">
                             <?php foreach ($itensPrevia as $itemPrevia): ?>
-                                <?php $sugestaoItem = isset($itemPrevia['produto']) && $itemPrevia['produto'] === ($pendentePrevia['produto'] ?? null)
-                                    ? ($pendentePrevia['sugestao'] ?? []) : []; ?>
+                                <?php
+                                $codigoItemPrevia = $itemPrevia['produto'] ?? '';
+                                $problemaItem = $problemasPrevia[$codigoItemPrevia] ?? [];
+                                $sugestaoItem = $problemaItem['sugestao'] ?? [];
+                                $podeRevisarItem = $podeUsarPrevia && $problemaItem && !isset($revisadosPrevia[$codigoItemPrevia])
+                                    && ivbVendasMotivoPermiteSubstituto($problemaItem['motivo'] ?? null);
+                                $revisadosPrevia[$codigoItemPrevia] = true;
+                                ?>
                                 <tr>
                                     <?php if ($primeiroItem): ?>
+                                        <?php if ($podeEnviarPrevia): ?>
                                         <td rowspan="<?= count($itensPrevia) ?>">
                                             <?php if ($podeEnviarPrevia && $envioApto): ?>
                                                 <input class="form-check-input" type="checkbox" form="<?= $escVenda($formPreviaVenda) ?>"
@@ -162,25 +198,90 @@ try {
                                                        <?= $qtAptasVenda <= 100 ? 'checked' : '' ?>>
                                             <?php else: ?>—<?php endif; ?>
                                         </td>
+                                        <?php endif; ?>
                                         <th scope="rowgroup" rowspan="<?= count($itensPrevia) ?>"><?= (int)$vendaPrevia['origem'] ?></th>
                                     <?php endif; ?>
                                     <td><?= $escVenda($itemPrevia['item'] ?? '—') ?></td>
-                                    <td><?= $escVenda($itemPrevia['produto'] ?? '—') ?></td>
+                                    <td><strong><?= $escVenda($itemPrevia['produto'] ?? '—') ?></strong>
+                                        <?php if (!empty($itemPrevia['descricao_original'])): ?>
+                                            <small class="d-block" title="Descrição do código original no cadastro auxiliar"><?= $escVenda($itemPrevia['descricao_original']) ?></small>
+                                        <?php endif; ?>
+                                    </td>
                                     <td><?= $escVenda($itemPrevia['quantidade'] ?? '—') ?></td>
                                     <td class="<?= !empty($itemPrevia['produto_alterado']) ? 'table-warning fw-bold' : '' ?>">
-                                        <?= $escVenda($itemPrevia['produto_auxiliar'] ?? '—') ?>
-                                        <?php if (!empty($itemPrevia['produto_alterado'])): ?> · Substituído<?php endif; ?>
+                                        <?php if (isset($itemPrevia['produto_auxiliar'])): ?>
+                                            <?= $escVenda($itemPrevia['produto_auxiliar']) ?>
+                                            <?php if (!empty($itemPrevia['produto_alterado'])): ?> · Substituição proposta<?php endif; ?>
+                                            <?php if (!empty($itemPrevia['descricao_auxiliar'])): ?>
+                                                <small class="d-block"><?= $escVenda($itemPrevia['descricao_auxiliar']) ?></small>
+                                            <?php endif; ?>
+                                        <?php endif; ?>
+                                        <?php if (isset($itemPrevia['saldo']) || isset($problemaItem['saldo'])): ?>
+                                            <small class="d-block">Saldo para <?= $escVenda($itemPrevia['produto_auxiliar'] ?? $codigoItemPrevia) ?>:
+                                                <?= $escVenda($itemPrevia['saldo'] ?? $problemaItem['saldo']) ?></small>
+                                        <?php endif; ?>
                                         <?php if (isset($sugestaoItem['codigo'])): ?>
-                                            <span class="d-block fw-semibold">Sugestão: <?= $escVenda($sugestaoItem['codigo']) ?></span>
+                                            <div class="mt-1"><strong>Sugestão: <?= $escVenda($sugestaoItem['codigo']) ?></strong>
+                                                <small class="d-block"><?= $escVenda($sugestaoItem['descricao'] ?? '') ?></small>
+                                                <small class="d-block">Saldo consultado: <?= $escVenda($sugestaoItem['saldo']) ?> (não reservado)</small></div>
+                                        <?php elseif (!isset($itemPrevia['produto_auxiliar'])): ?>
+                                            <small><?= $problemaItem ? 'Sem sugestão' : 'Não avaliado' ?></small>
+                                        <?php endif; ?>
+                                        <?php if ($problemaItem): ?>
+                                            <span class="d-block text-danger"><?= $escVenda($motivoIvbVenda($problemaItem['motivo'])) ?></span>
+                                        <?php endif; ?>
+                                        <?php if ($podeRevisarItem): ?>
+                                            <?php if (isset($sugestaoItem['codigo'])): ?>
+                                                <form method="post" action="?secao=vendas" class="my-1">
+                                                    <?php $camposTrocaVenda($pedidoVenda, $inicioPedidoVenda, $vendaPrevia['origem'], $codigoItemPrevia); ?>
+                                                    <input type="hidden" name="substituto" value="<?= $escVenda($sugestaoItem['codigo']) ?>">
+                                                    <button class="btn btn-sm btn-outline-primary" name="integrar_vendas_manual"
+                                                            value="<?= bin2hex(random_bytes(16)) ?>">Aceitar sugestão</button>
+                                                </form>
+                                            <?php endif; ?>
+                                            <details class="my-1">
+                                                <summary>Escolher outro</summary>
+                                                <form method="post" action="?secao=vendas" class="d-flex flex-wrap align-items-end gap-2 mt-1">
+                                                    <?php $camposTrocaVenda($pedidoVenda, $inicioPedidoVenda, $vendaPrevia['origem'], $codigoItemPrevia); ?>
+                                                    <?php $listaAlternativas = 'ivb-alt-' . $pedidoVenda['id'] . '-' . (int)$vendaPrevia['origem'] . '-' . $codigoItemPrevia; ?>
+                                                    <label>Código no auxiliar
+                                                        <input class="form-control form-control-sm" name="substituto" inputmode="numeric"
+                                                               <?= empty($sugestaoItem['alternativas']) ? '' : 'list="' . $escVenda($listaAlternativas) . '"' ?>
+                                                               pattern="[0-9]{6}" maxlength="6" size="8" required>
+                                                    </label>
+                                                    <?php if (!empty($sugestaoItem['alternativas'])): ?>
+                                                        <datalist id="<?= $escVenda($listaAlternativas) ?>">
+                                                            <?php foreach ($sugestaoItem['alternativas'] as $alternativa): ?>
+                                                                <option value="<?= $escVenda($alternativa['codigo']) ?>"
+                                                                        label="<?= $escVenda($alternativa['descricao'] . ' · saldo ' . $alternativa['saldo']) ?>"></option>
+                                                            <?php endforeach; ?>
+                                                        </datalist>
+                                                    <?php endif; ?>
+                                                    <?php foreach ($problemaItem['itens_ajustaveis'] ?? [] as $ajusteItem): ?>
+                                                        <label>Qtd. proposta (item <?= (int)$ajusteItem['item'] ?>)
+                                                            <input class="form-control form-control-sm" name="quantidades_auxiliares[<?= (int)$ajusteItem['item'] ?>]"
+                                                                   type="text" inputmode="numeric" pattern="[1-9][0-9]{0,8}" maxlength="9" size="8">
+                                                        </label>
+                                                    <?php endforeach; ?>
+                                                    <button class="btn btn-sm btn-outline-primary" name="integrar_vendas_manual"
+                                                            value="<?= bin2hex(random_bytes(16)) ?>">Conferir substituto</button>
+                                                </form>
+                                            </details>
                                         <?php endif; ?>
                                     </td>
                                     <td class="<?= !empty($itemPrevia['quantidade_alterada']) ? 'table-warning fw-bold' : '' ?>">
-                                        <?= $escVenda($itemPrevia['quantidade_auxiliar'] ?? '—') ?>
-                                        <?php if (!empty($itemPrevia['quantidade_alterada'])): ?> · Ajustada<?php endif; ?>
+                                        <?= $escVenda(isset($sugestaoItem['codigo'])
+                                            ? ($itemPrevia['quantidade'] ?? '—') : ($itemPrevia['quantidade_auxiliar'] ?? '—')) ?>
+                                        <?php if (isset($sugestaoItem['codigo'])): ?><small class="d-block">Proposta</small><?php endif; ?>
+                                        <?php if (!isset($sugestaoItem['codigo']) && !empty($itemPrevia['quantidade_alterada'])): ?> · Ajustada<?php endif; ?>
                                     </td>
-                                    <td><?= $escVenda($itemPrevia['saldo'] ?? $sugestaoItem['saldo'] ?? '—') ?></td>
                                     <?php if ($primeiroItem): ?>
-                                        <td rowspan="<?= count($itensPrevia) ?>"><?= $envioApto ? 'Apta' : 'Pendente' ?></td>
+                                        <td rowspan="<?= count($itensPrevia) ?>"><?= $envioApto ? 'Apta' : 'Pendente' ?>
+                                            <?php if ($pendentePrevia && (!$problemasPrevia || !array_intersect(
+                                                array_keys($problemasPrevia), array_column($itensPrevia, 'produto')))): ?>
+                                                <small class="d-block"><?= $escVenda($motivoIvbVenda($pendentePrevia['motivo'])) ?></small>
+                                            <?php endif; ?>
+                                        </td>
                                     <?php endif; ?>
                                 </tr>
                                 <?php $primeiroItem = false; ?>
@@ -189,6 +290,8 @@ try {
                         <?php endforeach; ?>
                     </table>
                 </div>
+                <p data-ivb-vazio class="text-muted" hidden>Nenhuma venda nesta situação.</p>
+              </div>
             <?php endif; ?>
             <?php if (isset($pedidoVenda['ajuste_solicitado'])): $ajusteVenda = $pedidoVenda['ajuste_solicitado']; ?>
                 <div>Ajuste informado:
@@ -202,38 +305,17 @@ try {
                     <?php endforeach; ?>
                 </ul>
             <?php endif; ?>
-            <?php foreach ($pedidoVenda['resultado']['pendencias'] ?? [] as $pendenciaVenda): ?>
+            <?php foreach ($linhasPreviaVenda ? [] : ($pedidoVenda['resultado']['pendencias'] ?? []) as $pendenciaVenda): ?>
                 <div>Venda <?= $escVenda($pendenciaVenda['origem'] ?? '') ?> · <?= $escVenda($pendenciaVenda['produto'] ?? '') ?>
-                    · <?= $escVenda($pendenciaVenda['motivo'] ?? '') ?>
+                    · <?= $escVenda($motivoIvbVenda($pendenciaVenda['motivo'] ?? '')) ?>
                     <?php if (isset($pendenciaVenda['quantidade'])): ?> · Qtd. original: <?= $escVenda($pendenciaVenda['quantidade']) ?><?php endif; ?>
                     <?php if (isset($pendenciaVenda['motivo_revisao'])): ?> · <?= $escVenda($pendenciaVenda['motivo_revisao']) ?><?php endif; ?>
                     <?php if (isset($pendenciaVenda['sugestao']['codigo'])): ?>
                         · Sugestão: <?= $escVenda($pendenciaVenda['sugestao']['codigo']) ?>
                     <?php endif; ?>
                 </div>
-                <?php if ($podeUsarPrevia
-                    && isset($pendenciaVenda['produto']) && ivbVendasMotivoPermiteSubstituto($pendenciaVenda['motivo'] ?? null)): ?>
-                    <form method="post" action="?secao=vendas" class="d-flex flex-wrap align-items-end gap-2 mb-2">
-                        <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
-                        <input type="hidden" name="inicio" value="<?= $escVenda($inicioPedidoVenda) ?>">
-                        <input type="hidden" name="fim" value="<?= $escVenda($pedidoVenda['fim']) ?>">
-                        <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
-                        <input type="hidden" name="origem" value="<?= (int)$pendenciaVenda['origem'] ?>">
-                        <label>Código do substituto
-                            <input class="form-control form-control-sm" name="substituto"
-                                   pattern="[0-9]{6}" maxlength="6" value="<?= $escVenda($pendenciaVenda['sugestao']['codigo'] ?? '') ?>" required>
-                        </label>
-                        <?php foreach ($pendenciaVenda['itens_ajustaveis'] ?? [] as $itemVenda): ?>
-                            <label>Qtd. no auxiliar (item <?= (int)$itemVenda['item'] ?>)
-                                <input class="form-control form-control-sm" name="quantidades_auxiliares[<?= (int)$itemVenda['item'] ?>]"
-                                       type="text" inputmode="numeric" pattern="[1-9][0-9]{0,8}" maxlength="9">
-                            </label>
-                        <?php endforeach; ?>
-                        <button class="btn btn-outline-primary btn-sm" name="integrar_vendas_manual"
-                                value="<?= bin2hex(random_bytes(16)) ?>">Conferir substituto</button>
-                    </form>
-                <?php endif; ?>
             <?php endforeach; ?>
         </details>
     <?php endforeach; ?>
 </section>
+<script src="ivb_vendas_previa.js" defer></script>
