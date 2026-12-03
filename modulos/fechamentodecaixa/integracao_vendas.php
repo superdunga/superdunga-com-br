@@ -124,6 +124,7 @@ if ($postIvb && isset($_POST['integrar_vendas_manual'])) {
             'SimplesNacional', 'ImportarVBStatusCancelado', 'IntegraAuto', 'EmpOrigem', 'EmpDestino']));
         $resposta = ivbVendasFila(static function (&$estado) use ($usuarioIvb, $parametros, $inicio, $modoVendas): array {
             $revisao = isset($_POST['lote']) ? ['lote' => $_POST['lote'], 'origem' => $_POST['origem'] ?? null,
+                'aceitar_todas' => $_POST['aceitar_todas'] ?? null,
                 'produto' => $_POST['produto'] ?? null,
                 'substituto' => $_POST['substituto'] ?? null, 'quantidades_auxiliares' => $_POST['quantidades_auxiliares'] ?? []] : [];
             return ivbVendasPedir($estado, $usuarioIvb, $_POST['integrar_vendas_manual'], $inicio,

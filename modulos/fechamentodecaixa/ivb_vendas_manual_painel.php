@@ -101,6 +101,7 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
         $ePreviaVenda = ($pedidoVenda['modo'] ?? '') === 'previa';
         $linhasPreviaVenda = $resultadoVenda['previa_vendas'] ?? [];
         $acompanhaRevisaoVenda = $pedidoVenda['id'] === $pedidoVisivelRevisao;
+        $acompanhaAceiteEmLote = $acompanhaRevisaoVenda && isset($revisaoVendaAtual['total_sugestoes']);
         $podeUsarPrevia = $ePreviaVenda && $concluidoVenda && $configVendaOk && $inicioPedidoVenda >= $inicioVenda
             && !$previaEmAndamentoVenda && ($ativoVenda === null || $ativoEmConferenciaVenda)
             && $pedidoVenda['id'] === $ultimoPedidoId;
@@ -108,6 +109,7 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
         $formPreviaVenda = 'ivb-enviar-' . $pedidoVenda['id'];
         $qtAptasVenda = $relatorioVenda['aptas'] ?? null;
         $pendenciasPorVenda = array_column($resultadoVenda['pendencias'] ?? [], null, 'origem');
+        $totalSugestoesVenda = $podeUsarPrevia ? count(ivbVendasSugestoesNovas($resultadoVenda, $pedidoVenda['trocas'])) : 0;
         $avisosPreviaVenda = [
             'intervalo_extenso' => 'O relatório excede o limite. Consulte um intervalo menor.',
             'dados_alterados' => 'Os dados das vendas selecionadas mudaram. Nenhuma venda deste envio foi gravada. Consulte novamente.',
@@ -157,7 +159,18 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
             <?php if (isset($avisosPreviaVenda[$resultadoVenda['revisar_previa'] ?? ''])): ?>
                 <p role="status" class="text-danger"><?= $escVenda($avisosPreviaVenda[$resultadoVenda['revisar_previa']]) ?></p>
             <?php endif; ?>
-            <?php if ($acompanhaRevisaoVenda && !in_array($revisaoVendaAtual['origem'], array_column($linhasPreviaVenda, 'origem'), true)): ?>
+            <?php if ($acompanhaAceiteEmLote): ?>
+                <p id="ivb-venda-revisada" role="status" style="scroll-margin-top: 9rem">
+                    <?php if ($revisaoAguardandoVenda): ?>
+                        Conferindo <?= (int)$revisaoVendaAtual['total_sugestoes'] ?> sugestões…
+                        <a href="?secao=vendas&amp;revisao_venda=<?= $escVenda($pedidoRevisaoVenda['id']) ?>#ivb-venda-revisada">Atualizar status</a>
+                    <?php elseif ($falhouRevisaoVenda): ?>
+                        Não foi possível concluir a revisão das sugestões.
+                    <?php else: ?>
+                        Revisão concluída: <?= (int)$qtAptasVenda ?> aptas e <?= count($pendenciasPorVenda) ?> pendentes na prévia. Nenhuma venda enviada.
+                    <?php endif; ?>
+                </p>
+            <?php elseif ($acompanhaRevisaoVenda && !in_array($revisaoVendaAtual['origem'], array_column($linhasPreviaVenda, 'origem'), true)): ?>
                 <p id="ivb-venda-revisada" role="status" style="scroll-margin-top: 9rem">
                     A venda <?= (int)$revisaoVendaAtual['origem'] ?> não está mais nesta prévia.
                 </p>
@@ -169,6 +182,17 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="apta" aria-pressed="false">Aptas</button>
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="todas" aria-pressed="false">Todas</button>
                 </div>
+                <?php if ($totalSugestoesVenda > 0): ?>
+                    <form method="post" action="?secao=vendas" class="mb-2">
+                        <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
+                        <input type="hidden" name="inicio" value="<?= $escVenda($inicioPedidoVenda) ?>">
+                        <input type="hidden" name="fim" value="<?= $escVenda($pedidoVenda['fim']) ?>">
+                        <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
+                        <input type="hidden" name="aceitar_todas" value="1">
+                        <button class="btn btn-outline-primary btn-sm" name="integrar_vendas_manual"
+                                value="<?= bin2hex(random_bytes(16)) ?>">Aceitar todas as sugestões (<?= $totalSugestoesVenda ?>)</button>
+                    </form>
+                <?php endif; ?>
                 <?php if ($podeEnviarPrevia && $qtAptasVenda > 0): ?>
                     <form id="<?= $escVenda($formPreviaVenda) ?>" method="post" action="?secao=vendas" class="mb-2" data-ivb-envio>
                         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
@@ -193,7 +217,8 @@ $urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao
                             $pendentePrevia = $pendenciasPorVenda[$vendaPrevia['origem']] ?? [];
                             $problemasPrevia = array_column(array_merge([$pendentePrevia], $pendentePrevia['outros_produtos'] ?? []), null, 'produto');
                             $revisadosPrevia = [];
-                            $vendaEmRevisao = $acompanhaRevisaoVenda && $vendaPrevia['origem'] === $revisaoVendaAtual['origem'];
+                            $vendaEmRevisao = $acompanhaRevisaoVenda && !$acompanhaAceiteEmLote
+                                && $vendaPrevia['origem'] === $revisaoVendaAtual['origem'];
                         ?>
                             <tbody data-ivb-venda="<?= $envioApto ? 'apta' : 'pendente' ?>"
                                    <?= $vendaEmRevisao ? 'id="ivb-venda-revisada" data-ivb-revisada style="scroll-margin-top: 9rem"' : '' ?>>

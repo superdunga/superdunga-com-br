@@ -88,6 +88,30 @@ try {
     $revisao = ['lote' => $codigo, 'origem' => '42', 'substituto' => '000002', 'quantidades_auxiliares' => [1 => '1', 2 => '2']];
     $novo = str_repeat('b', 32);
     $copiaEstado = ivbVendasFila(static function (&$estado) { return $estado; }, 1);
+    $estadoAceite = $copiaEstado;
+    $previaAceite =& $estadoAceite['pedidos'][$codigo];
+    $trocaManual = ['origem' => 42, 'produto' => '000001', 'codigo' => '000002', 'quantidades_auxiliares' => [1 => '1']];
+    $previaAceite['trocas'] = [$trocaManual];
+    $previaAceite['resultado']['pendencias'][0]['sugestao'] = ['codigo' => '000003'];
+    $previaAceite['resultado']['pendencias'][0]['outros_produtos'][] = ['produto' => '000006', 'motivo' => 'produto_ausente'];
+    $previaAceite['resultado']['pendencias'][] = ['origem' => 44, 'produto' => '000008', 'motivo' => 'produto_ausente',
+        'sugestao' => ['codigo' => '000010']];
+    unset($previaAceite);
+    $aceite = ['lote' => $codigo, 'aceitar_todas' => '1', 'substituto' => '999999'];
+    conferirVendasManual(422, ivbVendasPedir($estadoAceite, 8, $novo, $inicio, $fim, $config, $aceite)[0]);
+    conferirVendasManual(422, ivbVendasPedir($estadoAceite, 7, $novo, $inicio, $fim, $config, $aceite, 'gravar', ['41'])[0]);
+    $estadoSemSugestao = $estadoAceite;
+    $estadoSemSugestao['pedidos'][$codigo]['resultado']['pendencias'] = [];
+    conferirVendasManual(422, ivbVendasPedir($estadoSemSugestao, 7, $novo, $inicio, $fim, $config, $aceite)[0]);
+    conferirVendasManual(202, ivbVendasPedir($estadoAceite, 7, $novo, $inicio, $fim, $config, $aceite)[0]);
+    conferirVendasManual(null, $estadoAceite['ativo']);
+    conferirVendasManual(['previa' => $codigo, 'total_sugestoes' => 2],
+        ivbVendasRevisaoOperador($estadoAceite, 7, $novo)['revisao_solicitada']);
+    $pedidoAceite = ivbVendasRetirar($estadoAceite)[1]['pedido'];
+    conferirVendasManual('previa', $pedidoAceite['modo']);
+    conferirVendasManual([], $pedidoAceite['selecionadas']);
+    conferirVendasManual([$trocaManual, ['origem' => 42, 'produto' => '000008', 'codigo' => '000009'],
+        ['origem' => 44, 'produto' => '000008', 'codigo' => '000010']], $pedidoAceite['trocas']);
     $outroProduto = ['lote' => $codigo, 'origem' => '42', 'produto' => '000008', 'substituto' => '000009'];
     $estadoOutroProduto = $copiaEstado;
     conferirVendasManual(422, ivbVendasPedir($estadoOutroProduto, 7, $novo, $inicio, $fim, $config,

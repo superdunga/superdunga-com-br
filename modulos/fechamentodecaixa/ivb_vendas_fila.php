@@ -35,12 +35,46 @@ function ivbVendasMotivoPermiteSubstituto($motivo): bool
         'substituto_ausente', 'ajuste_quantidade_invalido', 'ajuste_quantidade_indisponivel'], true);
 }
 
+function ivbVendasOpcoesRevisao(array $pendencias): Generator
+{
+    foreach ($pendencias as $pendencia) {
+        yield $pendencia;
+        foreach ($pendencia['outros_produtos'] ?? [] as $produto) {
+            yield ['origem' => $pendencia['origem']] + $produto;
+        }
+    }
+}
+
+function ivbVendasSugestoesNovas(array $resultado, array $trocas): array
+{
+    $existentes = [];
+    foreach ($trocas as $troca) {
+        $existentes[$troca['origem']][$troca['produto']] = true;
+    }
+    $novas = [];
+    foreach (ivbVendasOpcoesRevisao($resultado['pendencias'] ?? []) as $p) {
+        $origem = $p['origem'] ?? null;
+        $produto = $p['produto'] ?? null;
+        $codigo = $p['sugestao']['codigo'] ?? null;
+        if (!is_int($origem) || $origem < 1 || !is_string($produto) || !preg_match('/^[0-9]{6}$/D', $produto)
+            || !is_string($codigo) || !preg_match('/^[0-9]{6}$/D', $codigo) || $codigo === $produto
+            || !ivbVendasMotivoPermiteSubstituto($p['motivo'] ?? null) || isset($existentes[$origem][$produto])) {
+            continue;
+        }
+        $novas[] = ['origem' => $origem, 'produto' => $produto, 'codigo' => $codigo];
+        $existentes[$origem][$produto] = true;
+    }
+    return $novas;
+}
+
 function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio, string $fim, array $config,
     array $revisao = [], string $modo = 'previa', $marcadas = []): array
 {
     $fuso = new DateTimeZone('America/Sao_Paulo');
     $minimo = $config['DataInicialVendas'] ?? null;
+    $aceitarTodas = ($revisao['aceitar_todas'] ?? null) === '1';
     if ($usuario < 1 || !in_array($modo, ['previa', 'gravar'], true)
+        || ($aceitarTodas && $modo !== 'previa')
         || !ivbProducaoCanalHex($id, 32) || !ivbVendasDataValida($minimo, $fuso)
         || ($config['IntegraAuto'] ?? '') !== 'N') {
         return [422, ['erro' => 'Pedido ou configuração de vendas inválido.']];
@@ -90,19 +124,20 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
         $trocas = array_values(array_filter($trocas, static function ($troca) use ($vistas) {
             return isset($vistas[$troca['origem']]);
         }));
+    } elseif ($aceitarTodas) {
+        $novas = ivbVendasSugestoesNovas($anterior['resultado'], $trocas);
+        if (!$novas || count($trocas) + count($novas) > 100) {
+            return [422, ['erro' => !$novas ? 'Não há novas sugestões nesta prévia.'
+                : 'O limite é de 100 substituições por prévia. Consulte um intervalo menor.']];
+        }
+        $trocas = array_merge($trocas, $novas);
+        $revisaoSolicitada = ['previa' => $anterior['id'], 'total_sugestoes' => count($novas)];
     } elseif ($revisao) {
         if (!is_string($revisao['substituto'] ?? null) || !preg_match('/^[0-9]{6}$/D', $revisao['substituto'])) {
             return [422, ['erro' => 'Código do substituto inválido.']];
         }
         $encontrou = false;
-        $opcoesRevisao = [];
-        foreach ($anterior['resultado']['pendencias'] ?? [] as $pendencia) {
-            $opcoesRevisao[] = $pendencia;
-            foreach ($pendencia['outros_produtos'] ?? [] as $produtoPendente) {
-                $opcoesRevisao[] = ['origem' => $pendencia['origem']] + $produtoPendente;
-            }
-        }
-        foreach ($opcoesRevisao as $p) {
+        foreach (ivbVendasOpcoesRevisao($anterior['resultado']['pendencias'] ?? []) as $p) {
             if (is_int($p['origem'] ?? null) && (string)$p['origem'] === ($revisao['origem'] ?? null)
                 && isset($p['produto']) && $p['produto'] !== $revisao['substituto']
                 && (!isset($revisao['produto']) || $p['produto'] === $revisao['produto'])
