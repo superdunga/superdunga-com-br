@@ -3,9 +3,12 @@ require_once __DIR__ . '/ivb_producao_canal.php';
 
 function ivbVendasAtivo(int $empresa): bool
 {
-    return $empresa === 1 && ivbEmpresaEnv($empresa, 'IVB_VENDAS_MANUAL') === 'S'
-        && ivbProducaoCanalHex(ivbProducaoHashVendas($empresa), 64)
-        && ivbProducaoCanalDisparoHabilitado($empresa);
+    if ($empresa !== 1 || !in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true)
+        || !ivbProducaoCanalHex(ivbProducaoHashVendas($empresa), 64)) {
+        return false;
+    }
+    $marcador = ivbProducaoCaminhoPrivadoVendas('ivb-vendas-e1/manual.habilitado');
+    return $marcador !== false && is_file($marcador);
 }
 
 function ivbVendasFila(callable $operacao, int $empresa): array

@@ -18,13 +18,20 @@ function ivbProducaoHashVendas(int $empresa)
     if ($env !== false) {
         return $env;
     }
-    $pai = dirname(__DIR__, 3);
-    $home = basename($pai) === 'public_html' ? dirname($pai) : $pai;
-    $arquivo = $home . '/.superdunga/secrets/ivb-vendas-e1.sha256';
-    $real = realpath($arquivo);
-    if ($real === false || is_link($arquivo) || !is_file($real)) {
+    $real = ivbProducaoCaminhoPrivadoVendas('ivb-vendas-e1.sha256');
+    return $real !== false && is_file($real) ? @file_get_contents($real, false, null, 0, 65) : false;
+}
+
+function ivbProducaoCaminhoPrivadoVendas(string $nome)
+{
+    if (!in_array($nome, ['ivb-vendas-e1.sha256', 'ivb-vendas-e1', 'ivb-vendas-e1/manual.habilitado'], true)) {
         return false;
     }
+    $pai = dirname(__DIR__, 3);
+    $home = basename($pai) === 'public_html' ? dirname($pai) : $pai;
+    $arquivo = $home . '/.superdunga/secrets/' . $nome;
+    $real = realpath($arquivo);
+    if ($real === false || is_link($arquivo)) { return false; }
     $normalizar = static function (string $path): string {
         return rtrim(str_replace('\\', '/', $path), '/');
     };
@@ -37,7 +44,7 @@ function ivbProducaoHashVendas(int $empresa)
             return false;
         }
     }
-    return @file_get_contents($real, false, null, 0, 65);
+    return $real;
 }
 
 function ivbProducaoCanalLado(string $token, array $hashes): ?string
@@ -193,8 +200,12 @@ function ivbProducaoCanalConfirmar(array &$estado, string $lado, array $recibo):
 
 function ivbProducaoCanalTransacao(callable $operacao, int $empresa = 1, bool $vendas = false): array
 {
-    $config = ivbEmpresaPasta($empresa, 'producao', 'IVB_PRODUCAO_CANAL_DIR');
-    $dir = $config === '' ? false : realpath($config);
+    if ($vendas && ($empresa !== 1 || !ivbEmpresaHabilitada($empresa))) {
+        throw new RuntimeException('Fila de vendas indisponivel para esta empresa.');
+    }
+    $config = $vendas ? ivbProducaoCaminhoPrivadoVendas('ivb-vendas-e1')
+        : ivbEmpresaPasta($empresa, 'producao', 'IVB_PRODUCAO_CANAL_DIR');
+    $dir = $config ? realpath($config) : false;
     $web = realpath($_SERVER['DOCUMENT_ROOT'] ?? '');
     $app = realpath(__DIR__ . '/../..');
     $normalizar = static function (string $p): string {

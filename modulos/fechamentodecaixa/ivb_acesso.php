@@ -82,7 +82,8 @@ function ivbSecaoRequisitada(array $secoes, array $query, array $form): ?string
             $acoes[] = $alvo;
         }
     }
-    foreach (['salvar_config_ivb' => 'configuracao', 'abrir_previa_cadastros_https' => 'cadastros'] as $chave => $alvo) {
+    foreach (['salvar_config_ivb' => 'configuracao', 'abrir_previa_cadastros_https' => 'cadastros',
+              'integrar_vendas_manual' => 'vendas'] as $chave => $alvo) {
         if (isset($form[$chave])) {
             $acoes[] = $alvo;
         }
