@@ -301,7 +301,7 @@ require __DIR__ . '/../../layout/header.php';
 <?php endif; ?>
 
 <?php if ($secaoIvb === 'vendas'): ?>
-<?php if ($empresaId === 1): ?>
+<?php if ($empresaId === 1 || ivbProducaoPastaVendas($empresaId) !== false): ?>
     <?php require __DIR__ . '/ivb_vendas_manual_painel.php'; ?>
 <?php else: ?>
 <?php require __DIR__ . '/ivb_relatorio_homologacao.php'; ?>

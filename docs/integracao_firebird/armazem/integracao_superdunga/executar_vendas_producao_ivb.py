@@ -9,7 +9,8 @@ import sqlite3
 from controle_lote_vendas_ivb import ler_json, salvar_json
 from gravar_cadastros_producao_ivb import identidade
 from gravar_documentos_producao_ivb import contratos_documentos, executor_documentos
-from planejar_vendas_producao_ivb import ROLE_LEITURA_VENDAS, planejar_vendas
+from gerar_previa_cadastros_ivb import codigo_empresa
+from planejar_vendas_producao_ivb import planejar_vendas, role_leitura_vendas
 from plano_documentos_manual_ivb import dados_para_agente
 
 
@@ -39,7 +40,7 @@ def processar_pedido_vendas(postar, outbox, executar_pedido):
     return True
 
 
-def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes):
+def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, origem=1, destino=1):
     def executar_pedido(pedido):
         trocas = pedido['trocas']
         if not isinstance(trocas, list) or len(trocas) > 1:
@@ -62,17 +63,20 @@ def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes):
                     raise ValueError('Quantidade do auxiliar invalida.')
                 escolhas[troca['origem']][troca['produto']]['quantidades_auxiliares'] = qtd
         return integrar_vendas(diario, pedido['id'], date.fromisoformat(pedido['fim']), config=pedido['config'],
-                               mapa=mapa, mapa_vendas=mapa_vendas, conexoes=conexoes, escolhas=escolhas)
+                               mapa=mapa, mapa_vendas=mapa_vendas, conexoes=conexoes, escolhas=escolhas,
+                               empresa=empresa, origem=origem, destino=destino)
 
     return executar_pedido
 
 
-def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes, escolhas=None):
+def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes, escolhas=None,
+                    empresa=1, origem=1, destino=1):
     """Process a trusted manual request with site-installed connection factories."""
     import fdb
 
     if config.get('IntegraAuto', 'N') != 'N' or set(conexoes) != {'principal', 'auxiliar'}:
-        raise ValueError('O piloto aceita apenas a integracao manual de vendas da empresa 1.')
+        raise ValueError('Somente integracao manual de vendas com os dois bancos configurados.')
+    empresa, origem, destino = map(codigo_empresa, (empresa, origem, destino))
     if type(fim) is not date or fim > datetime.now(timezone(timedelta(hours=-3))).date():
         raise ValueError('Data final de vendas invalida.')
     contratos = contratos_documentos(mapa, mapa_vendas)
@@ -90,30 +94,33 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
             pilha.callback(con.rollback)
             cur = pilha.enter_context(closing(con.cursor()))
             atual = cur.execute('SELECT CURRENT_USER, CURRENT_ROLE FROM RDB$DATABASE').fetchone()
-            if tuple(v.strip().upper() for v in atual) != (usuario, ROLE_LEITURA_VENDAS):
+            if tuple(v.strip().upper() for v in atual) != (usuario, role_leitura_vendas(empresa)):
                 raise ValueError('Conta ou role de leitura inesperada.')
             if identidade(cur, lado, c['caminho']) != c['identidade']:
                 raise ValueError('Identidade Firebird divergente na leitura de vendas.')
             cursores[lado] = cur
             executar[lado] = executor_documentos(c['escrita'], lado, usuario=c['usuario_escrita'],
                                                   caminho=c['caminho'], identidade_esperada=c['identidade'],
-                                                  contratos=contratos)
+                                                  contratos=contratos, empresa=empresa, origem=origem, destino=destino)
         plano = planejar_vendas(cursores['principal'], cursores['auxiliar'], mapa_vendas,
-                                contratos, fim, config=config, escolhas=escolhas)
-    resultado = executar_vendas_manual(diario, pedido, plano, executar['auxiliar'], executar['principal'])
+                                contratos, fim, config=config, escolhas=escolhas,
+                                empresa=empresa, origem_firebird=origem, destino=destino)
+    resultado = executar_vendas_manual(diario, pedido, plano, executar['auxiliar'], executar['principal'],
+                                       empresa=empresa)
     return {**resultado, 'pendencias': plano['pendentes']}
 
 
-def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_principal):
+def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_principal, *, empresa=1):
+    empresa = codigo_empresa(empresa)
     if (not isinstance(pedido, str) or not re.fullmatch(r'[a-f0-9]{32}', pedido)
-            or plano.get('fase') != 'vendas_aptas' or plano.get('empresa') != 1):
+            or plano.get('fase') != 'vendas_aptas' or plano.get('empresa') != empresa):
         raise ValueError('Pedido de vendas fora do escopo.')
     documentos = plano['documentos']
     if not isinstance(documentos, list) or len(documentos) > 100:
         raise ValueError('O executor aceita ate 100 vendas por pedido.')
-    dados = dados_para_agente(plano)
+    dados = dados_para_agente(plano, empresa=empresa)
     assinatura = hashlib.sha256(dados).hexdigest()
-    base = {'empresa': 1, 'fase': 'vendas_aptas'}
+    base = {'empresa': empresa, 'fase': 'vendas_aptas'}
     with closing(sqlite3.connect(diario, isolation_level=None, timeout=5)) as con:
         con.execute('PRAGMA synchronous = FULL')
         con.execute("""CREATE TABLE IF NOT EXISTS vendas_manuais (

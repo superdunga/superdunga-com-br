@@ -34,6 +34,11 @@ nao precisam ser iguais entre si nem ao ID no SuperDunga.
 
 ## Antes de habilitar outra empresa
 
+O pacote de Cadastros e Vendas manuais usa o guia
+[IVB_INSTALACAO_EMPRESA.md](armazem/integracao_superdunga/IVB_INSTALACAO_EMPRESA.md).
+Compile o ZIP com `empacotar_ivb_empresa.ps1`. Esse pacote nao habilita
+Compras, CT-e nem a integracao automatica.
+
 1. Preparar os conectores e conferir a identidade do principal e do
    auxiliar e os codigos Firebird em modo de leitura.
 2. Gerar as views/roles restritas para o ID e o codigo de cada lado,

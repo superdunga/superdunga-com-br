@@ -3,6 +3,7 @@ require_once __DIR__ . '/../modulos/fechamentodecaixa/ivb_configuracao.php';
 require_once __DIR__ . '/../modulos/fechamentodecaixa/ivb_previa_fila.php';
 require_once __DIR__ . '/../modulos/fechamentodecaixa/ivb_conector_prontidao.php';
 require_once __DIR__ . '/../modulos/fechamentodecaixa/ivb_producao_canal.php';
+require_once __DIR__ . '/../modulos/fechamentodecaixa/ivb_vendas_fila.php';
 
 function ivbConfere($esperado, $obtido): void
 {
@@ -15,6 +16,11 @@ putenv('IVB_EMPRESAS_HABILITADAS');
 ivbConfere(false, ivbEmpresaHabilitada(5));
 putenv('IVB_EMPRESAS_HABILITADAS=1,5');
 ivbConfere(true, ivbEmpresaHabilitada(5));
+ivbConfere(true, ivbOperadoresHabilitados(1));
+putenv('IVB_E5_OPERADORES');
+ivbConfere(false, ivbOperadoresHabilitados(5));
+putenv('IVB_E5_OPERADORES=S');
+ivbConfere(true, ivbOperadoresHabilitados(5));
 ivbConfere(0, ivbEmpresaDoConector(['empresa' => ['1', '5']]));
 ivbConfere(0, ivbEmpresaDoConector(['empresa' => '../1']));
 ivbConfere(1, ivbEmpresaDoConector([]));
@@ -46,10 +52,31 @@ mkdir($base);
 mkdir($base . '/legado');
 mkdir($base . '/ivb/empresa-5/previa', 0700, true);
 mkdir($base . '/ivb/empresa-5/producao');
+mkdir($base . '/ivb/empresa-5/vendas');
 putenv('IVB_EMPRESAS_DIR=' . $base . '/ivb');
 putenv('IVB_PREVIA_DIR=' . $base . '/legado');
 putenv('IVB_PRODUCAO_CANAL_DIR=' . $base . '/legado');
 try {
+    $_SERVER['HTTPS'] = 'on';
+    putenv('IVB_E5_VENDAS_TOKEN_SHA256=' . hash('sha256', $token5));
+    ivbConfere(false, ivbVendasAtivo(5));
+    touch($base . '/ivb/empresa-5/vendas/manual.habilitado');
+    ivbConfere(true, ivbVendasAtivo(5));
+    ivbConfere(false, ivbVendasAtivo(2));
+    $pedido5 = str_repeat('a', 32);
+    ivbVendasFila(static function (&$estado) use ($pedido5) {
+        ivbConfere([], $estado);
+        $fuso = new DateTimeZone('America/Sao_Paulo');
+        $hoje = (new DateTimeImmutable('today', $fuso))->format('Y-m-d');
+        ivbConfere(202, ivbVendasPedir($estado, 9, $pedido5, $hoje, $hoje,
+            ['DataInicialVendas' => $hoje, 'IntegraAuto' => 'N', 'EmpOrigem' => '3', 'EmpDestino' => '4'])[0]);
+        return [];
+    }, 5);
+    ivbConfere(false, is_file($base . '/legado/vendas-manuais.json'));
+    ivbVendasFila(static function (&$estado) use ($pedido5) {
+        ivbConfere($pedido5, ivbVendasRetirar($estado)[1]['pedido']['id']);
+        return [];
+    }, 5);
     foreach ([1, 5] as $id) {
         $ids[$id] = ivbPreviaFila(static function (&$estado, $agora, &$alterar) use ($id) {
             return ivbPreviaPedir($estado, $agora, $alterar, 9, [], $id);

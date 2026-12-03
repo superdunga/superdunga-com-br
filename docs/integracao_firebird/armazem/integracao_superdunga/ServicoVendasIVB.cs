@@ -4,10 +4,12 @@ using System.IO;
 using System.Security.Cryptography;
 using System.ServiceProcess;
 using System.Text;
+using System.Text.RegularExpressions;
 
 internal sealed class ServicoVendasIVB : ServiceBase
 {
-    private const string Nome = "SuperDungaIVBVendasE1";
+    private static readonly string Nome = Path.GetFileName(
+        AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
     private static readonly string[] Secrets = {
         "PRINCIPAL_RO", "PRINCIPAL_RW", "AUXILIAR_RO", "AUXILIAR_RW", "TOKEN"
     };
@@ -63,6 +65,7 @@ internal sealed class ServicoVendasIVB : ServiceBase
 
     private static int Main(string[] args)
     {
+        if (!Regex.IsMatch(Nome, @"\ASuperDungaIVBVendasE[1-9][0-9]{0,8}\z")) return 2;
         if (args.Length == 1 && args[0] == "--conferir")
         {
             using (Process p = Iniciar(true)) { p.WaitForExit(); return p.ExitCode; }

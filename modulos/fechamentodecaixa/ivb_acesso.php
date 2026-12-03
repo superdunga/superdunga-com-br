@@ -12,6 +12,11 @@ function ivbEmpresaDoConector(array $query): int
     return is_string($id) && preg_match('/^[1-9][0-9]{0,8}$/D', $id) ? (int)$id : 0;
 }
 
+function ivbOperadoresHabilitados(int $empresa): bool
+{
+    return $empresa === 1 || ivbEmpresaEnv($empresa, 'IVB_OPERADORES') === 'S';
+}
+
 function ivbEmpresaEnv(int $empresa, string $chave)
 {
     if (!ivbEmpresaHabilitada($empresa)) {

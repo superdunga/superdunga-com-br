@@ -1,15 +1,16 @@
-"""Collect a manual sales plan using read-only cursors for the company 1 pilot."""
+"""Collect a manual sales plan using tenant-scoped read-only cursors."""
 
 from collections import defaultdict
 from decimal import Decimal
 
 from consultar_substitutos_ivb import sugerir
+from gerar_previa_cadastros_ivb import codigo_empresa
 from gravar_cadastros_producao_ivb import nome
 from homologar_fluxo_ivb import janela_vendas_teste
 from homologar_vendas_ivb import (
     VendaParaRevisar, completar_substituicoes_auxiliar, ler_origem, preparar_no_auxiliar,
 )
-from parametros_vendas_ivb import consulta_vendas, parametros_vendas
+from parametros_vendas_ivb import consulta_vendas, parametros_vendas, tabela_leitura
 from plano_documentos_manual_ivb import preparar_vendas_aptas
 from preparar_venda_ivb import linhas_ativas, tem_fracao
 
@@ -24,10 +25,17 @@ def atualizar_view_produtos_vendas():
             'SD_IVB_VR_E1_SALDO(E.CODPRODUTO) AS SALDO FROM EST004 E WHERE E.EMPRESA = 1')
 
 
-def permissoes_leitura_vendas(lado, mapa):
+def role_leitura_vendas(empresa):
+    return f'SD_IVB_VENDAS_RO_E{codigo_empresa(empresa)}'
+
+
+def permissoes_leitura_vendas(lado, mapa, *, empresa=1, codigo_firebird=1):
     if lado not in ('principal', 'auxiliar'):
         raise ValueError('Lado invalido.')
-    yield f'CREATE ROLE {ROLE_LEITURA_VENDAS}'
+    role = role_leitura_vendas(empresa)
+    codigo = codigo_empresa(codigo_firebird)
+    funcao = tabela_leitura('SALDO', empresa)
+    yield f'CREATE ROLE {role}'
     cabecalho = 'EMPRESA VENDACONTADOR REGIMPORT REGDISAB REGSTAMP FINANCGERADO TIPOVENDA CMCONTADOR CANCELADO DTCANCELADO CLIENTE DTVENDA'
     itens = 'EMPRESA ITEMVENDACONTADOR VENDACONTA PRODUTO QTDE CANCELADO CFOPVENDA CSTITEM TRIBUTACAO'
     if lado == 'principal':
@@ -37,12 +45,12 @@ def permissoes_leitura_vendas(lado, mapa):
         tabelas = {'EST007': campos('cabecalho', cabecalho), 'EST008': campos('itens', itens),
                    'CR002': 'EMPRESA CLICONTADOR TIPOCLIENTE NOME CPF CGC'.split()}
     else:
-        yield """CREATE FUNCTION SD_IVB_VR_E1_SALDO (CODIGO TYPE OF COLUMN EST004.CODPRODUTO)
+        yield f"""CREATE FUNCTION {funcao} (CODIGO TYPE OF COLUMN EST004.CODPRODUTO)
           RETURNS NUMERIC(18, 8) SQL SECURITY DEFINER AS DECLARE VARIABLE SALDO NUMERIC(18, 8);
           BEGIN
             SELECT S.ZTOTALESTOQUE FROM EST004 E
               JOIN SP_CALCESTOQUE_LOJA(E.EMPRESA, '01.01.3000', '01.01.1000', E.CODPRODUTO) S ON 1 = 1
-              WHERE E.EMPRESA = 1 AND E.CODPRODUTO = :CODIGO INTO :SALDO;
+              WHERE E.EMPRESA = {codigo} AND E.CODPRODUTO = :CODIGO INTO :SALDO;
             RETURN SALDO;
           END"""
         tabelas = {'EST007': 'EMPRESA VENDACONTADOR NUMDOC DOCORIGEMGERADO MODELO CLASSIFICACAO TIPOGERADO'.split(),
@@ -51,20 +59,24 @@ def permissoes_leitura_vendas(lado, mapa):
     for tabela, colunas in tabelas.items():
         selecao = ', '.join('E.' + c for c in colunas)
         if tabela == 'EST004':
-            selecao += ', SD_IVB_VR_E1_SALDO(E.CODPRODUTO) AS SALDO'
-        view = 'SD_IVB_VR_E1_' + tabela
-        yield f'CREATE VIEW {view} AS SELECT {selecao} FROM {tabela} E WHERE E.EMPRESA = 1'
-        yield f'GRANT SELECT ON {view} TO ROLE {ROLE_LEITURA_VENDAS}'
+            selecao += f', {funcao}(E.CODPRODUTO) AS SALDO'
+        view = tabela_leitura(tabela, empresa)
+        yield f'CREATE VIEW {view} AS SELECT {selecao} FROM {tabela} E WHERE E.EMPRESA = {codigo}'
+        yield f'GRANT SELECT ON {view} TO ROLE {role}'
 
 
-def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=None, leitura_producao=True):
+def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=None, leitura_producao=True,
+                    empresa=1, origem_firebird=1, destino=1):
     """Read the configured candidates, never write or reserve a destination number."""
-    if any(str(config.get(c, 1)) != '1' for c in ('EmpOrigem', 'EmpDestino')):
-        raise ValueError('Esta coleta esta limitada ao piloto da empresa 1.')
+    empresa, origem_firebird, destino = map(codigo_empresa, (empresa, origem_firebird, destino))
+    if any(str(config.get(k, 1)) != str(v) for k, v in (('EmpOrigem', origem_firebird), ('EmpDestino', destino))):
+        raise ValueError('Codigos Firebird do pedido nao conferem com o perfil instalado.')
+    leitura_producao = empresa if leitura_producao else False
     opcoes = parametros_vendas(config)
     if opcoes['VerificarEstoque'] != 'S':
         raise ValueError('O executor de producao exige verificacao de estoque.')
-    sql, binds = consulta_vendas(janela_vendas_teste(fim, opcoes), opcoes, leitura_producao=leitura_producao)
+    janela = (origem_firebird, *janela_vendas_teste(fim, opcoes)[1:])
+    sql, binds = consulta_vendas(janela, opcoes, leitura_producao=leitura_producao)
     candidatos = [linha[0] for linha in origem.execute(sql, binds).fetchall()]
     escolhas = escolhas or {}
     if set(escolhas) - set(candidatos):
@@ -73,23 +85,24 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
         candidatos = [numero for numero in candidatos if numero in escolhas]
     consumo = defaultdict(Decimal)
     registros, stamps = [], {}
-    tabela = 'SD_IVB_VR_E1_EST007' if leitura_producao else 'EST007'
+    tabela = tabela_leitura('EST007', leitura_producao)
     for numero in candidatos:
         entrada = None
         try:
             linha = origem.execute(
-                f'SELECT REGSTAMP FROM {tabela} WHERE EMPRESA=1 AND VENDACONTADOR=?', (numero,)
+                f'SELECT REGSTAMP FROM {tabela} WHERE EMPRESA=? AND VENDACONTADOR=?', (origem_firebird, numero)
             ).fetchone()
             if not linha:
                 raise VendaParaRevisar('venda_ausente_na_origem', 'Venda nao localizada.')
             marcada, entrada = ler_origem(origem, mapa, numero, escolhas.get(numero, {}), opcoes,
-                                           leitura_producao=leitura_producao)
+                                           leitura_producao=leitura_producao, origem=origem_firebird)
             if marcada:
                 raise VendaParaRevisar('marcacao_origem_inconsistente', 'Venda ja marcada.')
-            entrada = completar_substituicoes_auxiliar(auxiliar, entrada, opcoes, leitura_producao=leitura_producao)
+            entrada = completar_substituicoes_auxiliar(auxiliar, entrada, opcoes, leitura_producao=leitura_producao,
+                                                       destino=destino)
             _, plano, _, quantidades, _ = preparar_no_auxiliar(
                 auxiliar, mapa, entrada, False, consumo, parametros=opcoes, numero_provisorio=1,
-                leitura_producao=leitura_producao,
+                leitura_producao=leitura_producao, origem_firebird=origem_firebird, destino=destino,
             )
             if plano is None:
                 raise VendaParaRevisar('ja_existe_no_auxiliar', 'Confira o vinculo da venda existente.')
@@ -111,7 +124,7 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
                         fracao = tem_fracao(linhas)
                         quantidade = sum((Decimal(str(item['QTDE'])) for item in linhas), Decimal(0))
                         sugestao = sugerir(auxiliar, produto, quantidade, leitura_producao=leitura_producao,
-                                           fracionado=fracao)
+                                           fracionado=fracao, destino=destino)
                         detalhe.update(produto=produto, quantidade=format(quantidade, 'f'), sugestao=sugestao)
                         if fracao and sugestao['situacao'] == 'sem_candidato':
                             detalhe['itens_ajustaveis'] = [dict(item=item['VENDACONTA'],
@@ -124,7 +137,7 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
         registros.append({**plano, 'situacao': 'apta'})
         for produto, quantidade in quantidades.items():
             consumo[produto] += quantidade
-    resultado = preparar_vendas_aptas(registros, contratos, stamps)
+    resultado = preparar_vendas_aptas(registros, contratos, stamps, empresa=empresa, empresa_destino=destino)
     por_numero = {r['venda_origem']: r for r in registros}
     for item in resultado['pendentes']:
         reg = por_numero[item['origem']]

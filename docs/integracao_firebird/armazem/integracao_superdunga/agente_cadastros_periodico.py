@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import socket
+import sys
 import tempfile
 import time
 from contextlib import closing
@@ -13,7 +14,7 @@ from urllib.error import HTTPError, URLError
 
 from agente_producao_ivb import transporte
 from controle_producao_ivb import serializar
-from gravar_cadastros_producao_ivb import contratos_config, executor_cadastros, identidade, role_cadastro
+from gravar_cadastros_producao_ivb import contratos_config, executor_cadastros, identidade, nome, role_cadastro, view
 from plano_cadastros_manual_ivb import preparar, dados_para_agente
 
 
@@ -146,16 +147,59 @@ def main():
     empresa, lado = int(env('EMPRESA')), env('LADO')
     if empresa < 1 or lado not in ('principal', 'auxiliar'):
         raise ValueError('Empresa ou lado invalido.')
+    if empresa != 1:
+        from urllib.parse import urlsplit
+        from gerar_previa_cadastros_ivb import codigo_empresa
+        origem, destino = (codigo_empresa(env(k)) for k in ('ORIGEM', 'DESTINO'))
+        partes = urlsplit(env('URL'))
+        if (partes.hostname not in ('www.superdunga.com.br', 'superdunga.com.br')
+                or partes.port not in (None, 443)
+                or partes.path != '/modulos/fechamentodecaixa/ivb_cadastros_executor.php'):
+            raise ValueError('Endpoint de cadastros fora do SuperDunga.')
+        fdb.load_api(str(Path(env('FBCLIENT')).resolve(strict=True)))
+    usuario, caminho, banco_id = env('USUARIO'), env('CAMINHO'), env('IDENTIDADE')
+    def conectar(leitura=False):
+        return fdb.connect(dsn=env('DSN'), user=env('USUARIO_LEITURA') if leitura else usuario,
+                           password=env('SENHA_LEITURA') if leitura else env('SENHA'),
+                           role=None if leitura else role_cadastro(lado, empresa), charset='UTF8')
+
+    url = env('URL')
+    if not url.endswith('/ivb_cadastros_executor.php'):
+        raise ValueError('Use o endpoint exclusivo de cadastros.')
+    postar = transporte(url, env('TOKEN'), empresa=empresa, limite=16*1024*1024)
+    if empresa != 1:
+        esperado = dict(ok=True, empresa=empresa, lado=lado, fila_consultada=False)
+        if postar('conferir_cadastros') != esperado:
+            raise ValueError('Canal HTTPS fora do escopo instalado.')
+        for leitura in ((True, False) if lado == 'principal' else (False,)):
+            with closing(conectar(leitura)) as con:
+                con.begin(tpb=fdb.ISOLATION_LEVEL_READ_COMMITED_RO)
+                try:
+                    cur = con.cursor()
+                    atual = cur.execute('SELECT CURRENT_USER, CURRENT_ROLE FROM RDB$DATABASE').fetchone()
+                    esperados = (env('USUARIO_LEITURA').upper(), 'NONE') if leitura else (usuario.upper(), role_cadastro(lado, empresa))
+                    if tuple(v.strip().upper() for v in atual) != esperados or identidade(cur, lado, caminho) != banco_id:
+                        raise ValueError('Banco, usuario ou role de cadastros divergente.')
+                    codigo = origem if lado == 'principal' else destino
+                    if cur.execute(f'SELECT EMPRESA FROM SD_IVB_VR_E{empresa}_EMPRESA').fetchall() != [(codigo,)]:
+                        raise ValueError('Codigo de empresa Firebird nao confirmado.')
+                    for tabela in filter(None, env('TABELAS').split(',')):
+                        tabela = nome(tabela)
+                        relacao = f'SD_IVB_L_E{empresa}_{tabela}' if leitura else view(lado, tabela, empresa)
+                        cur.execute(f'SELECT EMPRESA FROM {relacao} WHERE 1=0').fetchall()
+                finally:
+                    con.rollback()
+        if sys.argv[1:] == ['--conferir']:
+            print(json.dumps(esperado))
+            return
+    if sys.argv[1:]:
+        raise ValueError('Argumentos de cadastros invalidos.')
     estado = Path(os.environ.get('IVB_CAD_ESTADO') or os.environ['LOCALAPPDATA']) / 'SuperDunga-IVB-Cadastros'
     estado.mkdir(parents=True, exist_ok=True)
     trava = estado / ('confirmacao-E%d-%s.bloqueada' % (empresa, lado))
     if trava.exists():
         raise SystemExit('Confirmacao suspensa. Consulte ' + str(trava))
     mapa = json.loads(Path(env('MAPA')).read_text(encoding='utf-8-sig'))
-    url = env('URL')
-    if not url.endswith('/ivb_cadastros_executor.php'):
-        raise ValueError('Use o endpoint exclusivo de cadastros.')
-    postar = transporte(url, env('TOKEN'), empresa=empresa, limite=16*1024*1024)
     pendente = estado / ('recibo-E%d-%s.dpapi' % (empresa, lado))
     def confirmar(r=None):
         try:
@@ -177,11 +221,6 @@ def main():
                 raise SystemExit('Confirmacao suspensa; conferir historico antes de retomar.')
     if pendente.exists():
         confirmar()
-    usuario, caminho, banco_id = env('USUARIO'), env('CAMINHO'), env('IDENTIDADE')
-    def conectar(leitura=False):
-        return fdb.connect(dsn=env('DSN'), user=env('USUARIO_LEITURA') if leitura else usuario,
-                           password=env('SENHA_LEITURA') if leitura else env('SENHA'),
-                           role=None if leitura else role_cadastro(lado, empresa), charset='UTF8')
     while True:
         try:
             p = postar('retirar')['pedido']
@@ -193,6 +232,8 @@ def main():
                         raise ValueError('Pedido fora do escopo.')
                     ctx = p['contexto']
                     cfg = ctx['config']
+                    if empresa != 1 and (codigo_empresa(cfg['EmpOrigem']), codigo_empresa(cfg['EmpDestino'])) != (origem, destino):
+                        raise ValueError('Codigos Firebird fora do perfil instalado.')
                     if cfg['IntegraCadastros'] != 'S':
                         raise ValueError('Cadastros desabilitados.')
                     if etapa == 'preparar':
@@ -203,7 +244,8 @@ def main():
                                 if identidade(cur,lado,caminho) != banco_id:
                                     raise ValueError('Identidade da origem divergente.')
                             con.rollback()
-                            plano = preparar(con,mapa,cfg,empresa=empresa,somente_pendentes=True,views_e1=empresa == 1)
+                            plano = preparar(con,mapa,cfg,empresa=empresa,somente_pendentes=True,
+                                             views_e1=empresa == 1,views_empresa=empresa != 1)
                         if 'esperados' in ctx:
                             conferir_previa(plano['operacoes'],ctx['esperados'])
                         r['plano'] = dados_para_agente(plano,empresa=empresa).decode()

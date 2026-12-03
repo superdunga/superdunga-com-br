@@ -11,6 +11,7 @@ import os
 
 from consultar_estoque_ivb_auxiliar import DSN_AUXILIAR_ARMAZEM, EMPRESA_FIREBIRD
 from validar_lote_ivb_armazem import SQL_VENDAS
+from parametros_vendas_ivb import tabela_leitura
 
 
 ESTOQUE = "(SELECT S.ZTOTALESTOQUE FROM SP_CALCESTOQUE_LOJA(E.EMPRESA, '01.01.3000', '01.01.1000', E.CODPRODUTO) S)"
@@ -46,11 +47,11 @@ def ler_itens_lote(lote, tpb):
     return resultado
 
 
-def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=False):
-    tabela = 'SD_IVB_VR_E1_EST004' if leitura_producao else 'EST004'
+def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=False, destino=EMPRESA_FIREBIRD):
+    tabela = tabela_leitura('EST004', leitura_producao)
     saldo = 'E.SALDO' if leitura_producao else ESTOQUE
     cursor.execute(f'SELECT GRUPO, COALESCE(PVENDA1, 0), UNIDADE FROM {tabela} WHERE EMPRESA = ? AND CODPRODUTO = ?',
-                   (EMPRESA_FIREBIRD, codigo))
+                   (destino, codigo))
     original = cursor.fetchone()
     if original is None:
         return {'situacao': 'original_ausente'}
@@ -74,7 +75,7 @@ def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=Fa
             FROM {tabela} E
             WHERE E.EMPRESA = ? AND E.CODPRODUTO <> ?{filtro}{compatibilidade} AND {saldo} >= ?
             ORDER BY 3 DESC
-        ''', (EMPRESA_FIREBIRD, codigo, *argumentos, *args_medida, quantidade))
+        ''', (destino, codigo, *argumentos, *args_medida, quantidade))
         candidato = cursor.fetchone()
         if candidato:
             return {'situacao': 'encontrado', 'criterio': criterio, 'codigo': candidato[0].strip(),

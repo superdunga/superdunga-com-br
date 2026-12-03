@@ -4,6 +4,7 @@ import re
 from datetime import date
 
 from validar_lote_ivb_armazem import INICIO_ACORDADO
+from gerar_previa_cadastros_ivb import codigo_empresa
 
 PADRAO_VENDAS = {'TipoVenda': 'VE', 'FiltroReceb': 'S', 'TiposReceb': '2,3,12',
                  'SometeFinanceiroGerado': 'S', 'ImportarVBStatusCancelado': 'N',
@@ -47,9 +48,18 @@ def cms_validos(config):
     return tuple(map(int, config['TiposReceb'].split(','))) if config['FiltroReceb'] == 'S' else ()
 
 
+def tabela_leitura(tabela, leitura_producao):
+    if tabela not in ('EST004', 'EST007', 'EST008', 'CR002', 'SALDO', 'EMPRESA'):
+        raise ValueError('Objeto de leitura de vendas invalido.')
+    if not leitura_producao:
+        return tabela
+    empresa = codigo_empresa(1 if leitura_producao is True else leitura_producao)
+    return f'SD_IVB_VR_E{empresa}_{tabela}'
+
+
 def consulta_vendas(janela, config, *, somente_prontidao_empresa_1=False, leitura_producao=False):
-    tabela = ('SD_IVB_VR_E1_EST007' if leitura_producao else
-              'SD_IVB_E1_EST007' if somente_prontidao_empresa_1 else 'EST007')
+    tabela = ('SD_IVB_E1_EST007' if somente_prontidao_empresa_1 and not leitura_producao
+              else tabela_leitura('EST007', leitura_producao))
     condicoes = ["TIPOVENDA = ?"]
     params = [*janela, config['TipoVenda']]
     cms = cms_validos(config)

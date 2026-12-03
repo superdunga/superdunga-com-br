@@ -11,12 +11,15 @@ function ivbProducaoCanalHex($valor, int $tamanho): bool
 
 function ivbProducaoHashVendas(int $empresa)
 {
-    if ($empresa !== 1 || !ivbEmpresaHabilitada($empresa)) {
+    if (!ivbEmpresaHabilitada($empresa)) {
         return false;
     }
     $env = ivbEmpresaEnv($empresa, 'IVB_VENDAS_TOKEN_SHA256');
     if ($env !== false) {
         return $env;
+    }
+    if ($empresa !== 1) {
+        return false;
     }
     $real = ivbProducaoCaminhoPrivadoVendas('ivb-vendas-e1.sha256');
     return $real !== false && is_file($real) ? @file_get_contents($real, false, null, 0, 65) : false;
@@ -45,6 +48,32 @@ function ivbProducaoCaminhoPrivadoVendas(string $nome)
         }
     }
     return $real;
+}
+
+function ivbProducaoPastaVendas(int $empresa)
+{
+    if (!ivbEmpresaHabilitada($empresa)) {
+        return false;
+    }
+    if ($empresa === 1) {
+        return ivbProducaoCaminhoPrivadoVendas('ivb-vendas-e1');
+    }
+    try {
+        $dir = ivbEmpresaPasta($empresa, 'vendas', 'IVB_VENDAS_DIR');
+        $normalizar = static function (string $p): string {
+            $p = rtrim(str_replace('\\', '/', $p), '/') . '/';
+            return PHP_OS_FAMILY === 'Windows' ? strtolower($p) : $p;
+        };
+        foreach ([dirname(__DIR__, 2), $_SERVER['DOCUMENT_ROOT'] ?? ''] as $publico) {
+            $raiz = $publico !== '' ? realpath($publico) : false;
+            if ($raiz !== false && strpos($normalizar($dir), $normalizar($raiz)) === 0) {
+                return false;
+            }
+        }
+        return is_dir($dir) && is_writable($dir) ? $dir : false;
+    } catch (RuntimeException $e) {
+        return false;
+    }
 }
 
 function ivbProducaoCanalLado(string $token, array $hashes): ?string
@@ -200,10 +229,10 @@ function ivbProducaoCanalConfirmar(array &$estado, string $lado, array $recibo):
 
 function ivbProducaoCanalTransacao(callable $operacao, int $empresa = 1, bool $vendas = false): array
 {
-    if ($vendas && ($empresa !== 1 || !ivbEmpresaHabilitada($empresa))) {
+    if ($vendas && !ivbEmpresaHabilitada($empresa)) {
         throw new RuntimeException('Fila de vendas indisponivel para esta empresa.');
     }
-    $config = $vendas ? ivbProducaoCaminhoPrivadoVendas('ivb-vendas-e1')
+    $config = $vendas ? ivbProducaoPastaVendas($empresa)
         : ivbEmpresaPasta($empresa, 'producao', 'IVB_PRODUCAO_CANAL_DIR');
     $dir = $config ? realpath($config) : false;
     $web = realpath($_SERVER['DOCUMENT_ROOT'] ?? '');

@@ -10,11 +10,12 @@ from mapear_vendas_ivb import mapear_vendas
 from planejar_vendas_producao_ivb import atualizar_view_produtos_vendas, permissoes_leitura_vendas
 
 
-def instrucoes(lado, vendas, contratos):
+def instrucoes(lado, vendas, contratos, *, empresa=1, codigo_firebird=1):
     if lado not in ('principal', 'auxiliar'):
         raise ValueError('Servidor invalido.')
     somente_vendas = {t: contratos[t] for t in FASES['vendas_aptas']}
-    return (*permissoes_leitura_vendas(lado, vendas), *permissoes_documentos(lado, somente_vendas))
+    escopo = dict(empresa=empresa, codigo_firebird=codigo_firebird)
+    return (*permissoes_leitura_vendas(lado, vendas, **escopo), *permissoes_documentos(lado, somente_vendas, **escopo))
 
 
 def main():

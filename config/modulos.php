@@ -467,6 +467,10 @@ function moduloPermitido(PDO $pdo, int $empresaId, string $codigo, ?string $perf
         return true;
     }
 
+    if (!empty(sistemaModuloDefinicao($codigo)['piloto_ivb']) && !ivbOperadoresHabilitados($empresaId)) {
+        return false;
+    }
+
     if (!moduloAceitaPerfil($codigo, $perfil)) {
         return false;
     }

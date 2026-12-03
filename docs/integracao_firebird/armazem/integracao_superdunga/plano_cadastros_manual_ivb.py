@@ -52,7 +52,7 @@ def empacotar(valor):
     raise ValueError('Tipo de cadastro nao suportado pelo canal.')
 
 
-def montar(origem, mapa, config, *, empresa=1, somente_pendentes=False, views_e1=False):
+def montar(origem, mapa, config, *, empresa=1, somente_pendentes=False, views_e1=False, views_empresa=False):
     """Use an origin read-only transaction. No auxiliary read or approval is required."""
     operacoes = []
     origem_id = codigo_empresa(config.get('EmpOrigem', 1 if empresa == 1 else None))
@@ -65,7 +65,9 @@ def montar(origem, mapa, config, *, empresa=1, somente_pendentes=False, views_e1
         filtro = "EMPRESA = ? AND REGIMPORT = 'N'" if marcar else 'EMPRESA = ?'
         if views_e1 and (empresa != 1 or origem_id != 1 or not somente_pendentes or tabela not in PARAMETROS):
             raise ValueError('Cadastro fora das views de leitura da empresa 1.')
-        fonte = 'SD_IVB_L_E1_' + tabela if views_e1 else tabela
+        if views_empresa and (not somente_pendentes or not marcar):
+            raise ValueError('A leitura restrita exige cadastros pendentes.')
+        fonte = f'SD_IVB_L_E{codigo_empresa(empresa)}_{tabela}' if views_e1 or views_empresa else tabela
         for linha in linhas(origem, fonte, colunas_origem(spec, *extras), filtro, (origem_id,), chaves):
             campos = registro(spec, linha, {'EMPRESA': destino_id})['campos']
             chave = {c: campos.pop(c) for c in chaves}
@@ -79,14 +81,15 @@ def montar(origem, mapa, config, *, empresa=1, somente_pendentes=False, views_e1
             'operacoes': operacoes, 'hash_operacoes': assinatura(operacoes)}
 
 
-def preparar(principal, mapa, config, *, empresa=1, somente_pendentes=False, views_e1=False):
+def preparar(principal, mapa, config, *, empresa=1, somente_pendentes=False, views_e1=False, views_empresa=False):
     from fdb.ibase import isc_tpb_version3, isc_tpb_read, isc_tpb_concurrency, isc_tpb_nowait
 
     tpb = bytes((isc_tpb_version3, isc_tpb_read, isc_tpb_concurrency, isc_tpb_nowait))
     principal.begin(tpb=tpb)
     try:
         with closing(principal.cursor()) as origem:
-            return montar(origem, mapa, config, empresa=empresa, somente_pendentes=somente_pendentes, views_e1=views_e1)
+            return montar(origem, mapa, config, empresa=empresa, somente_pendentes=somente_pendentes,
+                          views_e1=views_e1, views_empresa=views_empresa)
     finally:
         principal.rollback()
 
