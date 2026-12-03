@@ -77,7 +77,8 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
     if opcoes['VerificarEstoque'] != 'S':
         raise ValueError('O executor de producao exige verificacao de estoque.')
     janela = (origem_firebird, *janela_vendas_producao(fim, config | {'DataInicialVendas': opcoes['DataInicialVendas']}))
-    sql, binds = consulta_vendas(janela, opcoes, leitura_producao=leitura_producao)
+    por_minuto = isinstance(fim, datetime)
+    sql, binds = consulta_vendas(janela, opcoes, leitura_producao=leitura_producao, por_minuto=por_minuto)
     candidatos = {numero: data for numero, data, _ in origem.execute(sql, binds).fetchall()}
     escolhas = escolhas or {}
     if selecionadas is not None:
@@ -103,7 +104,7 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
         entrada = None
         diagnostico = {} if detalhes is not None else None
         if detalhes is not None:
-            detalhes[numero] = {'data_venda': data.isoformat(timespec='minutes')} if isinstance(data, datetime) else {}
+            detalhes[numero] = {'data_venda': data.isoformat(timespec='minutes')} if por_minuto and isinstance(data, datetime) else {}
         try:
             linha = origem.execute(
                 f'SELECT REGSTAMP FROM {tabela} WHERE EMPRESA=? AND VENDACONTADOR=?', (origem_firebird, numero)

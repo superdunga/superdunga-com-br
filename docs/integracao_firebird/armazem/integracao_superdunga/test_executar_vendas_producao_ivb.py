@@ -162,12 +162,12 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             janela_vendas_producao(datetime(2026, 12, 2, 10, 29), config)
         janela = janela_vendas_producao(datetime(2026, 12, 2, 10, 30), config)
-        sql, params = consulta_vendas((1, *janela), config)
+        sql, params = consulta_vendas((1, *janela), config, por_minuto=True)
         con = sqlite3.connect(':memory:')
         self.addCleanup(con.close)
-        con.execute('CREATE TABLE EST007 (VENDACONTADOR, DTVENDA TEXT, CMCONTADOR, EMPRESA, REGIMPORT, CANCELADO, DTCANCELADO, TIPOVENDA, FINANCGERADO)')
+        con.execute('CREATE TABLE EST007 (VENDACONTADOR, DTVENDA TEXT, DTLANC TEXT, CMCONTADOR, EMPRESA, REGIMPORT, CANCELADO, DTCANCELADO, TIPOVENDA, FINANCGERADO)')
         for numero, hora in enumerate(('10:29:59', '10:30:00', '10:30:59.9999', '10:31:00'), 1):
-            con.execute("INSERT INTO EST007 VALUES (?, ?, 2, 1, 'N', 'N', NULL, 'VE', 'S')", (numero, f'{dia} {hora}'))
+            con.execute("INSERT INTO EST007 VALUES (?, ?, ?, 2, 1, 'N', 'N', NULL, 'VE', 'S')", (numero, f'{dia} 00:00:00', f'{dia} {hora}'))
         params = tuple(valor.isoformat(sep=' ') if isinstance(valor, datetime) else valor for valor in params)
         self.assertEqual([2, 3], [v[0] for v in con.execute(sql, params)])
 

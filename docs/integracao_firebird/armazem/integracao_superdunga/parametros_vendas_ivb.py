@@ -71,7 +71,7 @@ def tabela_leitura(tabela, leitura_producao):
     return f'SD_IVB_VR_E{empresa}_{tabela}'
 
 
-def consulta_vendas(janela, config, *, somente_prontidao_empresa_1=False, leitura_producao=False):
+def consulta_vendas(janela, config, *, somente_prontidao_empresa_1=False, leitura_producao=False, por_minuto=False):
     tabela = ('SD_IVB_E1_EST007' if somente_prontidao_empresa_1 and not leitura_producao
               else tabela_leitura('EST007', leitura_producao))
     condicoes = ["TIPOVENDA = ?"]
@@ -83,7 +83,8 @@ def consulta_vendas(janela, config, *, somente_prontidao_empresa_1=False, leitur
     if config['SometeFinanceiroGerado'] == 'S':
         condicoes.append("FINANCGERADO = 'S'")
     filtros = ' AND '.join(condicoes)
-    return f"""SELECT VENDACONTADOR, DTVENDA, CMCONTADOR FROM {tabela}
-        WHERE EMPRESA = ? AND DTVENDA >= ? AND DTVENDA < ? AND REGIMPORT = 'N'
+    data_venda = 'DTLANC' if por_minuto else 'DTVENDA'
+    return f"""SELECT VENDACONTADOR, {data_venda}, CMCONTADOR FROM {tabela}
+        WHERE EMPRESA = ? AND {data_venda} >= ? AND {data_venda} < ? AND REGIMPORT = 'N'
           AND COALESCE(CANCELADO, 'N') <> 'S' AND DTCANCELADO IS NULL AND {filtros}
         ORDER BY VENDACONTADOR""", tuple(params)
