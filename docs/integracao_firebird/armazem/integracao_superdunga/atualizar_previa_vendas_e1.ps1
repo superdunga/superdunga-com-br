@@ -26,7 +26,7 @@ foreach ($item in $lista) {
     if ((Hash $arquivo) -ne $item.Novo -or (Hash (Join-Path $raiz $item.Name)) -notin ($item.Anteriores -split ';')) {
         throw "Hash inesperado: $($item.Name)."
     }
-    & $python -I -B -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_bytes(), str(p), "exec")' $arquivo
+    & $python -I -B -c 'import ast,pathlib,sys; p=pathlib.Path(sys.argv[1]); ast.parse(p.read_bytes(), filename=str(p))' $arquivo
     if ($LASTEXITCODE -ne 0) { throw "Python invalido: $($item.Name)." }
 }
 if ((Get-Service $nome).Status -ne 'Running' -or (Get-Service $nome).StartType -ne 'Manual') {
