@@ -61,6 +61,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     }
     $trocas = [];
     $ajuste = null;
+    $revisaoSolicitada = null;
     $selecionadas = [];
     if ($revisao) {
         $anterior = end($estado['pedidos']);
@@ -129,6 +130,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
                     return $t['origem'] !== $troca['origem'] || $t['produto'] !== $troca['produto'];
                 }));
                 $trocas[] = $troca;
+                $revisaoSolicitada = $troca + ['previa' => $anterior['id']];
                 $encontrou = true;
                 break;
             }
@@ -141,9 +143,21 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
         $estado['pedidos'][$id]['aptas_fora_do_envio'] = count(array_filter($aptas)) - count($selecionadas);
     }
     if ($ajuste !== null) { $estado['pedidos'][$id]['ajuste_solicitado'] = $ajuste; }
+    if ($revisaoSolicitada !== null) { $estado['pedidos'][$id]['revisao_solicitada'] = $revisaoSolicitada; }
     $estado['ativo'] = $ativo;
     $estado[$modo === 'previa' ? 'ativo_previa' : 'ativo'] = $id;
     return [202, ['id' => $id]];
+}
+
+function ivbVendasRevisaoOperador(array $estado, int $usuario, $id): ?array
+{
+    if (!ivbProducaoCanalHex($id, 32)) { return null; }
+    $pedido = $estado['pedidos'][$id] ?? [];
+    if (($pedido['operador'] ?? null) !== $usuario || ($pedido['modo'] ?? null) !== 'previa'
+        || !isset($pedido['revisao_solicitada'])) {
+        return null;
+    }
+    return $pedido;
 }
 
 function ivbVendasRetirar(array &$estado): array

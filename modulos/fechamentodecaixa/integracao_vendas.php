@@ -83,11 +83,30 @@ if (!isset($_SESSION['ivb_previa_csrf'])) {
 }
 require_once __DIR__.'/ivb_cadastros_execucoes.php';
 require_once __DIR__.'/ivb_vendas_fila.php';
+if (!$postIvb && isset($_GET['estado_revisao_venda'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store');
+    if ($secaoIvb !== 'vendas' || $usuarioIvb < 1 || !ivbVendasAtivo($empresaId)) {
+        http_response_code(403); echo '{}'; exit;
+    }
+    session_write_close();
+    try {
+        $revisaoAtual = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
+            return ivbVendasRevisaoOperador($estado, $usuarioIvb, $_GET['estado_revisao_venda']) ?? [];
+        }, $empresaId);
+        if (!$revisaoAtual) { http_response_code(404); echo '{}'; exit; }
+        echo json_encode(['aguardando' => in_array($revisaoAtual['situacao'], ['pendente', 'executando'], true)]);
+    } catch (Throwable $erro) {
+        http_response_code(503); echo '{}';
+    }
+    exit;
+}
 if ($postIvb && isset($_POST['integrar_vendas_manual'])) {
     if ($secaoIvb !== 'vendas' || !isset($secoesIvb['vendas']) || !ivbVendasAtivo($empresaId)
         || !is_string($_POST['csrf'] ?? null) || !hash_equals($_SESSION['ivb_previa_csrf'], $_POST['csrf'])) {
         http_response_code(403); exit;
     }
+    $destinoVendas = 'integracao_vendas.php?secao=vendas';
     try {
         require_once __DIR__.'/ivb_configuracao.php';
         $grupos = ivbConfigDefinicao($empresaId)['ivb'];
@@ -110,13 +129,16 @@ if ($postIvb && isset($_POST['integrar_vendas_manual'])) {
             return ivbVendasPedir($estado, $usuarioIvb, $_POST['integrar_vendas_manual'], $inicio,
                 $_POST['fim'], $parametros, $revisao, $modoVendas, $_POST['vendas'] ?? []);
         }, $empresaId);
+        if ($resposta[0] === 202 && $modoVendas === 'previa' && isset($_POST['lote'])) {
+            $destinoVendas .= '&revisao_venda=' . rawurlencode($resposta[1]['id']) . '#ivb-venda-revisada';
+        }
         $_SESSION['ivb_empresas'][$empresaId]['aviso_vendas'] = $resposta[0] === 202
             ? ($modoVendas === 'gravar' ? 'Integração das vendas selecionadas solicitada.' : 'Consulta de vendas solicitada.')
             : $resposta[1]['erro'];
     } catch (Throwable $erro) {
         $_SESSION['ivb_empresas'][$empresaId]['aviso_vendas'] = 'Não foi possível solicitar a integração de vendas.';
     }
-    header('Location: integracao_vendas.php?secao=vendas', true, 303);
+    header('Location: ' . $destinoVendas, true, 303);
     exit;
 }
 if ($postIvb && isset($_POST['executar_apenas_cadastros'])) {

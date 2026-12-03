@@ -14,10 +14,11 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
             (quantidade > 100 ? ' · limite: 100 por envio' : '');
     }
 
-    function filtrar(modo) {
+    function filtrar(modo, manterRevisada) {
         let visiveis = 0;
         vendas.forEach(function (venda) {
-            venda.hidden = modo !== 'todas' && venda.dataset.ivbVenda !== modo;
+            venda.hidden = modo !== 'todas' && venda.dataset.ivbVenda !== modo &&
+                !(manterRevisada && venda.hasAttribute('data-ivb-revisada'));
             if (!venda.hidden) visiveis += 1;
         });
         botoes.forEach(function (botao) {
@@ -34,6 +35,30 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
     });
     marcadas.forEach(function (campo) { campo.addEventListener('change', atualizarSelecao); });
     filtros.hidden = false;
-    filtrar('pendente');
+    filtrar('pendente', true);
     atualizarSelecao();
 });
+
+if (window.location.hash === '#ivb-venda-revisada') {
+    const venda = document.getElementById('ivb-venda-revisada');
+    if (venda) venda.scrollIntoView({block: 'start'});
+}
+
+const acompanhamentoIvb = document.querySelector('[data-ivb-estado-revisao]');
+if (acompanhamentoIvb) {
+    let tentativasIvb = 0;
+    function conferirRevisaoIvb() {
+        tentativasIvb += 1;
+        fetch(acompanhamentoIvb.dataset.ivbEstadoRevisao, {cache: 'no-store', credentials: 'same-origin'})
+            .then(function (r) { return r.ok && !r.redirected ? r.json() : null; })
+            .catch(function () { return null; })
+            .then(function (estado) {
+                if (estado && estado.aguardando === false) {
+                    window.location.reload();
+                } else if (tentativasIvb < 30) {
+                    window.setTimeout(conferirRevisaoIvb, 4000);
+                }
+            });
+    }
+    window.setTimeout(conferirRevisaoIvb, 4000);
+}

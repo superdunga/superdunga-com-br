@@ -93,8 +93,24 @@ try {
     conferirVendasManual(422, ivbVendasPedir($estadoOutroProduto, 7, $novo, $inicio, $fim, $config,
         array_replace($outroProduto, ['produto' => '000099']))[0]);
     conferirVendasManual(202, ivbVendasPedir($estadoOutroProduto, 7, $novo, $inicio, $fim, $config, $outroProduto)[0]);
-    conferirVendasManual([['origem' => 42, 'produto' => '000008', 'codigo' => '000009']],
-        ivbVendasRetirar($estadoOutroProduto)[1]['pedido']['trocas']);
+    $revisaoVisivel = ivbVendasRevisaoOperador($estadoOutroProduto, 7, $novo);
+    conferirVendasManual('pendente', $revisaoVisivel['situacao']);
+    conferirVendasManual(['origem' => 42, 'produto' => '000008', 'codigo' => '000009', 'previa' => $codigo],
+        $revisaoVisivel['revisao_solicitada']);
+    conferirVendasManual(null, ivbVendasRevisaoOperador($estadoOutroProduto, 8, $novo));
+    $pedidoRevisao = ivbVendasRetirar($estadoOutroProduto)[1]['pedido'];
+    conferirVendasManual([['origem' => 42, 'produto' => '000008', 'codigo' => '000009']], $pedidoRevisao['trocas']);
+    conferirVendasManual('previa', $pedidoRevisao['modo']);
+    conferirVendasManual(false, isset($pedidoRevisao['revisao_solicitada']));
+    $revisado = $recibo;
+    $revisado['id'] = $novo;
+    $revisado['resultado']['pendencias'] = [];
+    $revisado['resultado']['relatorio']['aptas'] = 3;
+    $revisado['resultado']['previa_vendas'][1]['hash'] = str_repeat('d', 64);
+    conferirVendasManual(200, ivbVendasConcluir($estadoOutroProduto, $revisado)[0]);
+    $revisaoConcluida = ivbVendasRevisaoOperador($estadoOutroProduto, 7, $novo);
+    conferirVendasManual('concluido', $revisaoConcluida['situacao']);
+    conferirVendasManual(0, $revisaoConcluida['resultado']['integradas']);
     foreach ([[], ['42'], ['41', '41'], ['999']] as $invalidas) {
         conferirVendasManual(422, ivbVendasPedir($copiaEstado, 7, $novo, $inicio, $fim, $config, ['lote' => $codigo], 'gravar', $invalidas)[0]);
     }

@@ -43,9 +43,11 @@ $ativoVenda = null;
 $ultimoPedidoId = null;
 $ativoEmConferenciaVenda = false;
 $previaEmAndamentoVenda = false;
+$pedidoRevisaoVenda = [];
 try {
     if ($manualVendaAtivo) {
-        [$ativoVenda, $ultimosVenda, $ultimoPedidoId, $ativoEmConferenciaVenda, $previaEmAndamentoVenda] = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
+        [$ativoVenda, $ultimosVenda, $ultimoPedidoId, $ativoEmConferenciaVenda, $previaEmAndamentoVenda,
+            $pedidoRevisaoVenda] = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
             $lista = array_filter(array_reverse($estado['pedidos'] ?? []), static function ($p) use ($usuarioIvb) {
                 return $p['operador'] === $usuarioIvb;
             });
@@ -53,14 +55,23 @@ try {
             $ultimo = end($pedidos);
             $ativo = $estado['ativo'] ?? null;
             return [$ativo, array_slice($lista, 0, 10), $ultimo['id'] ?? null,
-                ($pedidos[$ativo]['situacao'] ?? '') === 'conferencia', ($estado['ativo_previa'] ?? null) !== null];
+                ($pedidos[$ativo]['situacao'] ?? '') === 'conferencia', ($estado['ativo_previa'] ?? null) !== null,
+                ivbVendasRevisaoOperador($estado, $usuarioIvb, $_GET['revisao_venda'] ?? null) ?? []];
         }, $empresaId);
     }
 } catch (Throwable $erro) {
     $filaVendaOk = false;
 }
+$revisaoVendaAtual = $pedidoRevisaoVenda['revisao_solicitada'] ?? [];
+$revisaoAguardandoVenda = in_array($pedidoRevisaoVenda['situacao'] ?? '', ['pendente', 'executando'], true);
+$falhouRevisaoVenda = $pedidoRevisaoVenda && !$revisaoAguardandoVenda
+    && !isset($pedidoRevisaoVenda['resultado']['previa_vendas']);
+$pedidoVisivelRevisao = ($revisaoAguardandoVenda || $falhouRevisaoVenda)
+    ? ($revisaoVendaAtual['previa'] ?? null) : ($pedidoRevisaoVenda['id'] ?? null);
+$urlEstadoRevisaoVenda = $revisaoAguardandoVenda ? '?secao=vendas&estado_revisao_venda=' . $pedidoRevisaoVenda['id'] : '';
 ?>
-<section aria-labelledby="ivb-venda-manual">
+<section aria-labelledby="ivb-venda-manual"<?= $urlEstadoRevisaoVenda !== ''
+    ? ' data-ivb-estado-revisao="' . $escVenda($urlEstadoRevisaoVenda) . '"' : '' ?>>
     <h2 id="ivb-venda-manual" class="h5">Integração de vendas</h2>
     <?php if ($avisoVenda !== ''): ?><p role="status"><?= $escVenda($avisoVenda) ?></p><?php endif; ?>
     <?php if (!$manualVendaAtivo): ?><p role="status">Execução manual de vendas desabilitada.</p><?php endif; ?>
@@ -89,6 +100,7 @@ try {
         $conferenciaVenda = $pedidoVenda['situacao'] === 'conferencia';
         $ePreviaVenda = ($pedidoVenda['modo'] ?? '') === 'previa';
         $linhasPreviaVenda = $resultadoVenda['previa_vendas'] ?? [];
+        $acompanhaRevisaoVenda = $pedidoVenda['id'] === $pedidoVisivelRevisao;
         $podeUsarPrevia = $ePreviaVenda && $concluidoVenda && $configVendaOk && $inicioPedidoVenda >= $inicioVenda
             && !$previaEmAndamentoVenda && ($ativoVenda === null || $ativoEmConferenciaVenda)
             && $pedidoVenda['id'] === $ultimoPedidoId;
@@ -109,7 +121,7 @@ try {
             'marcacao_principal' => 'Gravação confirmada no auxiliar; marcação não confirmada no principal',
         ];
         ?>
-        <details class="mb-2" <?= $podeUsarPrevia ? 'open' : '' ?>>
+        <details class="mb-2" <?= $podeUsarPrevia || $acompanhaRevisaoVenda ? 'open' : '' ?>>
             <summary><?= $ePreviaVenda ? 'Prévia' : 'Integração' ?> · <?php if ($inicioPedidoVenda !== ''): ?><?= $escVenda($inicioPedidoVenda) ?> a <?php endif; ?><?= $escVenda($pedidoVenda['fim']) ?> · <?= $escVenda($pedidoVenda['situacao']) ?>
                 <?php if (!$ePreviaVenda && ($confirmadasVenda !== null || $concluidoVenda)): ?>
                     · <?= $confirmadasVenda !== null ? count($confirmadasVenda) : (int)$resultadoVenda['integradas'] ?> confirmadas no auxiliar
@@ -145,6 +157,11 @@ try {
             <?php if (isset($avisosPreviaVenda[$resultadoVenda['revisar_previa'] ?? ''])): ?>
                 <p role="status" class="text-danger"><?= $escVenda($avisosPreviaVenda[$resultadoVenda['revisar_previa']]) ?></p>
             <?php endif; ?>
+            <?php if ($acompanhaRevisaoVenda && !in_array($revisaoVendaAtual['origem'], array_column($linhasPreviaVenda, 'origem'), true)): ?>
+                <p id="ivb-venda-revisada" role="status" style="scroll-margin-top: 9rem">
+                    A venda <?= (int)$revisaoVendaAtual['origem'] ?> não está mais nesta prévia.
+                </p>
+            <?php endif; ?>
             <?php if ($linhasPreviaVenda): ?>
               <div data-ivb-revisao>
                 <div class="btn-group btn-group-sm mb-2" role="group" aria-label="Filtrar vendas da prévia" data-ivb-filtros hidden>
@@ -176,8 +193,10 @@ try {
                             $pendentePrevia = $pendenciasPorVenda[$vendaPrevia['origem']] ?? [];
                             $problemasPrevia = array_column(array_merge([$pendentePrevia], $pendentePrevia['outros_produtos'] ?? []), null, 'produto');
                             $revisadosPrevia = [];
+                            $vendaEmRevisao = $acompanhaRevisaoVenda && $vendaPrevia['origem'] === $revisaoVendaAtual['origem'];
                         ?>
-                            <tbody data-ivb-venda="<?= $envioApto ? 'apta' : 'pendente' ?>">
+                            <tbody data-ivb-venda="<?= $envioApto ? 'apta' : 'pendente' ?>"
+                                   <?= $vendaEmRevisao ? 'id="ivb-venda-revisada" data-ivb-revisada style="scroll-margin-top: 9rem"' : '' ?>>
                             <?php foreach ($itensPrevia as $itemPrevia): ?>
                                 <?php
                                 $codigoItemPrevia = $itemPrevia['produto'] ?? '';
@@ -277,6 +296,18 @@ try {
                                     </td>
                                     <?php if ($primeiroItem): ?>
                                         <td rowspan="<?= count($itensPrevia) ?>"><?= $envioApto ? 'Apta' : 'Pendente' ?>
+                                            <?php if ($vendaEmRevisao): ?>
+                                                <?php if ($revisaoAguardandoVenda): ?>
+                                                    <strong class="d-block" role="status">Conferindo a sugestão…</strong>
+                                                    <a href="?secao=vendas&amp;revisao_venda=<?= $escVenda($pedidoRevisaoVenda['id']) ?>#ivb-venda-revisada">Atualizar status</a>
+                                                <?php elseif ($falhouRevisaoVenda): ?>
+                                                    <strong class="d-block text-danger" role="status">Não foi possível concluir a revisão.</strong>
+                                                <?php elseif ($envioApto): ?>
+                                                    <strong class="d-block text-success" role="status">Sugestão aceita. Venda movida para Aptas.</strong>
+                                                <?php else: ?>
+                                                    <strong class="d-block" role="status">Revisão concluída. A venda ainda tem pendências.</strong>
+                                                <?php endif; ?>
+                                            <?php endif; ?>
                                             <?php if ($pendentePrevia && (!$problemasPrevia || !array_intersect(
                                                 array_keys($problemasPrevia), array_column($itensPrevia, 'produto')))): ?>
                                                 <small class="d-block"><?= $escVenda($motivoIvbVenda($pendentePrevia['motivo'])) ?></small>
@@ -318,4 +349,4 @@ try {
         </details>
     <?php endforeach; ?>
 </section>
-<script src="ivb_vendas_previa.js" defer></script>
+<script src="ivb_vendas_previa.js?v=<?= (int)filemtime(__DIR__ . '/ivb_vendas_previa.js') ?>" defer></script>
