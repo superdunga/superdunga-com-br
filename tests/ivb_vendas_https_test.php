@@ -17,6 +17,7 @@ $casos = [
     ['retirar_vendas', '5', 'on', 'POST', $vendas5, 403, null],
     ['conferir_vendas', '1', 'on', 'GET', $vendas, 405, null],
     ['retirar_vendas', '1', 'on', 'POST', $vendas, 403, null],
+    ['retirar_vendas_v2', '1', 'on', 'POST', $vendas, 403, null],
     ['concluir_vendas', '1', 'on', 'POST', $vendas, 403, null],
     ['retirar', '1', 'on', 'POST', $vendas, 403, null],
     ['retirar', '1', 'on', 'GET', $principal, 405, null],

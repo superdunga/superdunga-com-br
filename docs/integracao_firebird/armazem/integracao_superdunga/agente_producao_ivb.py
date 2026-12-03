@@ -35,7 +35,8 @@ def transporte(url, token, ca=None, *, empresa=1, limite=LIMITE):
     cliente = build_opener(SemRedirecionar(), HTTPSHandler(context=ssl.create_default_context(cafile=ca)))
 
     def postar(acao, dados=None):
-        if acao not in ('retirar', 'confirmar', 'conferir_cadastros', 'conferir_vendas', 'retirar_vendas', 'concluir_vendas'):
+        if acao not in ('retirar', 'confirmar', 'conferir_cadastros', 'conferir_vendas',
+                        'retirar_vendas', 'retirar_vendas_v2', 'concluir_vendas'):
             raise ValueError('Acao fora do canal.')
         corpo = serializar(dados or {}).encode()
         if len(corpo) > limite:

@@ -151,10 +151,15 @@ class AgenteExecucaoIvbTest(unittest.TestCase):
                 }
             self.assertEqual({'principal', 'auxiliar'}, set(conferir_bancos(fixture.fdb, conexoes)))
             self.assertEqual(fixture.estado(auxiliar.parent, 'auxiliar_teste', ['SELECT COUNT(*) FROM EST007']), [0])
-            lote = integrar_vendas(auxiliar.with_name('vendas.sqlite'), 'a' * 32, date(2026, 11, 30),
+            previa = integrar_vendas(auxiliar.with_name('vendas.sqlite'), 'a' * 32, date(2026, 11, 30),
                                    config=cfg, mapa=fixture.mapa, mapa_vendas=fixture.mapa_vendas, conexoes=conexoes)
+            self.assertEqual(previa['integradas'], 0)
+            self.assertEqual([v['origem'] for v in previa['pendencias']], [201])
+            self.assertEqual(fixture.estado(auxiliar.parent, 'auxiliar_teste', ['SELECT COUNT(*) FROM EST007']), [0])
+            lote = integrar_vendas(auxiliar.with_name('vendas.sqlite'), 'a' * 32, date(2026, 11, 30),
+                                   config=cfg, mapa=fixture.mapa, mapa_vendas=fixture.mapa_vendas, conexoes=conexoes,
+                                   modo='gravar', aprovadas={v['origem']: v['hash'] for v in previa['previa_vendas'] if v['hash']})
             self.assertEqual(lote['integradas'], 1)
-            self.assertEqual([v['origem'] for v in lote['pendencias']], [201])
             self.assertEqual(fixture.estado(auxiliar.parent, 'auxiliar_teste', [
                 'SELECT COUNT(*) FROM EST007', 'SELECT COUNT(*) FROM EST005', 'SELECT COUNT(*) FROM CR001',
             ]), [1, 1, 0])
@@ -181,9 +186,10 @@ class AgenteExecucaoIvbTest(unittest.TestCase):
                     VALUES (1, 203, 1, 0.5, ?, 'V', 'S', 'N', 20, 10)""", (fixtures.PRODUTO,)),
             ], nome='principal_teste.fdb')
 
-            def integrar_novo(lote, escolhas=None):
+            def integrar_novo(lote, escolhas=None, **opcoes):
                 return integrar_vendas(auxiliar.with_name('vendas.sqlite'), lote * 32, date(2026, 11, 30),
-                    config=cfg, mapa=fixture.mapa, mapa_vendas=fixture.mapa_vendas, conexoes=conexoes, escolhas=escolhas)
+                    config=cfg, mapa=fixture.mapa, mapa_vendas=fixture.mapa_vendas, conexoes=conexoes, escolhas=escolhas,
+                    **opcoes)
 
             fracionada = integrar_novo('b')
             self.assertEqual(fracionada['integradas'], 0)
@@ -198,7 +204,12 @@ class AgenteExecucaoIvbTest(unittest.TestCase):
             self.assertEqual(com_pesavel['pendencias'][0]['sugestao']['codigo'], '000989')
             self.assertNotIn('itens_ajustaveis', com_pesavel['pendencias'][0])
             fixture.semear_auxiliar(auxiliar.parent, [("UPDATE EST004 SET PESADO='N', UNIDADE='UN' WHERE CODPRODUTO='000989'", ())], nome=auxiliar.name)
-            ajustada = integrar_novo('d', {203: {fixtures.PRODUTO: {'codigo': '000989', 'quantidades_auxiliares': {'1': '1'}}}})
+            escolha = {203: {fixtures.PRODUTO: {'codigo': '000989', 'quantidades_auxiliares': {'1': '1'}}}}
+            previa_ajuste = integrar_novo('d', escolha)
+            item = previa_ajuste['previa_vendas'][0]['itens'][0]
+            self.assertTrue(item['produto_alterado'])
+            self.assertTrue(item['quantidade_alterada'])
+            ajustada = integrar_novo('d', escolha, modo='gravar', aprovadas={203: previa_ajuste['previa_vendas'][0]['hash']})
             self.assertEqual(ajustada['integradas'], 1)
             with closing(conectar(auxiliar)) as con:
                 cur = con.cursor()

@@ -66,7 +66,8 @@ def permissoes_leitura_vendas(lado, mapa, *, empresa=1, codigo_firebird=1):
 
 
 def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=None, leitura_producao=True,
-                    empresa=1, origem_firebird=1, destino=1):
+                    empresa=1, origem_firebird=1, destino=1, relatorio=None, selecionadas=None,
+                    detalhes=None):
     """Read the configured candidates, never write or reserve a destination number."""
     empresa, origem_firebird, destino = map(codigo_empresa, (empresa, origem_firebird, destino))
     if any(str(config.get(k, 1)) != str(v) for k, v in (('EmpOrigem', origem_firebird), ('EmpDestino', destino))):
@@ -79,10 +80,12 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
     sql, binds = consulta_vendas(janela, opcoes, leitura_producao=leitura_producao)
     candidatos = [linha[0] for linha in origem.execute(sql, binds).fetchall()]
     escolhas = escolhas or {}
-    if set(escolhas) - set(candidatos):
+    if selecionadas is not None:
+        candidatos = [numero for numero in candidatos if numero in selecionadas]
+    elif set(escolhas) - set(candidatos):
         raise ValueError('Escolha fora das vendas pendentes.')
-    if escolhas:
-        candidatos = [numero for numero in candidatos if numero in escolhas]
+    if relatorio is not None:
+        relatorio.update(etapa='planejamento', selecionadas=len(candidatos))
     consumo = defaultdict(Decimal)
     registros, stamps = [], {}
     tabela = tabela_leitura('EST007', leitura_producao)
@@ -100,7 +103,7 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
                 raise VendaParaRevisar('marcacao_origem_inconsistente', 'Venda ja marcada.')
             entrada = completar_substituicoes_auxiliar(auxiliar, entrada, opcoes, leitura_producao=leitura_producao,
                                                        destino=destino)
-            _, plano, _, quantidades, _ = preparar_no_auxiliar(
+            _, plano, esperados, quantidades, saldos = preparar_no_auxiliar(
                 auxiliar, mapa, entrada, False, consumo, parametros=opcoes, numero_provisorio=1,
                 leitura_producao=leitura_producao, origem_firebird=origem_firebird, destino=destino,
             )
@@ -108,6 +111,8 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
                 raise VendaParaRevisar('ja_existe_no_auxiliar', 'Confira o vinculo da venda existente.')
         except VendaParaRevisar as erro:
             detalhe = dict(erro.detalhes)
+            if detalhes is not None:
+                detalhes[numero] = itens_previa(entrada, {}, {})
             if entrada and detalhe.get('produto'):
                 produto = detalhe['produto']
                 troca = escolhas.get(numero, {}).get(produto)
@@ -133,6 +138,8 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
                             detalhe['motivo_revisao'] = str(erro)
             registros.append(dict(venda_origem=numero, situacao='pendente_revisao', motivo=erro.motivo, **detalhe))
             continue
+        if detalhes is not None:
+            detalhes[numero] = itens_previa(entrada, esperados, saldos)
         stamps[numero] = linha[0]
         registros.append({**plano, 'situacao': 'apta'})
         for produto, quantidade in quantidades.items():
@@ -143,3 +150,19 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
         reg = por_numero[item['origem']]
         item.update({k: reg[k] for k in ('produto', 'quantidade', 'saldo', 'sugestao', 'itens_ajustaveis', 'motivo_revisao') if k in reg})
     return resultado
+
+
+def itens_previa(entrada, esperados, saldos):
+    itens = []
+    for item in (entrada or {}).get('itens', []):
+        if (item.get('CANCELADO') or '').strip().upper() == 'S':
+            continue
+        codigo = (item.get('PRODUTO') or '').strip()
+        qtd = Decimal(str(item.get('QTDE') or 0))
+        alvo, qtd_alvo, _ = esperados.get(item['VENDACONTA'], (None, None, None))
+        itens.append(dict(item=item['VENDACONTA'], produto=codigo, quantidade=format(qtd, 'f'),
+                          produto_auxiliar=alvo, quantidade_auxiliar=None if qtd_alvo is None else format(qtd_alvo, 'f'),
+                          saldo=None if alvo not in saldos else format(saldos[alvo], 'f'),
+                          produto_alterado=alvo is not None and alvo != codigo,
+                          quantidade_alterada=qtd_alvo is not None and qtd_alvo != qtd))
+    return itens

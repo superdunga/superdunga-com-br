@@ -50,20 +50,48 @@ try {
         return ivbVendasPedir($estado, 7, $codigo, $inicio, $fim, $config);
     };
     conferirVendasManual(202, ivbVendasFila($pedir, 1)[0]);
+    $legado = ['ativo' => $codigo, 'pedidos' => [$codigo => ['situacao' => 'pendente']]];
+    conferirVendasManual([200, ['pedido' => null]], ivbVendasRetirar($legado));
     conferirVendasManual(409, ivbVendasFila($pedir, 1)[0]);
     $pedido = ivbVendasFila('ivbVendasRetirar', 1)[1]['pedido'];
     conferirVendasManual($codigo, $pedido['id']);
     conferirVendasManual($inicio, $pedido['config']['DataInicialVendas']);
     conferirVendasManual($fim, $pedido['fim']);
+    conferirVendasManual('previa', $pedido['modo']);
+    conferirVendasManual([], $pedido['selecionadas']);
     conferirVendasManual(null, ivbVendasFila('ivbVendasRetirar', 1)[1]['pedido']);
     $recibo = ['id' => $codigo, 'resultado' => ['situacao' => 'concluido', 'integradas' => 0,
         'pendencias' => [['origem' => 42, 'produto' => '000001', 'motivo' => 'saldo_insuficiente',
             'itens_ajustaveis' => [['item' => 1, 'quantidade' => '0.5'], ['item' => 2, 'quantidade' => '0.25']]]]]];
+    $conferencia = $recibo['resultado'];
+    $conferencia['situacao'] = 'conferencia';
+    $conferencia['relatorio'] = ['etapa' => 'marcacao_principal', 'selecionadas' => 2, 'aptas' => 1,
+        'vendas_confirmadas_auxiliar' => [41]];
+    conferirVendasManual(true, ivbVendasRelatorioValido($conferencia));
+    $conferencia['relatorio']['etapa'] = 'gravacao_auxiliar';
+    conferirVendasManual(false, ivbVendasRelatorioValido($conferencia));
+    $conferencia['relatorio']['vendas_confirmadas_auxiliar'] = null;
+    conferirVendasManual(true, ivbVendasRelatorioValido($conferencia));
+    $recibo['resultado']['relatorio'] = ['etapa' => 'somente_leitura', 'selecionadas' => 3, 'aptas' => 2,
+        'vendas_confirmadas_auxiliar' => []];
+    $recibo['resultado']['previa_vendas'] = [
+        ['origem' => 41, 'hash' => str_repeat('a', 64), 'itens' => []],
+        ['origem' => 42, 'hash' => null, 'itens' => []],
+        ['origem' => 43, 'hash' => str_repeat('c', 64), 'itens' => []],
+    ];
     $concluir = static function (&$estado) use ($recibo) { return ivbVendasConcluir($estado, $recibo); };
     conferirVendasManual(200, ivbVendasFila($concluir, 1)[0]);
     conferirVendasManual(200, ivbVendasFila($concluir, 1)[0]);
     $revisao = ['lote' => $codigo, 'origem' => '42', 'substituto' => '000002', 'quantidades_auxiliares' => [1 => '1', 2 => '2']];
     $novo = str_repeat('b', 32);
+    $copiaEstado = ivbVendasFila(static function (&$estado) { return $estado; }, 1);
+    foreach ([[], ['42'], ['41', '41'], ['999']] as $invalidas) {
+        conferirVendasManual(422, ivbVendasPedir($copiaEstado, 7, $novo, $inicio, $fim, $config, ['lote' => $codigo], 'gravar', $invalidas)[0]);
+    }
+    conferirVendasManual(422, ivbVendasPedir($copiaEstado, 8, $novo, $inicio, $fim, $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
+    conferirVendasManual(202, ivbVendasPedir($copiaEstado, 7, $novo, $inicio, $fim, $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
+    conferirVendasManual([['origem' => 41, 'hash' => str_repeat('a', 64)]], ivbVendasRetirar($copiaEstado)[1]['pedido']['selecionadas']);
+    conferirVendasManual(1, $copiaEstado['pedidos'][$novo]['aptas_fora_do_envio']);
     conferirVendasManual(422, ivbVendasFila(static function (&$estado) use ($novo, $minimo, $fim, $config, $revisao) {
         return ivbVendasPedir($estado, 7, $novo, $minimo, $fim, $config, $revisao);
     }, 1)[0]);

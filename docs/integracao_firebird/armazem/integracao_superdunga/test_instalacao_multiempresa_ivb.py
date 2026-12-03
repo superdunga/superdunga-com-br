@@ -104,10 +104,15 @@ class InstalacaoMultiempresaTest(unittest.TestCase):
                     con.cursor().execute('SELECT EMPRESA FROM EST007').fetchall()
                 con.rollback()
             diario = auxiliar.with_name('vendas.sqlite')
-            for pedido, total in (('a' * 32, 1), ('b' * 32, 0)):
-                retorno = integrar_vendas(diario, pedido, date(2026, 11, 30), config=cfg, mapa=mapa,
-                                         mapa_vendas=vendas, conexoes=conexoes, empresa=5, origem=4, destino=7)
-                self.assertEqual(total, retorno['integradas'])
+            def rodar(pedido, **opcoes):
+                return integrar_vendas(diario, pedido, date(2026, 11, 30), config=cfg, mapa=mapa, mapa_vendas=vendas,
+                                       conexoes=conexoes, empresa=5, origem=4, destino=7, **opcoes)
+            previa = rodar('a' * 32)
+            self.assertEqual(0, previa['integradas'])
+            retorno = rodar('a' * 32, modo='gravar',
+                            aprovadas={v['origem']: v['hash'] for v in previa['previa_vendas'] if v['hash']})
+            self.assertEqual(1, retorno['integradas'])
+            self.assertEqual([], rodar('b' * 32)['previa_vendas'])
             self.assertEqual([1, 1], fixture.estado(auxiliar.parent, 'auxiliar_teste',
                 ['SELECT COUNT(*) FROM EST007', 'SELECT COUNT(*) FROM EST007 WHERE EMPRESA=7']))
             self.assertEqual(['N', 'S'], fixture.estado(auxiliar.parent, 'principal_teste',

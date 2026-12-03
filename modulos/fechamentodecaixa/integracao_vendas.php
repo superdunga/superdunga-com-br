@@ -94,22 +94,24 @@ if ($postIvb && isset($_POST['integrar_vendas_manual'])) {
         $padroes = ivbConfigPadroes($grupos);
         [$config, $erros] = ivbConfigValidar($grupos, array_replace($padroes, ivbConfigCarregar($pdo_master, $empresaId)));
         $inicio = $_POST['inicio'] ?? ($config['DataInicialVendas'] ?? null);
+        $modoVendas = $_POST['modo_vendas'] ?? 'previa';
         if ($erros || !ivbConfigConexoesConferem($empresaId, $config, $padroes)
             || !is_string($_POST['integrar_vendas_manual']) || !is_string($inicio)
-            || !is_string($_POST['fim'] ?? null)) {
+            || !is_string($_POST['fim'] ?? null) || !is_string($modoVendas)) {
             throw new RuntimeException('Pedido ou configuração inválida.');
         }
         $parametros = array_intersect_key($config, array_flip(['TipoVenda', 'FiltroReceb', 'TiposReceb',
             'SometeFinanceiroGerado', 'DataInicialVendas', 'DadosClienteNFCE', 'ManterNome', 'VerificarEstoque',
             'SimplesNacional', 'ImportarVBStatusCancelado', 'IntegraAuto', 'EmpOrigem', 'EmpDestino']));
-        $resposta = ivbVendasFila(static function (&$estado) use ($usuarioIvb, $parametros, $inicio): array {
+        $resposta = ivbVendasFila(static function (&$estado) use ($usuarioIvb, $parametros, $inicio, $modoVendas): array {
             $revisao = isset($_POST['lote']) ? ['lote' => $_POST['lote'], 'origem' => $_POST['origem'] ?? null,
                 'substituto' => $_POST['substituto'] ?? null, 'quantidades_auxiliares' => $_POST['quantidades_auxiliares'] ?? []] : [];
             return ivbVendasPedir($estado, $usuarioIvb, $_POST['integrar_vendas_manual'], $inicio,
-                $_POST['fim'], $parametros, $revisao);
+                $_POST['fim'], $parametros, $revisao, $modoVendas, $_POST['vendas'] ?? []);
         }, $empresaId);
         $_SESSION['ivb_empresas'][$empresaId]['aviso_vendas'] = $resposta[0] === 202
-            ? 'Integração de vendas solicitada.' : $resposta[1]['erro'];
+            ? ($modoVendas === 'gravar' ? 'Integração das vendas selecionadas solicitada.' : 'Consulta de vendas solicitada.')
+            : $resposta[1]['erro'];
     } catch (Throwable $erro) {
         $_SESSION['ivb_empresas'][$empresaId]['aviso_vendas'] = 'Não foi possível solicitar a integração de vendas.';
     }

@@ -12,7 +12,7 @@ function ivbProducaoResponder(int $codigo, array $corpo): void
 
 $empresa = ivbEmpresaDoConector($_GET);
 $acao = $_GET['acao'] ?? '';
-$vendas = in_array($acao, ['conferir_vendas', 'retirar_vendas', 'concluir_vendas'], true);
+$vendas = in_array($acao, ['conferir_vendas', 'retirar_vendas', 'retirar_vendas_v2', 'concluir_vendas'], true);
 $https = in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true);
 $hashVendas = $vendas ? ivbProducaoHashVendas($empresa) : false;
 if (!$https || ($vendas ? !ivbProducaoCanalHex($hashVendas, 64)
@@ -46,6 +46,9 @@ try {
             return;
         }
         if ($acao === 'retirar_vendas') {
+            // The former agent can still deliver an existing receipt, but cannot take new orders.
+            $resposta = [200, ['pedido' => null]];
+        } elseif ($acao === 'retirar_vendas_v2') {
             $resposta = ivbVendasFila('ivbVendasRetirar', $empresa);
         } else {
             $raw = file_get_contents('php://input', false, null, 0, IVB_PRODUCAO_CANAL_LIMITE + 1);

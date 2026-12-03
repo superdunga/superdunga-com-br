@@ -3,6 +3,7 @@
 from contextlib import ExitStack, closing
 from datetime import date, datetime, timedelta, timezone
 import hashlib
+import json
 import re
 import sqlite3
 
@@ -12,27 +13,49 @@ from gravar_documentos_producao_ivb import contratos_documentos, executor_docume
 from gerar_previa_cadastros_ivb import codigo_empresa
 from planejar_vendas_producao_ivb import planejar_vendas, role_leitura_vendas
 from plano_documentos_manual_ivb import dados_para_agente
+from plano_cadastros_manual_ivb import assinatura as assinatura_plano
 
 
 class VendasAguardandoConferencia(RuntimeError):
     pass
 
 
+class RelatorioVendasInterrompido(RuntimeError):
+    def __init__(self, relatorio, pendencias):
+        super().__init__('Integracao de vendas sem confirmacao completa.')
+        self.relatorio = relatorio
+        self.pendencias = pendencias
+
+
+def novo_relatorio_vendas():
+    return dict(etapa='coleta', selecionadas=None, aptas=None, vendas_confirmadas_auxiliar=None)
+
+
 def processar_pedido_vendas(postar, outbox, executar_pedido):
     """A lost HTTPS response replays the receipt, never the sale writes."""
     if not outbox.is_file():
-        pedido = postar('retirar_vendas')['pedido']
+        pedido = postar('retirar_vendas_v2')['pedido']
         if pedido is None:
             return False
-        if set(pedido) != {'id', 'fim', 'config', 'trocas'} or not re.fullmatch(
+        campos = {'id', 'fim', 'config', 'trocas'}
+        if set(pedido) not in (campos, campos | {'modo', 'selecionadas'}) or not re.fullmatch(
                 r'[a-f0-9]{32}', pedido.get('id', '')):
             raise ValueError('Pedido de vendas invalido.')
         try:
             retorno = executar_pedido(pedido)
             resultado = {'situacao': 'concluido', 'integradas': retorno['integradas'],
                          'pendencias': retorno['pendencias']}
+            for campo in ('relatorio', 'previa_vendas', 'revisar_previa'):
+                if campo in retorno:
+                    resultado[campo] = retorno[campo]
+        except RelatorioVendasInterrompido as erro:
+            resultado = dict(situacao='conferencia', integradas=0, pendencias=erro.pendencias,
+                             relatorio=erro.relatorio)
         except Exception:
-            resultado = {'situacao': 'conferencia', 'integradas': 0, 'pendencias': []}
+            resultado = dict(situacao='conferencia', integradas=0, pendencias=[], relatorio=novo_relatorio_vendas())
+        if pedido.get('modo') == 'previa' and resultado['situacao'] == 'conferencia':
+            resultado.update(situacao='concluido', revisar_previa='consulta_falhou')
+            resultado['relatorio'].update(etapa='somente_leitura', vendas_confirmadas_auxiliar=[])
         salvar_json(outbox, {'id': pedido['id'], 'resultado': resultado})
     if postar('concluir_vendas', ler_json(outbox)).get('ok') is not True:
         raise RuntimeError('Servidor nao confirmou o recibo de vendas.')
@@ -42,8 +65,24 @@ def processar_pedido_vendas(postar, outbox, executar_pedido):
 
 def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, origem=1, destino=1):
     def executar_pedido(pedido):
+        modo = pedido.get('modo')
+        selecionadas = pedido.get('selecionadas')
+        if modo not in ('previa', 'gravar') or not isinstance(selecionadas, list):
+            raise ValueError('Pedido anterior ao fluxo de aprovacao.')
+        if modo == 'previa' and selecionadas:
+            raise ValueError('Previa nao aceita gravacao.')
+        aprovadas = {}
+        if modo == 'gravar':
+            for linha in selecionadas:
+                if (not isinstance(linha, dict) or set(linha) != {'origem', 'hash'}
+                        or type(linha['origem']) is not int or linha['origem'] < 1 or linha['origem'] in aprovadas
+                        or not isinstance(linha['hash'], str) or not re.fullmatch(r'[a-f0-9]{64}', linha['hash'])):
+                    raise ValueError('Selecao de vendas invalida.')
+                aprovadas[linha['origem']] = linha['hash']
+            if not 1 <= len(aprovadas) <= 100:
+                raise ValueError('Selecao fora do limite.')
         trocas = pedido['trocas']
-        if not isinstance(trocas, list) or len(trocas) > 1:
+        if not isinstance(trocas, list) or len(trocas) > 100:
             raise ValueError('Revisao fora do escopo.')
         escolhas = {}
         for troca in trocas:
@@ -54,7 +93,10 @@ def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, o
                                for k in ('produto', 'codigo'))
                     or troca['produto'] == troca['codigo']):
                 raise ValueError('Codigo de substituicao invalido.')
-            escolhas[troca['origem']] = {troca['produto']: {'codigo': troca['codigo']}}
+            da_venda = escolhas.setdefault(troca['origem'], {})
+            if troca['produto'] in da_venda:
+                raise ValueError('Substituicao repetida.')
+            da_venda[troca['produto']] = {'codigo': troca['codigo']}
             if 'quantidades_auxiliares' in troca:
                 qtd = troca['quantidades_auxiliares']
                 if (not isinstance(qtd, dict) or not qtd or len(qtd) > 100 or not all(
@@ -64,13 +106,13 @@ def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, o
                 escolhas[troca['origem']][troca['produto']]['quantidades_auxiliares'] = qtd
         return integrar_vendas(diario, pedido['id'], date.fromisoformat(pedido['fim']), config=pedido['config'],
                                mapa=mapa, mapa_vendas=mapa_vendas, conexoes=conexoes, escolhas=escolhas,
-                               empresa=empresa, origem=origem, destino=destino)
+                               empresa=empresa, origem=origem, destino=destino, modo=modo, aprovadas=aprovadas)
 
     return executar_pedido
 
 
 def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes, escolhas=None,
-                    empresa=1, origem=1, destino=1):
+                    empresa=1, origem=1, destino=1, modo='previa', aprovadas=None):
     """Process a trusted manual request with site-installed connection factories."""
     import fdb
 
@@ -81,6 +123,10 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
         raise ValueError('Data final de vendas invalida.')
     contratos = contratos_documentos(mapa, mapa_vendas)
     executar = {}
+    relatorio = novo_relatorio_vendas()
+    detalhes = {} if modo == 'previa' else None
+    if modo != 'previa' and (modo != 'gravar' or not aprovadas):
+        raise ValueError('Nenhuma venda explicitamente aprovada.')
     with ExitStack() as pilha:
         cursores = {}
         for lado in ('principal', 'auxiliar'):
@@ -102,15 +148,37 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
             executar[lado] = executor_documentos(c['escrita'], lado, usuario=c['usuario_escrita'],
                                                   caminho=c['caminho'], identidade_esperada=c['identidade'],
                                                   contratos=contratos, empresa=empresa, origem=origem, destino=destino)
-        plano = planejar_vendas(cursores['principal'], cursores['auxiliar'], mapa_vendas,
-                                contratos, fim, config=config, escolhas=escolhas,
-                                empresa=empresa, origem_firebird=origem, destino=destino)
-    resultado = executar_vendas_manual(diario, pedido, plano, executar['auxiliar'], executar['principal'],
-                                       empresa=empresa)
-    return {**resultado, 'pendencias': plano['pendentes']}
+        try:
+            plano = planejar_vendas(cursores['principal'], cursores['auxiliar'], mapa_vendas,
+                                    contratos, fim, config=config, escolhas=escolhas,
+                                    empresa=empresa, origem_firebird=origem, destino=destino,
+                                    relatorio=relatorio, selecionadas=aprovadas if modo == 'gravar' else None,
+                                    detalhes=detalhes)
+        except Exception as erro:
+            raise RelatorioVendasInterrompido(relatorio, []) from erro
+    relatorio.update(etapa='preparacao_gravacao', aptas=len(plano['documentos']))
+    hashes = {doc['origem']: assinatura_plano(doc) for doc in plano['documentos']}
+    if modo == 'previa':
+        previa = [dict(origem=numero, itens=itens, hash=hashes.get(numero)) for numero, itens in detalhes.items()]
+        saida = dict(integradas=0, pendencias=plano['pendentes'], previa_vendas=previa, relatorio=relatorio)
+        if len(json.dumps(saida, ensure_ascii=True).encode()) > 100_000:
+            # Return a small receipt rather than getting stuck on an oversized report.
+            relatorio.update(aptas=None, etapa='somente_leitura', vendas_confirmadas_auxiliar=[])
+            return dict(integradas=0, pendencias=[], revisar_previa='intervalo_extenso', relatorio=relatorio)
+        relatorio.update(etapa='somente_leitura', vendas_confirmadas_auxiliar=[])
+        return saida
+    if hashes != aprovadas:
+        relatorio.update(etapa='somente_leitura', vendas_confirmadas_auxiliar=[])
+        return dict(integradas=0, pendencias=plano['pendentes'], revisar_previa='dados_alterados', relatorio=relatorio)
+    try:
+        resultado = executar_vendas_manual(diario, pedido, plano, executar['auxiliar'], executar['principal'],
+                                           empresa=empresa, relatorio=relatorio)
+    except Exception as erro:
+        raise RelatorioVendasInterrompido(relatorio, plano['pendentes']) from erro
+    return {**resultado, 'pendencias': plano['pendentes'], 'relatorio': relatorio}
 
 
-def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_principal, *, empresa=1):
+def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_principal, *, empresa=1, relatorio=None):
     empresa = codigo_empresa(empresa)
     if (not isinstance(pedido, str) or not re.fullmatch(r'[a-f0-9]{32}', pedido)
             or plano.get('fase') != 'vendas_aptas' or plano.get('empresa') != empresa):
@@ -120,6 +188,8 @@ def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_princ
         raise ValueError('O executor aceita ate 100 vendas por pedido.')
     dados = dados_para_agente(plano, empresa=empresa)
     assinatura = hashlib.sha256(dados).hexdigest()
+    relatorio = {} if relatorio is None else relatorio
+    vendas = [doc['origem'] for doc in documentos]
     base = {'empresa': empresa, 'fase': 'vendas_aptas'}
     with closing(sqlite3.connect(diario, isolation_level=None, timeout=5)) as con:
         con.execute('PRAGMA synchronous = FULL')
@@ -133,8 +203,11 @@ def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_princ
         anterior = con.execute('SELECT assinatura, etapa, quantidade FROM vendas_manuais WHERE pedido=?',
                                (pedido,)).fetchone()
         if anterior:
+            if anterior == (assinatura, 'auxiliar_confirmado', len(documentos)):
+                relatorio.update(etapa='marcacao_principal', vendas_confirmadas_auxiliar=vendas)
             if anterior != (assinatura, 'concluido', len(documentos)):
                 raise VendasAguardandoConferencia('Pedido alterado ou sem confirmacao nos dois bancos.')
+            relatorio.update(etapa='concluido', vendas_confirmadas_auxiliar=vendas)
             return {'integradas': anterior[2], 'repetido': True}
         try:
             con.execute('INSERT INTO vendas_manuais VALUES (?, ?, ?, ?)',
@@ -143,12 +216,15 @@ def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_princ
             raise VendasAguardandoConferencia('Ha uma execucao em andamento ou aguardando conferencia.') from erro
         con.commit()
         if documentos:
+            relatorio['etapa'] = 'gravacao_auxiliar'
             prova = aplicar_auxiliar({**base, 'lado': 'auxiliar'}, dados)
             if prova != assinatura:
                 raise VendasAguardandoConferencia('Gravacao no auxiliar sem comprovante valido.')
+            relatorio.update(etapa='marcacao_principal', vendas_confirmadas_auxiliar=vendas)
             con.execute("UPDATE vendas_manuais SET etapa='auxiliar_confirmado' WHERE pedido=?", (pedido,))
             prova_origem = marcar_principal({**base, 'lado': 'principal', 'prova_auxiliar': prova}, dados)
             if prova_origem != assinatura:
                 raise VendasAguardandoConferencia('Marcacao no principal sem comprovante valido.')
             con.execute("UPDATE vendas_manuais SET etapa='concluido' WHERE pedido=?", (pedido,))
+    relatorio.update(etapa='concluido', vendas_confirmadas_auxiliar=vendas)
     return {'integradas': len(documentos), 'repetido': False}

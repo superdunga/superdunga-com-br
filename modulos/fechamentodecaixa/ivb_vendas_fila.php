@@ -35,11 +35,13 @@ function ivbVendasMotivoPermiteSubstituto($motivo): bool
         'substituto_ausente', 'ajuste_quantidade_invalido', 'ajuste_quantidade_indisponivel'], true);
 }
 
-function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio, string $fim, array $config, array $revisao = []): array
+function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio, string $fim, array $config,
+    array $revisao = [], string $modo = 'previa', $marcadas = []): array
 {
     $fuso = new DateTimeZone('America/Sao_Paulo');
     $minimo = $config['DataInicialVendas'] ?? null;
-    if ($usuario < 1 || !ivbProducaoCanalHex($id, 32) || !ivbVendasDataValida($minimo, $fuso)
+    if ($usuario < 1 || !in_array($modo, ['previa', 'gravar'], true)
+        || !ivbProducaoCanalHex($id, 32) || !ivbVendasDataValida($minimo, $fuso)
         || ($config['IntegraAuto'] ?? '') !== 'N') {
         return [422, ['erro' => 'Pedido ou configuração de vendas inválido.']];
     }
@@ -56,14 +58,39 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     }
     $trocas = [];
     $ajuste = null;
+    $selecionadas = [];
     if ($revisao) {
         $anterior = end($estado['pedidos']);
         if (!$anterior || $anterior['operador'] !== $usuario || $anterior['situacao'] !== 'concluido'
             || $anterior['id'] !== ($revisao['lote'] ?? null) || $anterior['fim'] !== $fim
-            || $anterior['config'] !== $config || !is_string($revisao['substituto'] ?? null)
-            || !preg_match('/^[0-9]{6}$/D', $revisao['substituto'])) {
-            return [422, ['erro' => 'A revisão mudou ou o código do substituto é inválido.']];
+            || $anterior['config'] !== $config || ($anterior['modo'] ?? '') !== 'previa'
+            || !isset($anterior['resultado']['previa_vendas'])) {
+            return [422, ['erro' => 'A prévia mudou. Consulte as vendas novamente.']];
         }
+        $trocas = $anterior['trocas'];
+    }
+    if ($modo === 'gravar') {
+        if (!$revisao || !is_array($marcadas) || count($marcadas) < 1 || count($marcadas) > 100) {
+            return [422, ['erro' => 'Selecione de 1 a 100 vendas aptas na prévia.']];
+        }
+        $aptas = array_column($anterior['resultado']['previa_vendas'], 'hash', 'origem');
+        $vistas = [];
+        foreach ($marcadas as $venda) {
+            if (!is_string($venda) || !preg_match('/^[1-9][0-9]{0,9}$/D', $venda) || isset($vistas[$venda])
+                || !ivbProducaoCanalHex($aptas[$venda] ?? null, 64)) {
+                return [422, ['erro' => 'A seleção contém vendas fora da lista de aptas.']];
+            }
+            $vistas[$venda] = true;
+            $selecionadas[] = ['origem' => (int)$venda, 'hash' => $aptas[$venda]];
+        }
+        $trocas = array_values(array_filter($trocas, static function ($troca) use ($vistas) {
+            return isset($vistas[$troca['origem']]);
+        }));
+    } elseif ($revisao) {
+        if (!is_string($revisao['substituto'] ?? null) || !preg_match('/^[0-9]{6}$/D', $revisao['substituto'])) {
+            return [422, ['erro' => 'Código do substituto inválido.']];
+        }
+        $encontrou = false;
         foreach ($anterior['resultado']['pendencias'] ?? [] as $p) {
             if (is_int($p['origem'] ?? null) && (string)$p['origem'] === ($revisao['origem'] ?? null)
                 && isset($p['produto']) && $p['produto'] !== $revisao['substituto']
@@ -87,14 +114,21 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
                     $troca['quantidades_auxiliares'] = $quantidades;
                     $ajuste = $troca + ['quantidades_originais' => $originais];
                 }
+                $trocas = array_values(array_filter($trocas, static function ($t) use ($troca) {
+                    return $t['origem'] !== $troca['origem'] || $t['produto'] !== $troca['produto'];
+                }));
                 $trocas[] = $troca;
+                $encontrou = true;
                 break;
             }
         }
-        if (!$trocas) { return [422, ['erro' => 'Venda não está pendente de produto.']]; }
+        if (!$encontrou || count($trocas) > 100) { return [422, ['erro' => 'Venda não está pendente de produto ou limite de ajustes excedido.']]; }
     }
     $estado['pedidos'][$id] = ['id' => $id, 'operador' => $usuario, 'fim' => $fim,
-        'config' => $config, 'trocas' => $trocas, 'situacao' => 'pendente'];
+        'config' => $config, 'trocas' => $trocas, 'modo' => $modo, 'selecionadas' => $selecionadas, 'situacao' => 'pendente'];
+    if ($modo === 'gravar') {
+        $estado['pedidos'][$id]['aptas_fora_do_envio'] = count(array_filter($aptas)) - count($selecionadas);
+    }
     if ($ajuste !== null) { $estado['pedidos'][$id]['ajuste_solicitado'] = $ajuste; }
     $estado['ativo'] = $id;
     return [202, ['id' => $id]];
@@ -103,12 +137,54 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
 function ivbVendasRetirar(array &$estado): array
 {
     $id = $estado['ativo'] ?? null;
-    if ($id === null || ($estado['pedidos'][$id]['situacao'] ?? '') !== 'pendente') {
+    if ($id === null || ($estado['pedidos'][$id]['situacao'] ?? '') !== 'pendente'
+        || !in_array($estado['pedidos'][$id]['modo'] ?? null, ['previa', 'gravar'], true)) {
         return [200, ['pedido' => null]];
     }
     $pedido = $estado['pedidos'][$id];
     $estado['pedidos'][$id]['situacao'] = 'executando';
-    return [200, ['pedido' => array_intersect_key($pedido, array_flip(['id', 'fim', 'config', 'trocas']))]];
+    return [200, ['pedido' => array_intersect_key($pedido, array_flip(['id', 'fim', 'config', 'trocas', 'modo', 'selecionadas']))]];
+}
+
+function ivbVendasRelatorioValido(array $resultado): bool
+{
+    if (!array_key_exists('relatorio', $resultado)) {
+        return true; // Recibos de agentes anteriores.
+    }
+    $r = $resultado['relatorio'];
+    if (!is_array($r) || count($r) !== 4
+        || !in_array($r['etapa'] ?? null, ['coleta', 'planejamento', 'preparacao_gravacao',
+            'gravacao_auxiliar', 'marcacao_principal', 'concluido', 'somente_leitura'], true)) {
+        return false;
+    }
+    foreach (['selecionadas', 'aptas', 'vendas_confirmadas_auxiliar'] as $campo) {
+        if (!array_key_exists($campo, $r)) { return false; }
+    }
+    $selecionadas = $r['selecionadas'];
+    $aptas = $r['aptas'];
+    $confirmadas = $r['vendas_confirmadas_auxiliar'];
+    if (($selecionadas !== null && (!is_int($selecionadas) || $selecionadas < 0))
+        || ($aptas !== null && (!is_int($aptas) || $aptas < 0 || $selecionadas === null
+            || $aptas + count($resultado['pendencias']) !== $selecionadas))) {
+        return false;
+    }
+    $etapaConfirmada = in_array($r['etapa'], ['marcacao_principal', 'concluido'], true);
+    if ($r['etapa'] === 'somente_leitura') {
+        return $resultado['situacao'] === 'concluido' && $resultado['integradas'] === 0 && $confirmadas === [];
+    }
+    if ($etapaConfirmada) {
+        if (!is_array($confirmadas) || count($confirmadas) !== $aptas || count($confirmadas) > 100
+            || array_values($confirmadas) !== $confirmadas) { return false; }
+        foreach ($confirmadas as $venda) {
+            if (!is_int($venda) || $venda < 1) { return false; }
+        }
+        if (count(array_unique($confirmadas)) !== count($confirmadas)) { return false; }
+    } elseif ($confirmadas !== null) {
+        return false;
+    }
+    return $resultado['situacao'] === 'concluido'
+        ? $r['etapa'] === 'concluido' && $resultado['integradas'] === count($confirmadas)
+        : $r['etapa'] !== 'concluido' && $resultado['integradas'] === 0;
 }
 
 function ivbVendasConcluir(array &$estado, array $recibo): array
@@ -118,15 +194,33 @@ function ivbVendasConcluir(array &$estado, array $recibo): array
     if (!ivbProducaoCanalHex($id, 32) || !is_array($resultado)
         || !in_array($resultado['situacao'] ?? '', ['concluido', 'conferencia'], true)
         || !is_int($resultado['integradas'] ?? null) || $resultado['integradas'] < 0 || $resultado['integradas'] > 100
-        || !is_array($resultado['pendencias'] ?? null)) {
+        || !is_array($resultado['pendencias'] ?? null) || !ivbVendasRelatorioValido($resultado)) {
         return [422, ['erro' => 'Resultado inválido.']];
     }
     $pedido = $estado['pedidos'][$id] ?? [];
     if (isset($pedido['resultado'])) {
-        return $pedido['resultado'] === $resultado ? [200, ['ok' => true]] : [409, ['erro' => 'Recibo divergente.']];
+        $igual = isset($pedido['hash_recibo']) ? hash_equals($pedido['hash_recibo'], hash('sha256', serialize($resultado)))
+            : $pedido['resultado'] === $resultado;
+        return $igual ? [200, ['ok' => true]] : [409, ['erro' => 'Recibo divergente.']];
     }
     if (($estado['ativo'] ?? null) !== $id || ($pedido['situacao'] ?? '') !== 'executando') {
         return [409, ['erro' => 'Pedido não retirado.']];
+    }
+    $modo = $pedido['modo'] ?? null;
+    if ((isset($resultado['previa_vendas']) && ($modo !== 'previa' || !is_array($resultado['previa_vendas'])))
+        || ($modo === 'previa' && ($resultado['integradas'] !== 0 || !empty($resultado['relatorio']['vendas_confirmadas_auxiliar'])))
+        || (isset($resultado['revisar_previa']) && !in_array($resultado['revisar_previa'],
+            ['intervalo_extenso', 'dados_alterados', 'consulta_falhou'], true))) {
+        return [422, ['erro' => 'Recibo incompatível com a operação.']];
+    }
+    if (isset($resultado['previa_vendas'])) {
+        foreach ($estado['pedidos'] as &$antigo) {
+            if (isset($antigo['resultado']['previa_vendas'])) {
+                $antigo['hash_recibo'] = hash('sha256', serialize($antigo['resultado']));
+                unset($antigo['resultado']['previa_vendas'], $antigo['resultado']['pendencias']);
+            }
+        }
+        unset($antigo);
     }
     $estado['pedidos'][$id]['resultado'] = $resultado;
     $estado['pedidos'][$id]['situacao'] = $resultado['situacao'];
