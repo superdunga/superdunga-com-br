@@ -8,6 +8,31 @@ function ivbCadExecAtivo(int $empresa): bool
     return ivbEmpresaEnv($empresa, 'IVB_CADASTROS_EXECUCAO') === 'S';
 }
 
+function ivbCadExecHistorico(PDO $db, int $empresa, bool $somenteUltimo = false): array
+{
+    $q = $db->prepare('SELECT id,inicio,alterado,modo,operador,etapa,quantidade,tabelas,detalhe
+        FROM ivb_cadastros_execucoes WHERE empresa=? ORDER BY inicio DESC,id DESC LIMIT ' . ($somenteUltimo ? '1' : '100'));
+    $q->execute([$empresa]);
+    return $q->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function ivbCadExecEstadoHistorico(array $linha): array
+{
+    return [
+        'versao' => hash('sha256', serialize($linha)),
+        'em_andamento' => in_array($linha['etapa'] ?? null,
+            ['preparar', 'preparar_retirado', 'aplicar', 'aplicar_retirado', 'marcar', 'marcar_retirado'], true),
+    ];
+}
+
+function ivbCadExecHoraBrasilia($utc): string
+{
+    if (!is_string($utc) || $utc === '') { return '—'; }
+    // The hosting PHP timezone database still assumes Brazilian daylight saving time.
+    return (new DateTimeImmutable($utc, new DateTimeZone('UTC')))
+        ->setTimezone(new DateTimeZone('-03:00'))->format('d/m/Y H:i:s');
+}
+
 function ivbCadExecAbrir(PDO $db, int $empresa, string $pedido, int $operador): bool
 {
     if ($operador <= 0 || !preg_match('/^[a-f0-9]{32}$/D', $pedido) || !ivbCadExecAtivo($empresa)) {

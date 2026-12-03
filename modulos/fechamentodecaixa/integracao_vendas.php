@@ -83,6 +83,21 @@ if (!isset($_SESSION['ivb_previa_csrf'])) {
 }
 require_once __DIR__.'/ivb_cadastros_execucoes.php';
 require_once __DIR__.'/ivb_vendas_fila.php';
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['estado_cadastros'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store');
+    if ($secaoIvb !== 'cadastros' || $usuarioIvb < 1 || !ivbCadExecAtivo($empresaId)) {
+        http_response_code(403); echo '{}'; exit;
+    }
+    session_write_close();
+    try {
+        $ultimoCad = ivbCadExecHistorico($pdo_master, $empresaId, true)[0] ?? [];
+        echo json_encode(ivbCadExecEstadoHistorico($ultimoCad));
+    } catch (Throwable $erro) {
+        http_response_code(503); echo '{}';
+    }
+    exit;
+}
 if (!$postIvb && isset($_GET['estado_revisao_venda'])) {
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store');
