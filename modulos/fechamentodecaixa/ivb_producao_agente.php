@@ -11,11 +11,18 @@ function ivbProducaoResponder(int $codigo, array $corpo): void
 }
 
 $empresa = ivbEmpresaDoConector($_GET);
-if (ivbEmpresaEnv($empresa, 'IVB_PRODUCAO_CANAL') !== 'S' || !in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true)) {
+$acao = $_GET['acao'] ?? '';
+$vendas = in_array($acao, ['conferir_vendas', 'retirar_vendas', 'concluir_vendas'], true);
+$https = in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true);
+$hashVendas = $vendas ? ivbEmpresaEnv($empresa, 'IVB_VENDAS_TOKEN_SHA256') : false;
+if (!$https || ($vendas ? ($empresa !== 1 || !ivbProducaoCanalHex($hashVendas, 64))
+    : ivbEmpresaEnv($empresa, 'IVB_PRODUCAO_CANAL') !== 'S')) {
     ivbProducaoResponder(404, ['erro' => 'Canal desabilitado.']);
     return;
 }
-$lado = ivbProducaoCanalLado((string)($_SERVER['HTTP_X_IVB_PRODUCAO_TOKEN'] ?? ''), [
+$token = (string)($_SERVER['HTTP_X_IVB_PRODUCAO_TOKEN'] ?? '');
+$lado = $vendas ? (ivbProducaoCanalHex($token, 64) && hash_equals($hashVendas, hash('sha256', $token)) ? 'vendas' : null)
+    : ivbProducaoCanalLado($token, [
     'principal' => ivbEmpresaEnv($empresa, 'IVB_PRODUCAO_PRINCIPAL_SHA256'),
     'auxiliar' => ivbEmpresaEnv($empresa, 'IVB_PRODUCAO_AUXILIAR_SHA256'),
 ]);
@@ -28,8 +35,26 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     return;
 }
 try {
-    $acao = $_GET['acao'] ?? '';
-    if ($acao === 'retirar') {
+    if ($acao === 'conferir_vendas') {
+        ivbProducaoResponder(200, ['ok' => true, 'empresa' => $empresa, 'fila_consultada' => false]);
+        return;
+    }
+    if ($vendas) {
+        require_once __DIR__ . '/ivb_vendas_fila.php';
+        if (!ivbVendasAtivo($empresa)) {
+            ivbProducaoResponder(403, ['erro' => 'Canal de vendas indisponivel.']);
+            return;
+        }
+        if ($acao === 'retirar_vendas') {
+            $resposta = ivbVendasFila('ivbVendasRetirar', $empresa);
+        } else {
+            $raw = file_get_contents('php://input', false, null, 0, IVB_PRODUCAO_CANAL_LIMITE + 1);
+            $recibo = is_string($raw) && strlen($raw) <= IVB_PRODUCAO_CANAL_LIMITE ? json_decode($raw, true) : null;
+            $resposta = is_array($recibo) ? ivbVendasFila(static function (&$estado) use ($recibo): array {
+                return ivbVendasConcluir($estado, $recibo);
+            }, $empresa) : [400, ['erro' => 'Comprovante invalido.']];
+        }
+    } elseif ($acao === 'retirar') {
         $resposta = ivbProducaoCanalTransacao(static function (&$estado) use ($lado) {
             return ivbProducaoCanalRetirar($estado, $lado);
         }, $empresa);

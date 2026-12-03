@@ -160,7 +160,7 @@ function ivbProducaoCanalConfirmar(array &$estado, string $lado, array $recibo):
     return [200, ['ok' => true]];
 }
 
-function ivbProducaoCanalTransacao(callable $operacao, int $empresa = 1): array
+function ivbProducaoCanalTransacao(callable $operacao, int $empresa = 1, bool $vendas = false): array
 {
     $config = ivbEmpresaPasta($empresa, 'producao', 'IVB_PRODUCAO_CANAL_DIR');
     $dir = $config === '' ? false : realpath($config);
@@ -175,7 +175,8 @@ function ivbProducaoCanalTransacao(callable $operacao, int $empresa = 1): array
         || strpos($normalizar($dir), $normalizar($app)) === 0) {
         throw new RuntimeException('Diretorio privado do canal indisponivel.');
     }
-    $lock = fopen($dir . '/producao.lock', 'c');
+    $base = $vendas ? '/vendas-manuais' : '/producao';
+    $lock = fopen($dir . $base . '.lock', 'c');
     if (!$lock) {
         throw new RuntimeException('Trava indisponivel.');
     }
@@ -183,18 +184,22 @@ function ivbProducaoCanalTransacao(callable $operacao, int $empresa = 1): array
         if (!flock($lock, LOCK_EX)) {
             throw new RuntimeException('Trava indisponivel.');
         }
-        $path = $dir . '/producao.json';
+        $path = $dir . $base . '.json';
         $estado = [];
         if (is_file($path)) {
             $raw = file_get_contents($path, false, null, 0, IVB_PRODUCAO_CANAL_LIMITE + 1);
             $estado = is_string($raw) && strlen($raw) <= IVB_PRODUCAO_CANAL_LIMITE ? json_decode($raw, true) : null;
-            if (!is_array($estado) || !isset($estado['pedido'], $estado['passo'], $estado['recibos'], $estado['tentativas'])
+            if ($vendas) {
+                if (!is_array($estado['pedidos'] ?? null) || !array_key_exists('ativo', $estado)) {
+                    throw new RuntimeException('Fila privada de vendas invalida.');
+                }
+            } elseif (!is_array($estado) || !isset($estado['pedido'], $estado['passo'], $estado['recibos'], $estado['tentativas'])
                 || !is_array($estado['pedido']) || !is_array($estado['recibos']) || !is_array($estado['tentativas'])
                 || !in_array($estado['passo'], ['aplicar_auxiliar', 'marcar_principal', 'concluido', 'conferencia_manual'], true)
                 || !is_bool($estado['entregue'] ?? null)) {
                 throw new RuntimeException('Fila privada invalida.');
             }
-            ivbProducaoCanalPedido($estado['pedido'], $empresa);
+            if (!$vendas) { ivbProducaoCanalPedido($estado['pedido'], $empresa); }
         }
         $anterior = $estado;
         $resposta = $operacao($estado, $dir);
