@@ -13,11 +13,12 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile
 
-from controle_lote_vendas_ivb import ler_json, pasta_lote, registrar_previa_teste, salvar_json
+from controle_lote_vendas_ivb import confirmar_lote_teste, ler_json, pasta_lote, registrar_previa_teste, salvar_json
 from disparar_ivb_teste import confirmar_execucao_teste, disparar_fluxo_teste, trava_execucao_teste
 from divergencias_web_ivb import ARQUIVO, MOTIVOS_ESTOQUE, publicar_divergencias
 from homologar_cadastros_ivb import caminhos_copias
 from homologar_compras_ivb import conferir_isolamento
+from homologar_fluxo_ivb import selecionar_vendas_teste
 from mapear_campos_ivb import mapear
 from mapear_vendas_ivb import mapear_vendas
 from parametros_vendas_ivb import parametros_vendas
@@ -147,9 +148,46 @@ def validar_escolhas(fdb, auxiliar, mapa, parametros, pedido):
         return anexar_revisao(resultado, ler_json(arquivo.with_name(ARQUIVO)), nova, selecao)
 
 
+def integrar_vendas(fdb, auxiliar, mapa, parametros, pedido):
+    fim = date.fromisoformat(pedido['fim'])
+    if fim > datetime.now(timezone(timedelta(hours=-3))).date():
+        raise ValueError('Data final futura.')
+    with trava_execucao_teste(auxiliar) as arquivo:
+        if ((arquivo.parent / 'confirmacao_pendente.json').exists()
+                or any((p / 'recuperacao.json').exists() or (p / 'confirmando.lock').exists()
+                       for p in arquivo.parent.glob('lote-*'))):
+            raise RuntimeError('Recuperacao pendente nas copias.')
+        selecao = selecionar_vendas_teste(fdb, arquivo, fim, parametros=parametros)
+        resultado = {**BASE, 'situacao': 'sem_vendas_pendentes', 'vendas': []}
+        publicar_divergencias(fdb, arquivo, fim, parametros, {'situacao': 'em_execucao'})
+        if selecao:
+            previa = registrar_previa_teste(fdb, arquivo, mapa, selecao, parametros=parametros)
+            relatorio = confirmar_lote_teste(fdb, arquivo, mapa, previa['lote_id'], parametros=parametros)
+            resultado.update(situacao=relatorio['situacao'], totais=relatorio['totais'])
+            divergentes = [v for v in relatorio['vendas'] if v['situacao'] == 'pendente_revisao']
+            produtos = [v for v in divergentes if v.get('motivo') in MOTIVOS_ESTOQUE and v.get('produto')]
+            resultado['totais']['outras_pendencias'] = len(divergentes) - len(produtos)
+            if produtos:
+                ids = {v['venda_origem'] for v in produtos}
+                revisao = registrar_previa_teste(fdb, arquivo, mapa,
+                                                [v for v in selecao if v['venda_origem'] in ids],
+                                                parametros=parametros)
+                resultado['situacao'] = ('aguardando_confirmacao_das_vendas'
+                                         if any(v['situacao'] == 'apta' for v in revisao['vendas'])
+                                         else 'sem_vendas_aptas')
+                publicar_divergencias(fdb, arquivo, fim, parametros,
+                                      {'situacao': resultado['situacao'], 'previa_vendas': revisao})
+                resultado['vendas'] = resumo_vendas(revisao)
+                return anexar_revisao(resultado, ler_json(arquivo.with_name(ARQUIVO)), revisao)
+        publicar_divergencias(fdb, arquivo, fim, parametros, resultado)
+        return resultado
+
+
 def executar(fdb, auxiliar, mapas, parametros, pedido):
     cadastros, vendas = mapas
     tipo = pedido['tipo']
+    if tipo == 'integrar':
+        return integrar_vendas(fdb, auxiliar, vendas, parametros, pedido)
     if tipo == 'preparar':
         fim = date.fromisoformat(pedido['fim'])
         instante = datetime.now(timezone(timedelta(hours=-3)))

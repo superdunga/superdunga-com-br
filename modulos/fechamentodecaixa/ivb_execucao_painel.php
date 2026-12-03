@@ -1,5 +1,9 @@
-<?php $hojeExecucaoIvb = (new DateTimeImmutable('today', new DateTimeZone('America/Sao_Paulo')))->format('Y-m-d'); ?>
+<?php
+$hojeExecucaoIvb = (new DateTimeImmutable('today', new DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
+$integrarDiretoIvb = ivbExecucaoIntegrarDisponivel($empresaId);
+?>
 <section id="ivb-execucao" class="mb-4" aria-labelledby="ivb-execucao-titulo"
+         data-acao-periodo="<?= $integrarDiretoIvb ? 'integrar' : 'preparar' ?>"
          data-csrf="<?= htmlspecialchars($_SESSION['ivb_previa_csrf'], ENT_QUOTES, 'UTF-8') ?>">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
         <h2 id="ivb-execucao-titulo" class="h5 mb-0">Execução do IVB</h2>
@@ -11,7 +15,7 @@
             <input id="ivb-execucao-fim" class="form-control" type="date"
                    value="<?= $hojeExecucaoIvb ?>" max="<?= $hojeExecucaoIvb ?>" required>
         </div>
-        <button type="button" id="ivb-execucao-preparar" class="btn btn-primary" disabled>Preparar lote</button>
+        <button type="button" id="ivb-execucao-preparar" class="btn btn-primary" disabled><?= $integrarDiretoIvb ? 'Integrar vendas' : 'Preparar lote' ?></button>
         <button type="button" id="ivb-execucao-validar" class="btn btn-outline-primary" disabled>Validar substituições</button>
         <button type="button" id="ivb-execucao-confirmar" class="btn btn-outline-primary" disabled>Confirmar vendas aptas</button>
         <button type="button" id="ivb-execucao-repetir" class="btn btn-outline-secondary" hidden>Reenviar pedido</button>
@@ -49,4 +53,4 @@
         </form>
     </dialog>
 </section>
-<script src="ivb_execucao_painel.js?v=3" defer></script>
+<script src="ivb_execucao_painel.js?v=4" defer></script>

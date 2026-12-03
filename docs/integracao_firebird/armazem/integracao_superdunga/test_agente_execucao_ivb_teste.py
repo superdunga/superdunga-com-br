@@ -14,6 +14,7 @@ import time
 import unittest
 from contextlib import closing
 from datetime import date, datetime
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -25,6 +26,11 @@ from agente_execucao_ivb_teste import BASE, executar, processar, transporte
 import conector_prontidao_ivb as conector
 from homologar_vendas_ivb import criar_auxiliar_teste
 from mapear_campos_ivb import mapear
+from executar_vendas_producao_ivb import integrar_vendas
+from gravar_cadastros_producao_ivb import identidade
+from gravar_documentos_producao_ivb import contratos_documentos, permissoes_documentos, role_documentos
+from planejar_vendas_producao_ivb import ROLE_LEITURA_VENDAS, permissoes_leitura_vendas, planejar_vendas
+from servico_vendas_ivb import conferir_bancos
 import test_carga_ivb_esquema_armazem as fixtures
 
 
@@ -45,7 +51,10 @@ if ($rota === '/agente') {
     require $base . '/ivb_cadastros_agente.php';
 } elseif ($rota === '/operador') {
     require $base . '/ivb_execucao_operador.php';
-    ivbExecucaoOperador((int)($_SERVER['HTTP_X_EMPRESA'] ?? 1), $_SERVER['HTTP_X_PERFIL'] ?? 'MASTER',
+    $empresa = (int)($_SERVER['HTTP_X_EMPRESA'] ?? 1);
+    $perfil = $_SERVER['HTTP_X_PERFIL'] ?? 'MASTER';
+    $secoes = $empresa === 1 && in_array($perfil, ['MASTER', 'OPERADOR'], true) ? ['vendas' => 'Vendas'] : [];
+    ivbExecucaoOperador($empresa, $secoes,
         (int)($_SERVER['HTTP_X_USUARIO'] ?? 7), 'csrf-da-sessao-de-teste');
 } else {
     http_response_code(404);
@@ -60,6 +69,147 @@ def porta():
 
 
 class AgenteExecucaoIvbTest(unittest.TestCase):
+    @unittest.skipUnless(fixtures.DLL and fixtures.MODELO and fixtures.JAR,
+                         'Requer Firebird local e JAR.')
+    def test_integrar_aptas_e_revisar_somente_divergentes_em_copias(self):
+        fixtures.CargaIvbEsquemaArmazemTest.setUpClass()
+        fixture = fixtures.CargaIvbEsquemaArmazemTest()
+        with criar_auxiliar_teste(fixture.modelo) as auxiliar:
+            fixture.semear_venda_do_fluxo(auxiliar, '1' * 44)
+            fixture.semear_auxiliar(auxiliar.parent, [
+                ("INSERT INTO EST004 (EMPRESA, CODPRODUTO, DESCPRODUTO) VALUES (1, '000989', 'SUBSTITUTO')", ()),
+                ("""INSERT INTO EST005 (EMPRESA, COMPRACONTADOR, TIPONOTA, TIPONF, CLASSIFICACAO,
+                    NUMDOC, BAIXAESTOQUE, CANCELADO, DTCOMPRA)
+                    VALUES (1, 77, 'RV', 'EN', '1', 'ESTOQUE', 'S', 'N', ?)""", (datetime(2026, 11, 29),)),
+                *[("""INSERT INTO EST006 (EMPRESA, ITEMCOMPRACONTADOR, COMPRACONTA, PRODUTO, QTDE, MOVESTOQUE, CANCELADO)
+                    VALUES (1, ?, 77, ?, ?, 'S', 'N')""", (i, p, q))
+                  for i, p, q in ((1, fixtures.PRODUTO, 1), (2, '000989', 3))],
+            ], nome=auxiliar.name)
+            fixture.semear_auxiliar(auxiliar.parent, [
+                *[("""INSERT INTO EST007 (EMPRESA, VENDACONTADOR, TIPOVENDA, FINANCGERADO, CMCONTADOR,
+                    REGIMPORT, CANCELADO, DTVENDA, MOVIMENTAESTOQUE)
+                    VALUES (1, ?, 'VE', 'S', ?, 'N', 'N', ?, 'S')""", (i, cm, datetime(2026, 11, 30, 13)))
+                  for i, cm in ((201, 2), (202, 9))],
+                *[("""INSERT INTO EST008 (EMPRESA, ITEMVENDACONTADOR, VENDACONTA, QTDE, PRODUTO,
+                    TIPOVENDA, MOVESTOQUE, CANCELADO) VALUES (1, ?, 1, 2, ?, 'V', 'S', 'N')""", (i, p))
+                  for i, p in ((201, fixtures.PRODUTO), (202, '000989'))],
+            ], nome='principal_teste.fdb')
+            mapas = (None, fixture.mapa_vendas)
+            cfg = {'DataInicialVendas': '2026-11-30', 'TiposReceb': '2'}
+            principal = auxiliar.with_name('principal_teste.fdb')
+            def conectar(caminho, leitura=False):
+                return fixture.fdb.connect(dsn=str(caminho), charset='UTF8',
+                                           user='SD_TESTE_VENDAS' if leitura else 'SYSDBA',
+                                           role=ROLE_LEITURA_VENDAS if leitura else None)
+
+            for lado, caminho in (('principal', principal), ('auxiliar', auxiliar)):
+                with closing(conectar(caminho)) as con:
+                    cur = con.cursor()
+                    for sql in permissoes_leitura_vendas(lado, fixture.mapa_vendas):
+                        cur.execute(sql)
+                    cur.execute(f'GRANT {ROLE_LEITURA_VENDAS} TO USER SD_TESTE_VENDAS')
+                    con.commit()
+                with closing(conectar(caminho, True)) as con:
+                    for sql in ('SELECT EMPRESA FROM EST007', 'DELETE FROM SD_IVB_VR_E1_EST007'):
+                        with self.assertRaises(fixture.fdb.DatabaseError):
+                            con.cursor().execute(sql)
+                        con.rollback()
+                    self.assertEqual((0,), con.cursor().execute(
+                        'SELECT COUNT(*) FROM SD_IVB_VR_E1_EST007 WHERE EMPRESA=2').fetchone())
+
+            with closing(conectar(principal, True)) as origem, closing(conectar(auxiliar, True)) as destino:
+                for con in (origem, destino):
+                    con.begin(tpb=fixture.fdb.ISOLATION_LEVEL_READ_COMMITED_RO)
+                plano = planejar_vendas(origem.cursor(), destino.cursor(), fixture.mapa_vendas,
+                                        contratos_documentos(fixture.mapa, fixture.mapa_vendas),
+                                        date(2026, 11, 30), config=cfg)
+                self.assertEqual([200], [doc['origem'] for doc in plano['documentos']])
+                self.assertEqual([(201, 'saldo_insuficiente')],
+                                 [(p['origem'], p['motivo']) for p in plano['pendentes']])
+                self.assertEqual('000989', plano['pendentes'][0]['sugestao']['codigo'])
+            self.assertEqual(fixture.estado(auxiliar.parent, 'auxiliar_teste', ['SELECT COUNT(*) FROM EST007']), [0])
+
+            def rodar(tipo, **dados):
+                return executar(fixture.fdb, auxiliar, mapas, cfg, {'tipo': tipo, **dados})
+
+            conexoes = {}
+            contratos = contratos_documentos(fixture.mapa, fixture.mapa_vendas)
+            for lado, caminho in (('principal', principal), ('auxiliar', auxiliar)):
+                with closing(conectar(caminho)) as con:
+                    cur = con.cursor()
+                    for sql in permissoes_documentos(lado, {k: v for k, v in contratos.items()
+                                                            if k in ('EST007', 'EST008')}):
+                        cur.execute(sql)
+                    cur.execute(f'GRANT {role_documentos(lado, 1)} TO USER SD_TESTE_VENDAS_RW')
+                    con.commit()
+                    id_banco = identidade(cur, lado, str(caminho))
+                conexoes[lado] = {
+                    'caminho': str(caminho), 'identidade': id_banco, 'usuario_leitura': 'SD_TESTE_VENDAS',
+                    'usuario_escrita': 'SD_TESTE_VENDAS_RW', 'leitura': lambda p=caminho: conectar(p, True),
+                    'escrita': lambda p=caminho, l=lado: fixture.fdb.connect(
+                        dsn=str(p), charset='UTF8', user='SD_TESTE_VENDAS_RW', role=role_documentos(l, 1)),
+                }
+            self.assertEqual({'principal', 'auxiliar'}, set(conferir_bancos(fixture.fdb, conexoes)))
+            self.assertEqual(fixture.estado(auxiliar.parent, 'auxiliar_teste', ['SELECT COUNT(*) FROM EST007']), [0])
+            lote = integrar_vendas(auxiliar.with_name('vendas.sqlite'), 'a' * 32, date(2026, 11, 30),
+                                   config=cfg, mapa=fixture.mapa, mapa_vendas=fixture.mapa_vendas, conexoes=conexoes)
+            self.assertEqual(lote['integradas'], 1)
+            self.assertEqual([v['origem'] for v in lote['pendencias']], [201])
+            self.assertEqual(fixture.estado(auxiliar.parent, 'auxiliar_teste', [
+                'SELECT COUNT(*) FROM EST007', 'SELECT COUNT(*) FROM EST005', 'SELECT COUNT(*) FROM CR001',
+            ]), [1, 1, 0])
+            repetido = rodar('integrar', fim='2026-11-30')
+            self.assertEqual(repetido['totais']['integradas'], 0)
+            revisao = rodar('validar', lote_id=repetido['lote_id'], relatorio_gerado_em=repetido['relatorio_gerado_em'],
+                            trocas=[{'venda': 201, 'produto': fixtures.PRODUTO, 'substituto': '000989'}])
+            concluido = rodar('confirmar', lote_id=revisao['lote_id'], relatorio_gerado_em=revisao['relatorio_gerado_em'])
+            self.assertEqual(concluido['totais']['integradas'], 1)
+            self.assertEqual(fixture.estado(auxiliar.parent, 'auxiliar_teste', [
+                'SELECT COUNT(*) FROM EST007', "SELECT COUNT(*) FROM EST008 WHERE PRODUTO='000989'",
+            ]), [2, 1])
+
+            fixture.semear_auxiliar(auxiliar.parent, [
+                ("UPDATE EST004 SET PESADO='S', UNIDADE='KG' WHERE CODPRODUTO=?", (fixtures.PRODUTO,)),
+                ("UPDATE EST004 SET PESADO='N', UNIDADE='UN' WHERE CODPRODUTO='000989'", ()),
+            ], nome=auxiliar.name)
+            fixture.semear_auxiliar(auxiliar.parent, [
+                ("""INSERT INTO EST007 (EMPRESA, VENDACONTADOR, TIPOVENDA, FINANCGERADO, CMCONTADOR,
+                    REGIMPORT, CANCELADO, DTVENDA, MOVIMENTAESTOQUE, TOTPRODVENDA)
+                    VALUES (1, 203, 'VE', 'S', 2, 'N', 'N', ?, 'S', 10)""", (datetime(2026, 11, 30, 14),)),
+                ("""INSERT INTO EST008 (EMPRESA, ITEMVENDACONTADOR, VENDACONTA, QTDE, PRODUTO,
+                    TIPOVENDA, MOVESTOQUE, CANCELADO, VALOR, TOTPROD)
+                    VALUES (1, 203, 1, 0.5, ?, 'V', 'S', 'N', 20, 10)""", (fixtures.PRODUTO,)),
+            ], nome='principal_teste.fdb')
+
+            def integrar_novo(lote, escolhas=None):
+                return integrar_vendas(auxiliar.with_name('vendas.sqlite'), lote * 32, date(2026, 11, 30),
+                    config=cfg, mapa=fixture.mapa, mapa_vendas=fixture.mapa_vendas, conexoes=conexoes, escolhas=escolhas)
+
+            fracionada = integrar_novo('b')
+            self.assertEqual(fracionada['integradas'], 0)
+            self.assertEqual([item['item'] for item in fracionada['pendencias'][0]['itens_ajustaveis']], [1])
+            self.assertEqual(fracionada['pendencias'][0]['sugestao']['situacao'], 'sem_candidato')
+            sem_quantidade = integrar_novo('c', {203: {fixtures.PRODUTO: {'codigo': '000989'}}})
+            self.assertEqual(sem_quantidade['integradas'], 0)
+            self.assertEqual(sem_quantidade['pendencias'][0]['motivo'], 'unidade_incompativel')
+            fixture.semear_auxiliar(auxiliar.parent, [("UPDATE EST004 SET PESADO='S', UNIDADE='KG' WHERE CODPRODUTO='000989'", ())], nome=auxiliar.name)
+            com_pesavel = integrar_novo('e', {203: {fixtures.PRODUTO: {'codigo': '000989', 'quantidades_auxiliares': {'1': '1'}}}})
+            self.assertEqual(com_pesavel['integradas'], 0)
+            self.assertEqual(com_pesavel['pendencias'][0]['sugestao']['codigo'], '000989')
+            self.assertNotIn('itens_ajustaveis', com_pesavel['pendencias'][0])
+            fixture.semear_auxiliar(auxiliar.parent, [("UPDATE EST004 SET PESADO='N', UNIDADE='UN' WHERE CODPRODUTO='000989'", ())], nome=auxiliar.name)
+            ajustada = integrar_novo('d', {203: {fixtures.PRODUTO: {'codigo': '000989', 'quantidades_auxiliares': {'1': '1'}}}})
+            self.assertEqual(ajustada['integradas'], 1)
+            with closing(conectar(auxiliar)) as con:
+                cur = con.cursor()
+                self.assertEqual(cur.execute("""SELECT I.QTDE, I.VALOR, I.TOTPROD, V.TOTPRODVENDA
+                    FROM EST007 V JOIN EST008 I ON I.EMPRESA=V.EMPRESA AND I.ITEMVENDACONTADOR=V.VENDACONTADOR
+                    WHERE V.DOCORIGEMGERADO=203""").fetchone(), (1, 10, 10, 10))
+                self.assertEqual(cur.execute("SELECT SD_IVB_SALDO_E1('000989') FROM RDB$DATABASE").fetchone(), (0,))
+            with closing(conectar(principal)) as con:
+                self.assertEqual(con.cursor().execute('SELECT QTDE, VALOR, TOTPROD FROM EST008 WHERE ITEMVENDACONTADOR=203')
+                                 .fetchone(), (Decimal('0.5'), 20, 10))
+
     def test_falha_inconclusiva_e_reenvio_nao_executam_de_novo(self):
         with tempfile.TemporaryDirectory() as tmp:
             caixa = Path(tmp) / 'saida.json'
@@ -282,6 +432,7 @@ class AgenteExecucaoIvbTest(unittest.TestCase):
         self.assertEqual(req('/operador', comando)[0], 403)
         self.assertEqual(req('/operador', comando, **csrf, **{'X-Empresa': '4'})[0], 403)
         self.assertEqual(req('/operador', comando, **csrf, **{'X-Perfil': 'CONSULTA'})[0], 403)
+        self.assertEqual(req('/operador', {**comando, 'tipo': 'integrar'}, **csrf)[0], 409)
         self.assertEqual(req('/operador', {**comando, 'dsn': 'invalido'}, **csrf)[0], 400)
         self.assertEqual(req('/operador', comando, **csrf, **{'X-Perfil': 'OPERADOR'})[0], 202)
         self.assertEqual(req('/operador', comando, **csrf)[0], 202)

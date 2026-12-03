@@ -46,13 +46,20 @@ def ler_itens_lote(lote, tpb):
     return resultado
 
 
-def sugerir(cursor, codigo, quantidade):
-    cursor.execute('SELECT GRUPO, COALESCE(PVENDA1, 0) FROM EST004 WHERE EMPRESA = ? AND CODPRODUTO = ?',
+def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=False):
+    tabela = 'SD_IVB_VR_E1_EST004' if leitura_producao else 'EST004'
+    saldo = 'E.SALDO' if leitura_producao else ESTOQUE
+    cursor.execute(f'SELECT GRUPO, COALESCE(PVENDA1, 0), UNIDADE FROM {tabela} WHERE EMPRESA = ? AND CODPRODUTO = ?',
                    (EMPRESA_FIREBIRD, codigo))
     original = cursor.fetchone()
     if original is None:
         return {'situacao': 'original_ausente'}
-    grupo, preco = original
+    grupo, preco, unidade = original
+    unidade = (unidade or '').strip().upper()
+    if fracionado and not unidade:
+        return {'situacao': 'unidade_indisponivel'}
+    compatibilidade = " AND E.PESADO = 'S' AND UPPER(TRIM(E.UNIDADE)) = ?" if fracionado else ''
+    args_medida = (unidade,) if fracionado else ()
     preco = Decimal(str(preco))
     inferior, superior = preco * Decimal('0.80'), preco * Decimal('1.10')
     faixa = ' AND E.PVENDA1 > ? AND E.PVENDA1 < ?'
@@ -63,11 +70,11 @@ def sugerir(cursor, codigo, quantidade):
                    ('qualquer_grupo_com_saldo', '', ())))
     for criterio, filtro, argumentos in etapas:
         cursor.execute(f'''
-            SELECT FIRST 1 E.CODPRODUTO, E.DESCPRODUTO, {ESTOQUE} AS SALDO
-            FROM EST004 E
-            WHERE E.EMPRESA = ? AND E.CODPRODUTO <> ?{filtro} AND {ESTOQUE} >= ?
+            SELECT FIRST 1 E.CODPRODUTO, E.DESCPRODUTO, {saldo} AS SALDO
+            FROM {tabela} E
+            WHERE E.EMPRESA = ? AND E.CODPRODUTO <> ?{filtro}{compatibilidade} AND {saldo} >= ?
             ORDER BY 3 DESC
-        ''', (EMPRESA_FIREBIRD, codigo, *argumentos, quantidade))
+        ''', (EMPRESA_FIREBIRD, codigo, *argumentos, *args_medida, quantidade))
         candidato = cursor.fetchone()
         if candidato:
             return {'situacao': 'encontrado', 'criterio': criterio, 'codigo': candidato[0].strip(),

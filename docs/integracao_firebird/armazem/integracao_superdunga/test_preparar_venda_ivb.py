@@ -1,4 +1,5 @@
 import os
+from decimal import Decimal
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
@@ -51,6 +52,27 @@ class PrepararVendaIvbTest(unittest.TestCase):
         plano = preparar_venda(self.mapa, self.venda, self.itens, 700, {}, self.cliente,
                               parametros={'ClientePadrao': '8'})
         self.assertEqual(plano['cabecalho']['campos']['CLIENTE'], 7)
+
+    def test_ajuste_manual_preserva_valores_originais(self):
+        self.itens[0].update(QTDE='0.50', VALOR='20.00', TOTPROD='9.50', VALORDESC='0.50')
+        self.venda['TOTPRODVENDA'] = '9.50'
+        troca = {'codigo': '000002', 'descricao_original_auxiliar': 'ORIGINAL', 'quantidades_auxiliares': {'1': '1'}}
+        plano = preparar_venda(self.mapa, self.venda, self.itens, 700, {'000001': troca}, self.cliente)
+        ativo, cancelado = (r['campos'] for r in plano['itens'])
+        self.assertEqual((ativo['QTDE'], ativo['VALOR'], ativo['TOTPROD'], ativo['VALORDESC']),
+                         (Decimal('1'), Decimal('10.00'), '9.50', '0.50'))
+        self.assertEqual((self.itens[0]['QTDE'], cancelado['QTDE'], plano['cabecalho']['campos']['TOTPRODVENDA']),
+                         ('0.50', '0.25', '9.50'))
+        with self.assertRaisesRegex(ValueError, 'inteira positiva'):
+            preparar_venda(self.mapa, self.venda, self.itens, 700,
+                           {'000001': {**troca, 'quantidades_auxiliares': {'1': '0.5'}}}, self.cliente)
+        self.itens[1].update(CANCELADO='N', VALOR='20.00', TOTPROD='5.00')
+        with self.assertRaisesRegex(ValueError, 'cada item fracionado'):
+            preparar_venda(self.mapa, self.venda, self.itens, 700, {'000001': troca}, self.cliente)
+        troca['quantidades_auxiliares']['2'] = '2'
+        plano = preparar_venda(self.mapa, self.venda, self.itens, 700, {'000001': troca}, self.cliente)
+        campos = plano['itens'][1]['campos']
+        self.assertEqual((campos['QTDE'], campos['VALOR'], campos['TOTPROD']), (2, Decimal('2.5'), '5.00'))
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-"""Materialize approved IVB entrance plans without allocating database numbers."""
+"""Materialize IVB documents without allocating database numbers."""
 
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -72,9 +72,33 @@ def preparar_entradas(plano, contratos, stamps, *, empresa=1, empresa_origem=1, 
             'hash_documentos': assinatura(integraveis), 'pendentes': pendentes}
 
 
+def preparar_vendas_aptas(vendas, contratos, stamps, *, empresa=1, empresa_destino=1):
+    empresa, empresa_destino = map(codigo_empresa, (empresa, empresa_destino))
+    documentos, pendentes, chaves = [], [], set()
+    for venda in vendas:
+        origem = venda['venda_origem']
+        if origem in chaves:
+            raise ValueError('Venda duplicada no lote.')
+        chaves.add(origem)
+        if venda['situacao'] != 'apta':
+            pendentes.append({'origem': origem, 'motivo': venda.get('motivo', venda['situacao'])})
+            continue
+        stamp = stamps.get(origem)
+        if not isinstance(stamp, datetime) or stamp.tzinfo is not None:
+            raise ValueError(f'EST007/{origem}: REGSTAMP ausente ou invalido.')
+        registros = [{'tabela': r['tabela'], 'campos': {c: empacotar(v) for c, v in r['campos'].items()}}
+                     for r in (venda['cabecalho'], *venda['itens'])]
+        doc = {'origem': origem, 'regstamp_origem': stamp.isoformat(sep=' '), 'registros': registros}
+        validar_documento('vendas_aptas', contratos, doc, empresa_destino)
+        documentos.append(doc)
+    return {'empresa': empresa, 'automatico': False, 'fase': 'vendas_aptas', 'documentos': documentos,
+            'hash_documentos': assinatura(documentos), 'pendentes': pendentes}
+
+
 def dados_para_agente(plano, *, empresa=1):
     documentos = plano['documentos']
-    if (plano['empresa'] != codigo_empresa(empresa) or plano['automatico'] is not False or plano['fase'] != 'compras_cte'
+    if (plano['empresa'] != codigo_empresa(empresa) or plano['automatico'] is not False
+            or plano['fase'] not in ('compras_cte', 'vendas_aptas')
             or plano['hash_documentos'] != assinatura(documentos)):
         raise ValueError('Plano adulterado ou fora do escopo.')
     return serializar(documentos).encode()

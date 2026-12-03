@@ -23,7 +23,7 @@ from gravar_documentos_producao_ivb import (
 from homologar_cadastros_ivb import criar_copias
 from mapear_vendas_ivb import mapear_vendas
 from plano_cadastros_manual_ivb import preparar
-from plano_documentos_manual_ivb import dados_para_agente, preparar_entradas
+from plano_documentos_manual_ivb import dados_para_agente, preparar_entradas, preparar_vendas_aptas
 import test_carga_ivb_esquema_armazem as fixture
 from test_agente_producao_ivb import ENDPOINT, PHP, OPENSSL, canal
 
@@ -153,8 +153,16 @@ class DocumentosProducaoTest(unittest.TestCase):
             with closing(conectar('principal')) as con:
                 cadastro = preparar(con, base.mapa, {'ImportProduto': 'S'})['operacoes']
             self.assertEqual([produto], [op['chave']['CODPRODUTO'].strip() for op in cadastro])
+            venda = vendas[0]
+            plano_vendas = preparar_vendas_aptas([
+                {'venda_origem': 103, 'situacao': 'apta', 'cabecalho': venda['registros'][0],
+                 'itens': venda['registros'][1:]},
+                {'venda_origem': 104, 'situacao': 'pendente_revisao', 'motivo': 'saldo_insuficiente'},
+            ], contratos, {103: datetime.fromisoformat(venda['regstamp_origem'])})
+            self.assertEqual([{'origem': 104, 'motivo': 'saldo_insuficiente'}], plano_vendas['pendentes'])
+            self.assertEqual(vendas, json.loads(dados_para_agente(plano_vendas)))
             fases = {'cadastros': serializar(cadastro).encode(), 'compras_cte': serializar(compras).encode(),
-                     'vendas_aptas': serializar(vendas).encode()}
+                     'vendas_aptas': dados_para_agente(plano_vendas)}
             aprovacao = {'operador': 7, 'expira_em': int(time.time()) + 120, 'etapas': {
                 fase: {'empresa': 1, 'automatico': False, 'lote': '7' * 32, 'fase': fase,
                        'tentativa': secrets.token_hex(16), 'plano': hashlib.sha256(plano).hexdigest()}

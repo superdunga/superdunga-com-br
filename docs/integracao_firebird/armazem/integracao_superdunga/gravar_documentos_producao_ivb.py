@@ -283,8 +283,25 @@ def inserir_documento(cursor, fase, contratos, documento, *, empresa=1, destino=
         cursor.execute(f'INSERT INTO {acesso("auxiliar", tabela, empresa)} ({nomes}) VALUES ({binds}) RETURNING EMPRESA', valores)
         if cursor.fetchall() != [(destino,)]:
             raise RuntimeError('Inclusao da linha nao confirmada.')
+    if cab == 'EST007':
+        for registro in registros:
+            verificar_valores_venda(cursor, registro['tabela'], registro['campos'], empresa, destino)
     if any(_saldo(cursor, p, empresa) != saldo[p] - baixa[p] for p in saldo):
         raise RuntimeError('A baixa de estoque nao corresponde aos itens da venda.')
+
+
+def verificar_valores_venda(cursor, tabela, campos, empresa, destino):
+    nomes, chaves = (('TOTPRODVENDA', 'TOTPRODBRUTO', 'TOTNFPED'), ('VENDACONTADOR',)) if tabela == 'EST007' else (
+        ('QTDE', 'VALOR', 'TOTPROD'), ('ITEMVENDACONTADOR', 'VENDACONTA'))
+    nomes = [nome for nome in nomes if campos.get(nome) is not None]
+    if not nomes:
+        return
+    filtro = ' AND '.join(f'{chave} = ?' for chave in chaves)
+    linha = cursor.execute(f'SELECT {", ".join(nomes)} FROM {acesso("auxiliar", tabela, empresa)} '
+                           f'WHERE EMPRESA = ? AND {filtro}', (destino, *(campos[c] for c in chaves))).fetchone()
+    esperado = tuple(Decimal(str(parametro_documento(campos[n]))) for n in nomes)
+    if linha != esperado:
+        raise RuntimeError('Quantidade ou valor da venda divergiu apos a gravacao no auxiliar.')
 
 
 def marcar_documento(cursor, fase, contratos, documento, *, empresa=1, origem=1, destino=1):

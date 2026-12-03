@@ -47,8 +47,9 @@ def cms_validos(config):
     return tuple(map(int, config['TiposReceb'].split(','))) if config['FiltroReceb'] == 'S' else ()
 
 
-def consulta_vendas(janela, config, *, somente_prontidao_empresa_1=False):
-    tabela = 'SD_IVB_E1_EST007' if somente_prontidao_empresa_1 else 'EST007'
+def consulta_vendas(janela, config, *, somente_prontidao_empresa_1=False, leitura_producao=False):
+    tabela = ('SD_IVB_VR_E1_EST007' if leitura_producao else
+              'SD_IVB_E1_EST007' if somente_prontidao_empresa_1 else 'EST007')
     condicoes = ["TIPOVENDA = ?"]
     params = [*janela, config['TipoVenda']]
     cms = cms_validos(config)

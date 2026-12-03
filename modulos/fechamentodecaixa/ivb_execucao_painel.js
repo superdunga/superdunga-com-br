@@ -124,7 +124,9 @@
             ['Cadastros gravados', 'cadastros'], ['Compras gravadas', 'compras'], ['CT-e gravados', 'conhecimentos_transporte'],
         ].filter(([, t]) => resultado?.totais_entradas?.[t]).map(([texto, t]) =>
             `${texto}: ${resultado.totais_entradas[t].gravados}`);
-        grupos.push(`Aptas: ${total('apta')}`, `Pendentes: ${total('pendente_revisao')}`, `Integradas: ${total('integrada')}`);
+        grupos.push(`Aptas: ${total('apta')}`, `Pendentes: ${total('pendente_revisao')}`,
+            `Integradas: ${resultado?.totais?.integradas ?? total('integrada')}`);
+        if (resultado?.totais?.outras_pendencias) grupos.push(`Outras pendências: ${resultado.totais.outras_pendencias}`);
         campo('resumo').textContent = grupos.join(' · ');
         for (const v of vendas) {
             const linha = linhas.insertRow();
@@ -204,13 +206,16 @@
     }
 
     function abrir(tipo) {
-        const cadastro = tipo === 'preparar';
-        if (cadastro && !data.reportValidity()) return;
+        const porPeriodo = tipo === 'integrar' || tipo === 'preparar';
+        if (porPeriodo && !data.reportValidity()) return;
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
-        const pedido = cadastro ? {id, tipo, fim: data.value} : {id, tipo, preparacao: estado.id};
-        campo('dialogo-titulo').textContent = cadastro ? 'Preparar lote nas cópias' : 'Confirmar vendas nas cópias';
-        campo('dialogo-texto').textContent = cadastro
+        const pedido = porPeriodo ? {id, tipo, fim: data.value} : {id, tipo, preparacao: estado.id};
+        campo('dialogo-titulo').textContent = tipo === 'preparar' ? 'Preparar lote nas cópias'
+            : tipo === 'integrar' ? 'Integrar vendas nas cópias' : 'Confirmar vendas nas cópias';
+        campo('dialogo-texto').textContent = tipo === 'preparar'
             ? 'Cadastros e entradas serão processados nas cópias. Nenhuma venda será gravada nesta etapa.'
+            : tipo === 'integrar'
+            ? 'As vendas aptas serão gravadas nas cópias. Produtos divergentes ficarão para revisão.'
             : `Confirmar ${estado.resultado.vendas.filter((v) => v.situacao === 'apta').length} venda(s) apta(s). As pendências continuarão fora do lote.`;
         dialogo.returnValue = '';
         dialogo.addEventListener('close', () => {
@@ -219,7 +224,7 @@
         dialogo.showModal();
     }
 
-    preparar.addEventListener('click', () => abrir('preparar'));
+    preparar.addEventListener('click', () => abrir(painel.dataset.acaoPeriodo === 'integrar' ? 'integrar' : 'preparar'));
     validar.addEventListener('click', () => {
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
         atualizarEstado({id, tipo: 'validar', preparacao: estado.id, trocas: [...escolhas.values()]});

@@ -16,14 +16,34 @@ function ivbVendasFila(callable $operacao, int $empresa): array
     return ivbProducaoCanalTransacao($operacao, $empresa, true);
 }
 
-function ivbVendasPedir(array &$estado, int $usuario, string $id, string $fim, array $config, array $revisao = []): array
+function ivbVendasDataValida($data, DateTimeZone $fuso): bool
+{
+    if (!is_string($data) || !preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $data)) {
+        return false;
+    }
+    $convertida = DateTimeImmutable::createFromFormat('!Y-m-d', $data, $fuso);
+    return $convertida !== false && $convertida->format('Y-m-d') === $data;
+}
+
+function ivbVendasMotivoPermiteSubstituto($motivo): bool
+{
+    return in_array($motivo, ['saldo_insuficiente', 'saldo_indisponivel', 'produto_ausente', 'unidade_incompativel',
+        'substituto_ausente', 'ajuste_quantidade_invalido', 'ajuste_quantidade_indisponivel'], true);
+}
+
+function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio, string $fim, array $config, array $revisao = []): array
 {
     $fuso = new DateTimeZone('America/Sao_Paulo');
-    $data = DateTimeImmutable::createFromFormat('!Y-m-d', $fim, $fuso);
-    if ($usuario < 1 || !ivbProducaoCanalHex($id, 32) || !$data || $data->format('Y-m-d') !== $fim
-        || $data > new DateTimeImmutable('today', $fuso) || ($config['IntegraAuto'] ?? '') !== 'N') {
+    $minimo = $config['DataInicialVendas'] ?? null;
+    if ($usuario < 1 || !ivbProducaoCanalHex($id, 32) || !ivbVendasDataValida($minimo, $fuso)
+        || ($config['IntegraAuto'] ?? '') !== 'N') {
         return [422, ['erro' => 'Pedido ou configuração de vendas inválido.']];
     }
+    if (!ivbVendasDataValida($inicio, $fuso) || !ivbVendasDataValida($fim, $fuso)
+        || $inicio < $minimo || $fim < $inicio || $fim > (new DateTimeImmutable('today', $fuso))->format('Y-m-d')) {
+        return [422, ['erro' => 'Informe um intervalo válido, a partir da data inicial configurada e até hoje.']];
+    }
+    $config['DataInicialVendas'] = $inicio;
     if (isset($estado['pedidos'][$id])) {
         return [409, ['erro' => 'Identificador já utilizado.']];
     }
@@ -31,6 +51,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $fim, a
         return [409, ['erro' => 'Há um lote em andamento ou aguardando conferência.']];
     }
     $trocas = [];
+    $ajuste = null;
     if ($revisao) {
         $anterior = end($estado['pedidos']);
         if (!$anterior || $anterior['operador'] !== $usuario || $anterior['situacao'] !== 'concluido'
@@ -42,8 +63,27 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $fim, a
         foreach ($anterior['resultado']['pendencias'] ?? [] as $p) {
             if (is_int($p['origem'] ?? null) && (string)$p['origem'] === ($revisao['origem'] ?? null)
                 && isset($p['produto']) && $p['produto'] !== $revisao['substituto']
-                && in_array($p['motivo'] ?? null, ['saldo_insuficiente', 'saldo_indisponivel', 'produto_ausente'], true)) {
-                $trocas[] = ['origem' => $p['origem'], 'produto' => $p['produto'], 'codigo' => $revisao['substituto']];
+                && ivbVendasMotivoPermiteSubstituto($p['motivo'] ?? null)) {
+                $troca = ['origem' => $p['origem'], 'produto' => $p['produto'], 'codigo' => $revisao['substituto']];
+                $quantidades = $revisao['quantidades_auxiliares'] ?? [];
+                if (!is_array($quantidades) || count($quantidades) > 100) {
+                    return [422, ['erro' => 'Quantidades do auxiliar inválidas.']];
+                }
+                $quantidades = array_filter($quantidades, static function ($q) { return $q !== ''; });
+                if ($quantidades) {
+                    $originais = array_column($p['itens_ajustaveis'] ?? [], 'quantidade', 'item');
+                    if (array_diff_key($originais, $quantidades) || array_diff_key($quantidades, $originais)) {
+                        return [422, ['erro' => 'O ajuste só aceita as quantidades dos itens fracionados indicados.']];
+                    }
+                    foreach ($quantidades as $q) {
+                        if (!is_string($q) || !preg_match('/^[1-9][0-9]{0,8}$/D', $q)) {
+                            return [422, ['erro' => 'Informe uma quantidade inteira positiva para cada item.']];
+                        }
+                    }
+                    $troca['quantidades_auxiliares'] = $quantidades;
+                    $ajuste = $troca + ['quantidades_originais' => $originais];
+                }
+                $trocas[] = $troca;
                 break;
             }
         }
@@ -51,6 +91,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $fim, a
     }
     $estado['pedidos'][$id] = ['id' => $id, 'operador' => $usuario, 'fim' => $fim,
         'config' => $config, 'trocas' => $trocas, 'situacao' => 'pendente'];
+    if ($ajuste !== null) { $estado['pedidos'][$id]['ajuste_solicitado'] = $ajuste; }
     $estado['ativo'] = $id;
     return [202, ['id' => $id]];
 }

@@ -20,6 +20,10 @@ function ivbExecucaoOperador(int $empresa, array $secoes, int $usuario, string $
                 return;
             }
             $dados = ivbExecucaoLerCorpo();
+            if (($dados['tipo'] ?? null) === 'integrar' && !ivbExecucaoIntegrarDisponivel($empresa)) {
+                ivbPreviaResponder(409, ['erro' => 'Integracao direta indisponivel no agente de homologacao.']);
+                return;
+            }
             $r = $dados === null ? [400, ['erro' => 'Comando invalido.']]
                 : ivbExecucaoFila(static function (&$estado) use ($usuario, $dados): array {
                     return ivbExecucaoPedir($estado, $usuario, $dados);

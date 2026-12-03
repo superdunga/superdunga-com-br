@@ -93,17 +93,20 @@ if ($postIvb && isset($_POST['integrar_vendas_manual'])) {
         $grupos = ivbConfigDefinicao($empresaId)['ivb'];
         $padroes = ivbConfigPadroes($grupos);
         [$config, $erros] = ivbConfigValidar($grupos, array_replace($padroes, ivbConfigCarregar($pdo_master, $empresaId)));
+        $inicio = $_POST['inicio'] ?? ($config['DataInicialVendas'] ?? null);
         if ($erros || !ivbConfigConexoesConferem($empresaId, $config, $padroes)
-            || !is_string($_POST['integrar_vendas_manual']) || !is_string($_POST['fim'] ?? null)) {
+            || !is_string($_POST['integrar_vendas_manual']) || !is_string($inicio)
+            || !is_string($_POST['fim'] ?? null)) {
             throw new RuntimeException('Pedido ou configuração inválida.');
         }
         $parametros = array_intersect_key($config, array_flip(['TipoVenda', 'FiltroReceb', 'TiposReceb',
             'SometeFinanceiroGerado', 'DataInicialVendas', 'DadosClienteNFCE', 'ManterNome', 'VerificarEstoque',
             'SimplesNacional', 'ImportarVBStatusCancelado', 'IntegraAuto', 'EmpOrigem', 'EmpDestino']));
-        $resposta = ivbVendasFila(static function (&$estado) use ($usuarioIvb, $parametros): array {
+        $resposta = ivbVendasFila(static function (&$estado) use ($usuarioIvb, $parametros, $inicio): array {
             $revisao = isset($_POST['lote']) ? ['lote' => $_POST['lote'], 'origem' => $_POST['origem'] ?? null,
-                'substituto' => $_POST['substituto'] ?? null] : [];
-            return ivbVendasPedir($estado, $usuarioIvb, $_POST['integrar_vendas_manual'], $_POST['fim'], $parametros, $revisao);
+                'substituto' => $_POST['substituto'] ?? null, 'quantidades_auxiliares' => $_POST['quantidades_auxiliares'] ?? []] : [];
+            return ivbVendasPedir($estado, $usuarioIvb, $_POST['integrar_vendas_manual'], $inicio,
+                $_POST['fim'], $parametros, $revisao);
         }, $empresaId);
         $_SESSION['ivb_empresas'][$empresaId]['aviso_vendas'] = $resposta[0] === 202
             ? 'Integração de vendas solicitada.' : $resposta[1]['erro'];

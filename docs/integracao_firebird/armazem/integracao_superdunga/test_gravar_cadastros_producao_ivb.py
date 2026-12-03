@@ -1,6 +1,7 @@
 from contextlib import closing
 import hashlib
 import unittest
+from unittest.mock import MagicMock, patch
 
 from controle_producao_ivb import serializar
 from gravar_cadastros_producao_ivb import contratos, contratos_config, executor_cadastros, identidade, permissoes, role_cadastro, view
@@ -10,6 +11,21 @@ import test_carga_ivb_esquema_armazem as fixture
 
 
 class GravacaoRestritaTest(unittest.TestCase):
+    def test_nao_confirma_chave_ausente_apos_commit(self):
+        con = MagicMock()
+        cur = con.cursor.return_value
+        cur.execute.return_value.fetchone.return_value = ('SD_TESTE', role_cadastro('auxiliar', 1))
+        cur.fetchall.return_value = []
+        agente = executor_cadastros(lambda: con, 'auxiliar', usuario='SD_TESTE', caminho='copia',
+                                    identidade_esperada='id', contrato={'EST004': (('EMPRESA', 'CODPRODUTO'), ())})
+        with patch('gravar_cadastros_producao_ivb.identidade', return_value='id'), \
+             patch('gravar_cadastros_producao_ivb.aplicar', return_value='prova'):
+            with self.assertRaisesRegex(RuntimeError, 'apos commit'):
+                agente({'lado': 'auxiliar', 'fase': 'cadastros'},
+                       b'[{"tabela":"EST004","chave":{"EMPRESA":1,"CODPRODUTO":"005003"}}]')
+        con.commit.assert_called_once()
+        self.assertEqual(cur.execute.call_args.args[1], (1, '005003'))
+
     @unittest.skipUnless(fixture.DLL and fixture.MODELO and fixture.JAR,
                          'Requer Firebird local e modelo temporario de homologacao.')
     def test_contas_restritas_gravam_so_empresa_1_e_principal_so_marca(self):
@@ -93,6 +109,11 @@ class GravacaoRestritaTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 gravar('principal', desatualizado, prova_auxiliar=hash_antigo)
             prova = gravar('auxiliar', plano)
+            novo = {**plano, 'chave': {**plano['chave'], 'CODPRODUTO': '005003'}}
+            gravar('auxiliar', novo)
+            gravar('auxiliar', novo)
+            self.assertEqual([1], teste.estado(pasta, 'auxiliar', [
+                f"SELECT COUNT(*) FROM EST004 WHERE EMPRESA={codigo_destino} AND CODPRODUTO='005003'"]))
             self.assertEqual(prova, gravar('principal', plano, prova_auxiliar=prova))
             self.assertEqual(prova, gravar('auxiliar', plano))
             self.assertEqual(['PRINCIPAL', 'INTOCADO'], teste.estado(pasta, 'auxiliar', [

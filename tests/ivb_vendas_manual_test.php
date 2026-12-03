@@ -33,18 +33,49 @@ try {
     conferirVendasManual(true, ivbVendasAtivo(1));
     conferirVendasManual(null, ivbSecaoRequisitada(['cadastros' => 'Cadastros'], [], ['integrar_vendas_manual' => $codigo]));
     conferirVendasManual('vendas', ivbSecaoRequisitada(['vendas' => 'Vendas'], ['secao' => 'vendas'], ['integrar_vendas_manual' => $codigo]));
-    $fim = (new DateTimeImmutable('today', new DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
-    $pedir = static function (&$estado) use ($codigo, $fim) {
-        return ivbVendasPedir($estado, 7, $codigo, $fim, ['IntegraAuto' => 'N']);
+    $hoje = new DateTimeImmutable('today', new DateTimeZone('America/Sao_Paulo'));
+    $fim = $hoje->format('Y-m-d');
+    $inicio = $hoje->modify('-1 day')->format('Y-m-d');
+    $minimo = $hoje->modify('-2 days')->format('Y-m-d');
+    $config = ['IntegraAuto' => 'N', 'DataInicialVendas' => $minimo];
+    $estado = [];
+    foreach ([[$fim, $inicio], ['2026-02-30', $fim], [$hoje->modify('-3 days')->format('Y-m-d'), $fim],
+              [$inicio, $hoje->modify('+1 day')->format('Y-m-d')]] as [$i, $f]) {
+        conferirVendasManual(422, ivbVendasPedir($estado, 7, $codigo, $i, $f, $config)[0]);
+        conferirVendasManual([], $estado);
+    }
+    $diaUnico = [];
+    conferirVendasManual(202, ivbVendasPedir($diaUnico, 7, $codigo, $fim, $fim, $config)[0]);
+    $pedir = static function (&$estado) use ($codigo, $inicio, $fim, $config) {
+        return ivbVendasPedir($estado, 7, $codigo, $inicio, $fim, $config);
     };
     conferirVendasManual(202, ivbVendasFila($pedir, 1)[0]);
     conferirVendasManual(409, ivbVendasFila($pedir, 1)[0]);
-    conferirVendasManual($codigo, ivbVendasFila('ivbVendasRetirar', 1)[1]['pedido']['id']);
+    $pedido = ivbVendasFila('ivbVendasRetirar', 1)[1]['pedido'];
+    conferirVendasManual($codigo, $pedido['id']);
+    conferirVendasManual($inicio, $pedido['config']['DataInicialVendas']);
+    conferirVendasManual($fim, $pedido['fim']);
     conferirVendasManual(null, ivbVendasFila('ivbVendasRetirar', 1)[1]['pedido']);
-    $recibo = ['id' => $codigo, 'resultado' => ['situacao' => 'concluido', 'integradas' => 0, 'pendencias' => []]];
+    $recibo = ['id' => $codigo, 'resultado' => ['situacao' => 'concluido', 'integradas' => 0,
+        'pendencias' => [['origem' => 42, 'produto' => '000001', 'motivo' => 'saldo_insuficiente',
+            'itens_ajustaveis' => [['item' => 1, 'quantidade' => '0.5'], ['item' => 2, 'quantidade' => '0.25']]]]]];
     $concluir = static function (&$estado) use ($recibo) { return ivbVendasConcluir($estado, $recibo); };
     conferirVendasManual(200, ivbVendasFila($concluir, 1)[0]);
     conferirVendasManual(200, ivbVendasFila($concluir, 1)[0]);
+    $revisao = ['lote' => $codigo, 'origem' => '42', 'substituto' => '000002', 'quantidades_auxiliares' => [1 => '1', 2 => '2']];
+    $novo = str_repeat('b', 32);
+    conferirVendasManual(422, ivbVendasFila(static function (&$estado) use ($novo, $minimo, $fim, $config, $revisao) {
+        return ivbVendasPedir($estado, 7, $novo, $minimo, $fim, $config, $revisao);
+    }, 1)[0]);
+    foreach ([[1 => '1'], [1 => '0.5', 2 => '2'], [1 => '1', 2 => '2', 3 => '3']] as $qtd) {
+        conferirVendasManual(422, ivbVendasFila(static function (&$estado) use ($novo, $inicio, $fim, $config, $revisao, $qtd) {
+            return ivbVendasPedir($estado, 7, $novo, $inicio, $fim, $config, array_replace($revisao, ['quantidades_auxiliares' => $qtd]));
+        }, 1)[0]);
+    }
+    conferirVendasManual(202, ivbVendasFila(static function (&$estado) use ($novo, $inicio, $fim, $config, $revisao) {
+        return ivbVendasPedir($estado, 7, $novo, $inicio, $fim, $config, $revisao);
+    }, 1)[0]);
+    conferirVendasManual([1 => '1', 2 => '2'], ivbVendasFila('ivbVendasRetirar', 1)[1]['pedido']['trocas'][0]['quantidades_auxiliares']);
     unset($_SERVER['HTTPS']);
     conferirVendasManual(false, ivbVendasAtivo(1));
 } finally {

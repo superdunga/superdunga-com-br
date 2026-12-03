@@ -9,6 +9,11 @@ function ivbExecucaoDisponivel(int $empresa = 1): bool
         && in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true);
 }
 
+function ivbExecucaoIntegrarDisponivel(int $empresa): bool
+{
+    return ivbExecucaoDisponivel($empresa) && ivbEmpresaEnv($empresa, 'IVB_EXECUCAO_INTEGRAR_VENDAS') === 'S';
+}
+
 function ivbExecucaoId($valor): bool
 {
     return is_string($valor) && preg_match('/^[a-f0-9]{32}$/D', $valor) === 1;
@@ -83,8 +88,9 @@ function ivbExecucaoPedir(array &$estado, int $usuario, array $dados): array
 {
     $id = $dados['id'] ?? null;
     $tipo = $dados['tipo'] ?? null;
-    $parametro = $tipo === 'preparar' ? 'fim' : 'preparacao';
-    if ($usuario < 1 || !ivbExecucaoId($id) || !in_array($tipo, ['preparar', 'validar', 'confirmar'], true)
+    $porPeriodo = in_array($tipo, ['preparar', 'integrar'], true);
+    $parametro = $porPeriodo ? 'fim' : 'preparacao';
+    if ($usuario < 1 || !ivbExecucaoId($id) || !in_array($tipo, ['preparar', 'integrar', 'validar', 'confirmar'], true)
         || count($dados) !== ($tipo === 'validar' ? 4 : 3) || !is_string($dados[$parametro] ?? null)) {
         return [400, ['erro' => 'Comando invalido.']];
     }
@@ -104,7 +110,7 @@ function ivbExecucaoPedir(array &$estado, int $usuario, array $dados): array
     }
     $pedido = ['id' => $id, 'usuario' => $usuario, 'tipo' => $tipo, 'entrada' => $valor,
         'situacao' => 'pendente', 'criado_em' => gmdate(DATE_ATOM)];
-    if ($tipo === 'preparar') {
+    if ($porPeriodo) {
         $data = DateTimeImmutable::createFromFormat('!Y-m-d', $valor, new DateTimeZone('America/Sao_Paulo'));
         $hoje = new DateTimeImmutable('today', new DateTimeZone('America/Sao_Paulo'));
         if (!$data || $data->format('Y-m-d') !== $valor || $data > $hoje) {
@@ -223,6 +229,7 @@ function ivbExecucaoConcluir(array &$estado, array $dados): array
     }
     $situacoesPorTipo = [
         'preparar' => ['aguardando_confirmacao_das_vendas', 'sem_vendas_aptas', 'sem_vendas_pendentes', 'entradas_pendentes'],
+        'integrar' => ['aguardando_confirmacao_das_vendas', 'sem_vendas_aptas', 'sem_vendas_pendentes', 'concluido_em_homologacao'],
         'validar' => ['aguardando_confirmacao_das_vendas', 'sem_vendas_aptas', 'revisao_recusada'],
     ];
     $validas = $situacoesPorTipo[$p['tipo']] ?? ['concluido_em_homologacao'];

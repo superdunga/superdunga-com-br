@@ -13,9 +13,10 @@ from pathlib import Path
 
 from compilar_carga_ivb import comando_destino
 from consultar_estoque_ivb_auxiliar import SQL_ESTOQUE_IVB
+from consultar_substitutos_ivb import sugerir
 from montar_carga_ivb import igual
 from parametros_vendas_ivb import data_inicial_vendas, parametros_vendas
-from preparar_venda_ivb import preparar_venda
+from preparar_venda_ivb import ajustar_quantidades_produto, linhas_ativas, preparar_venda, tem_fracao
 
 
 class MarcacaoVendaPendente(RuntimeError):
@@ -49,30 +50,60 @@ def estoque(cursor, codigo):
     return Decimal(str(linha[1]))
 
 
-def identidade_itens(cursor, numero):
-    linhas = cursor.execute('''
+def tabela_leitura(tabela, leitura_producao):
+    return 'SD_IVB_VR_E1_' + tabela if leitura_producao else tabela
+
+
+def identidade_itens(cursor, numero, *, leitura_producao=False):
+    tabela = tabela_leitura('EST008', leitura_producao)
+    linhas = cursor.execute(f'''
         SELECT VENDACONTA, TRIM(PRODUTO), QTDE, TRIM(CANCELADO)
-        FROM EST008 WHERE EMPRESA = 1 AND ITEMVENDACONTADOR = ? ORDER BY VENDACONTA
+        FROM {tabela} WHERE EMPRESA = 1 AND ITEMVENDACONTADOR = ? ORDER BY VENDACONTA
     ''', (numero,)).fetchall()
     return {seq: (codigo, Decimal(str(qtde or 0)), cancelado) for seq, codigo, qtde, cancelado in linhas}
 
 
-def completar_substituicoes_auxiliar(cursor, entrada, config):
+def completar_substituicoes_auxiliar(cursor, entrada, config, *, leitura_producao=False):
+    tabela = tabela_leitura('EST004', leitura_producao)
     if config['VerificarEstoque'] == 'N' and entrada.get('substituicoes'):
         raise VendaParaRevisar('substituicao_desativada', 'Substituicao desativada com VerificarEstoque=N.')
     substituicoes = {}
     for original, troca in entrada.get('substituicoes', {}).items():
         dados = {'codigo': troca.get('codigo')}
+        if leitura_producao:
+            linhas = linhas_ativas(entrada['itens'], original)
+            if tem_fracao(linhas) or 'quantidades_auxiliares' in troca:
+                orig = cursor.execute(f'SELECT UNIDADE FROM {tabela} WHERE EMPRESA=1 AND CODPRODUTO=?', (original,)).fetchone()
+                alvo = cursor.execute(f'SELECT PESADO, UNIDADE FROM {tabela} WHERE EMPRESA=1 AND CODPRODUTO=?',
+                                      (dados['codigo'],)).fetchone()
+                if not alvo:
+                    raise VendaParaRevisar('substituto_ausente', 'Substituto nao encontrado.', produto=original)
+                unidade = (orig[0] or '').strip().upper() if orig else ''
+                if 'quantidades_auxiliares' in troca:
+                    necessaria = sum((Decimal(str(x['QTDE'])) for x in linhas), Decimal(0))
+                    if (not igual(alvo[0], 'N')
+                            or sugerir(cursor, original, necessaria, leitura_producao=True,
+                                       fracionado=True)['situacao'] != 'sem_candidato'):
+                        raise VendaParaRevisar('ajuste_quantidade_indisponivel',
+                                               'Ajuste manual nao permitido para este produto.', produto=original)
+                    try:
+                        ajustar_quantidades_produto(linhas, troca['quantidades_auxiliares'])
+                    except ValueError as erro:
+                        raise VendaParaRevisar('ajuste_quantidade_invalido', str(erro), produto=original) from erro
+                    dados['quantidades_auxiliares'] = troca['quantidades_auxiliares']
+                elif not (unidade and igual(alvo[0], 'S') and (alvo[1] or '').strip().upper() == unidade):
+                    raise VendaParaRevisar('unidade_incompativel', 'Item fracionado exige substituto pesavel compativel.',
+                                           produto=original)
         if config['ManterNome'] == 'S':
-            linha = cursor.execute('SELECT DESCPRODUTO FROM EST004 WHERE EMPRESA = 1 AND CODPRODUTO = ?',
+            linha = cursor.execute(f'SELECT DESCPRODUTO FROM {tabela} WHERE EMPRESA = 1 AND CODPRODUTO = ?',
                                    (original,)).fetchone()
             if linha is None or not (linha[0] or '').strip():
                 raise VendaParaRevisar('descricao_original_indisponivel',
                                        'Descricao do produto original nao encontrada no auxiliar.', produto=original)
             dados['descricao_original_auxiliar'] = linha[0].strip()
         if config['SimplesNacional'] == 'S':
-            linha = cursor.execute('''
-                SELECT CFOPDENTRO, CSOSNCF, TRIBUTACAO FROM EST004 WHERE EMPRESA = 1 AND CODPRODUTO = ?
+            linha = cursor.execute(f'''
+                SELECT CFOPDENTRO, CSOSNCF, TRIBUTACAO FROM {tabela} WHERE EMPRESA = 1 AND CODPRODUTO = ?
             ''', (dados['codigo'],)).fetchone()
             if linha is None:
                 raise VendaParaRevisar('produto_ausente', 'Produto substituto ausente no auxiliar.',
@@ -82,13 +113,15 @@ def completar_substituicoes_auxiliar(cursor, entrada, config):
     return {**entrada, 'substituicoes': substituicoes}
 
 
-def preparar_no_auxiliar(cursor, mapa, entrada, somente_confirmar, consumos_previstos=None, *, parametros=None):
+def preparar_no_auxiliar(cursor, mapa, entrada, somente_confirmar, consumos_previstos=None, *, parametros=None,
+                        numero_provisorio=None, leitura_producao=False):
     venda = entrada['venda']
     origem = venda['VENDACONTADOR']
     numdoc = f'I{origem}'
-    linhas = cursor.execute('''
+    tabela = tabela_leitura('EST007', leitura_producao)
+    linhas = cursor.execute(f'''
         SELECT VENDACONTADOR, TRIM(NUMDOC), DOCORIGEMGERADO, MODELO, TRIM(CLASSIFICACAO)
-        FROM EST007 WHERE EMPRESA = 1 AND TIPOGERADO = 'IMP' AND (NUMDOC = ? OR DOCORIGEMGERADO = ?)
+        FROM {tabela} WHERE EMPRESA = 1 AND TIPOGERADO = 'IMP' AND (NUMDOC = ? OR DOCORIGEMGERADO = ?)
     ''', (numdoc, origem)).fetchall()
     if linhas:
         if (len(linhas) != 1 or linhas[0][1:3] != (numdoc, origem)
@@ -98,14 +131,16 @@ def preparar_no_auxiliar(cursor, mapa, entrada, somente_confirmar, consumos_prev
     else:
         if somente_confirmar:
             raise VendaParaRevisar('origem_marcada_sem_destino', f'Venda {origem} marcada na origem, mas ausente no auxiliar.')
-        numero = cursor.execute('SELECT COALESCE(MAX(VENDACONTADOR), 0) FROM EST007 WHERE EMPRESA = 1').fetchone()[0] + 1
+        numero = numero_provisorio
+        if numero is None:
+            numero = cursor.execute('SELECT COALESCE(MAX(VENDACONTADOR), 0) FROM EST007 WHERE EMPRESA = 1').fetchone()[0] + 1
     plano = preparar_venda(mapa, venda, entrada['itens'], numero, entrada.get('substituicoes', {}),
                            entrada.get('cliente_origem'), parametros=parametros)
     esperado = {i['campos']['VENDACONTA']: (str(i['campos']['PRODUTO']).strip(),
                 Decimal(str(i['campos'].get('QTDE') or 0)), 'S' if igual(i['campos'].get('CANCELADO'), 'S') else 'N')
                 for i in plano['itens']}
     if linhas:
-        if identidade_itens(cursor, numero) != esperado:
+        if identidade_itens(cursor, numero, leitura_producao=leitura_producao) != esperado:
             raise VendaParaRevisar('itens_divergentes', f'Venda {origem} ja existe com itens diferentes no auxiliar.')
         return numero, None, esperado, {}, {}
     if parametros_vendas(parametros)['VerificarEstoque'] == 'N':
@@ -116,8 +151,10 @@ def preparar_no_auxiliar(cursor, mapa, entrada, somente_confirmar, consumos_prev
         if cancelado == 'N':
             quantidades[codigo] += quantidade
     saldos = {}
+    sql_saldo = ('SELECT DESCPRODUTO, SALDO FROM SD_IVB_VR_E1_EST004 WHERE EMPRESA = ? AND CODPRODUTO = ?'
+                 if leitura_producao else SQL_ESTOQUE_IVB)
     for codigo, quantidade in quantidades.items():
-        linha = cursor.execute(SQL_ESTOQUE_IVB, (1, codigo)).fetchone()
+        linha = cursor.execute(sql_saldo, (1, codigo)).fetchone()
         if linha is None or linha[1] is None:
             motivo = 'produto_ausente' if linha is None else 'saldo_indisponivel'
             raise VendaParaRevisar(motivo, f'Estoque nao confirmado para {codigo}.',
@@ -190,7 +227,7 @@ def executar_lote_teste(fdb, auxiliar, mapa, lote):
                 con.rollback()
 
 
-def ler_origem(cursor, mapa, numero, substituicoes, config):
+def ler_origem(cursor, mapa, numero, substituicoes, config, *, leitura_producao=False):
     if type(numero) is not int or numero <= 0:
         raise ValueError('Numero da venda de origem invalido.')
 
@@ -199,6 +236,7 @@ def ler_origem(cursor, mapa, numero, substituicoes, config):
                                        if r['tipo'] == 'leitura_jdbc'})
         if not all(re.fullmatch(r'[A-Z][A-Z0-9_]*', campo) for campo in colunas):
             raise ValueError('Campo de origem invalido.')
+        tabela = tabela_leitura(tabela, leitura_producao)
         sql = f"SELECT {', '.join(colunas)} FROM {tabela} WHERE EMPRESA = 1 AND {chave} = ? {ordem}"
         return [dict(zip(colunas, linha)) for linha in cursor.execute(sql, (numero,)).fetchall()]
 
@@ -221,8 +259,9 @@ def ler_origem(cursor, mapa, numero, substituicoes, config):
                      'ORDER BY VENDACONTA')
     cliente_origem = None
     if config['DadosClienteNFCE'] == 'S' and venda['CLIENTE'] not in (None, 0, '0', ''):
-        cadastro = cursor.execute('''
-            SELECT CLICONTADOR, TIPOCLIENTE, NOME, CPF, CGC FROM CR002 WHERE EMPRESA = 1 AND CLICONTADOR = ?
+        clientes = tabela_leitura('CR002', leitura_producao)
+        cadastro = cursor.execute(f'''
+            SELECT CLICONTADOR, TIPOCLIENTE, NOME, CPF, CGC FROM {clientes} WHERE EMPRESA = 1 AND CLICONTADOR = ?
         ''', (venda['CLIENTE'],)).fetchone()
         if cadastro is not None:
             cliente_origem = dict(zip(('CLICONTADOR', 'TIPOCLIENTE', 'NOME', 'CPF', 'CGC'), cadastro), EMPRESA=1)

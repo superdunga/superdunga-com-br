@@ -202,6 +202,17 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
                 prova = aplicar(cursor, lado, contrato, plano, prova_auxiliar=pedido.get('prova_auxiliar'),
                                 empresa=empresa, origem=origem, destino=destino)
                 con.commit()
+                if lado == 'auxiliar':
+                    # A new transaction must see every committed key before the origin can be marked.
+                    for op in plano:
+                        tabela = op['tabela']
+                        chaves = contrato[tabela][0]
+                        filtros = ' AND '.join(f'{c} = ?' for c in chaves)
+                        cursor.execute(f'SELECT EMPRESA FROM {view(lado, tabela, empresa)} WHERE {filtros}',
+                                       tuple(op['chave'][c] for c in chaves))
+                        if cursor.fetchall() != [(destino,)]:
+                            raise RuntimeError('Chave ausente ou duplicada no auxiliar apos commit.')
+                    con.rollback()
                 return prova
             except BaseException:
                 con.rollback()
