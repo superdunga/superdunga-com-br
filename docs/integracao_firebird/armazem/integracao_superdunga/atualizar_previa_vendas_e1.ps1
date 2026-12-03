@@ -9,9 +9,13 @@ $dados = Join-Path $env:ProgramData $nome
 $python = Join-Path $raiz 'runtime\python.exe'
 $exe = Join-Path $raiz 'ServicoVendasIVB.exe'
 $backup = Join-Path $raiz "backup-previa-$Versao"
-$esperados = @('agente_producao_ivb.py', 'executar_vendas_producao_ivb.py', 'planejar_vendas_producao_ivb.py')
+$esperados = @('agente_producao_ivb.py', 'consultar_substitutos_ivb.py', 'executar_vendas_producao_ivb.py',
+    'homologar_vendas_ivb.py', 'parametros_vendas_ivb.py', 'planejar_vendas_producao_ivb.py',
+    'plano_cadastros_manual_ivb.py', 'servico_vendas_ivb.py')
 $lista = @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'manifest-previa.csv'))
-if (Compare-Object $esperados @($lista.Name)) { throw 'Manifesto fora do escopo de Vendas.' }
+if ($lista.Count -ne $esperados.Count -or (Compare-Object $esperados @($lista.Name))) {
+    throw 'Manifesto fora do escopo de Vendas.'
+}
 if (Test-Path -LiteralPath $backup) { throw 'O backup desta versao ja existe.' }
 
 function Hash($arquivo) { (Get-FileHash -LiteralPath $arquivo -Algorithm SHA256).Hash }
