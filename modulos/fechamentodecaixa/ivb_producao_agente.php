@@ -14,7 +14,7 @@ $empresa = ivbEmpresaDoConector($_GET);
 $acao = $_GET['acao'] ?? '';
 $vendas = in_array($acao, ['conferir_vendas', 'retirar_vendas', 'concluir_vendas'], true);
 $https = in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true);
-$hashVendas = $vendas ? ivbEmpresaEnv($empresa, 'IVB_VENDAS_TOKEN_SHA256') : false;
+$hashVendas = $vendas ? ivbProducaoHashVendas($empresa) : false;
 if (!$https || ($vendas ? ($empresa !== 1 || !ivbProducaoCanalHex($hashVendas, 64))
     : ivbEmpresaEnv($empresa, 'IVB_PRODUCAO_CANAL') !== 'S')) {
     ivbProducaoResponder(404, ['erro' => 'Canal desabilitado.']);

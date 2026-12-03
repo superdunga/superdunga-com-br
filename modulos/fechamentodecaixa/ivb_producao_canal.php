@@ -9,6 +9,37 @@ function ivbProducaoCanalHex($valor, int $tamanho): bool
     return is_string($valor) && strlen($valor) === $tamanho && preg_match('/^[a-f0-9]+$/D', $valor) === 1;
 }
 
+function ivbProducaoHashVendas(int $empresa)
+{
+    if ($empresa !== 1 || !ivbEmpresaHabilitada($empresa)) {
+        return false;
+    }
+    $env = ivbEmpresaEnv($empresa, 'IVB_VENDAS_TOKEN_SHA256');
+    if ($env !== false) {
+        return $env;
+    }
+    $pai = dirname(__DIR__, 3);
+    $home = basename($pai) === 'public_html' ? dirname($pai) : $pai;
+    $arquivo = $home . '/.superdunga/secrets/ivb-vendas-e1.sha256';
+    $real = realpath($arquivo);
+    if ($real === false || is_link($arquivo) || !is_file($real)) {
+        return false;
+    }
+    $normalizar = static function (string $path): string {
+        return rtrim(str_replace('\\', '/', $path), '/');
+    };
+    if ($normalizar($real) !== $normalizar($arquivo)) {
+        return false;
+    }
+    foreach ([dirname(__DIR__, 2), $_SERVER['DOCUMENT_ROOT'] ?? ''] as $publico) {
+        $raiz = $publico !== '' ? realpath($publico) : false;
+        if ($raiz !== false && strpos($normalizar($real), $normalizar($raiz) . '/') === 0) {
+            return false;
+        }
+    }
+    return @file_get_contents($real, false, null, 0, 65);
+}
+
 function ivbProducaoCanalLado(string $token, array $hashes): ?string
 {
     if (!ivbProducaoCanalHex($token, 64)

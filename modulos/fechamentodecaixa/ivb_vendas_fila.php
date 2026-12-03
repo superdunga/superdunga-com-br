@@ -4,7 +4,7 @@ require_once __DIR__ . '/ivb_producao_canal.php';
 function ivbVendasAtivo(int $empresa): bool
 {
     return $empresa === 1 && ivbEmpresaEnv($empresa, 'IVB_VENDAS_MANUAL') === 'S'
-        && ivbProducaoCanalHex(ivbEmpresaEnv($empresa, 'IVB_VENDAS_TOKEN_SHA256'), 64)
+        && ivbProducaoCanalHex(ivbProducaoHashVendas($empresa), 64)
         && ivbProducaoCanalDisparoHabilitado($empresa);
 }
 
