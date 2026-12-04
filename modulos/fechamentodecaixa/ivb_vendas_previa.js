@@ -52,6 +52,23 @@ if (window.location.hash === '#ivb-venda-revisada') {
 }
 
 const acompanhamentoIvb = document.querySelector('[data-ivb-estado-previa], [data-ivb-estado-revisao]');
+function destacarSituacaoIvb(selo) {
+    const chave = 'ivb:vendas:situacao:' + selo.dataset.ivbSituacao;
+    const atual = selo.textContent.trim();
+    try {
+        const anterior = sessionStorage.getItem(chave);
+        sessionStorage.setItem(chave, atual);
+        if (anterior && anterior !== atual) {
+            selo.classList.add('ivb-mudou');
+            const aviso = document.createElement('small');
+            aviso.setAttribute('role', 'status');
+            aviso.textContent = 'Situação alterada: ' + anterior + ' → ' + atual;
+            selo.after(aviso);
+            window.setTimeout(function () { selo.classList.remove('ivb-mudou'); aviso.remove(); }, 15000);
+        }
+    } catch (_) { /* Storage may be unavailable in private sessions. */ }
+}
+document.querySelectorAll('[data-ivb-situacao]').forEach(destacarSituacaoIvb);
 if (acompanhamentoIvb) {
     let tentativasIvb = 0;
     const etapaPreviaIvb = acompanhamentoIvb.querySelector('[data-ivb-etapa-previa]');
@@ -80,6 +97,8 @@ if (acompanhamentoIvb) {
                     if (seloPreviaIvb && estado && typeof estado.selo === 'string'
                         && seloPreviaIvb.textContent !== estado.selo) {
                         seloPreviaIvb.textContent = estado.selo;
+                        seloPreviaIvb.dataset.tom = 'consulta';
+                        destacarSituacaoIvb(seloPreviaIvb);
                     }
                     if (etapaPreviaIvb && estado && typeof estado.etapa === 'string'
                         && etapaPreviaIvb.textContent !== estado.etapa) {

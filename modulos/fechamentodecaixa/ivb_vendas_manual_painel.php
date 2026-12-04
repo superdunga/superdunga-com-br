@@ -102,17 +102,28 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
     $acompanhadaVenda = $pedidoAtualVenda;
 }
 ?>
-<section aria-labelledby="ivb-venda-manual"<?= $urlEstadoPreviaVenda !== ''
+<style>
+.ivb-vendas .ivb-linha {display:grid;grid-template-columns:minmax(10rem,1fr) minmax(13rem,1.5fr) minmax(11rem,1fr);align-items:center;gap:.5rem 1rem;padding:.75rem 0}
+.ivb-vendas .ivb-linha small {display:block;color:#475569;font-size:.8rem}
+.ivb-vendas summary.ivb-linha {cursor:pointer}
+.ivb-vendas .ivb-situacao {display:inline-block;border-left:4px solid;padding:.28rem .65rem;font-size:.88rem;font-weight:650;background:#eef1f4;color:#394653}
+.ivb-vendas [data-tom="ok"] {background:#e1f3e9;color:#165837}
+.ivb-vendas [data-tom="consulta"] {background:#e7effa;color:#214d81}
+.ivb-vendas [data-tom="atencao"] {background:#fff1cc;color:#744600}
+.ivb-vendas [data-tom="erro"] {background:#fbe6e5;color:#892923}
+.ivb-vendas .ivb-mudou {outline:2px solid currentColor;outline-offset:2px}
+.ivb-vendas .ivb-num {font-variant-numeric:tabular-nums}
+.ivb-vendas summary.ivb-linha strong::before {content:"▸ ";color:#526579}
+.ivb-vendas details[open]>summary.ivb-linha strong::before {content:"▾ "}
+@media(max-width:700px){.ivb-vendas .ivb-linha {grid-template-columns:1fr auto}.ivb-vendas .ivb-periodo {grid-row:2;grid-column:1/-1}.ivb-vendas .ivb-estado {grid-column:2;grid-row:1}}
+</style>
+<section class="ivb-vendas" aria-labelledby="ivb-venda-manual"<?= $urlEstadoPreviaVenda !== ''
     ? ' data-ivb-estado-previa="' . $escVenda($urlEstadoPreviaVenda) . '"' : '' ?>>
     <h2 id="ivb-venda-manual" class="h5">Integração de vendas</h2>
     <?php if ($avisoVenda !== ''): ?><p class="text-muted mb-2" role="status"><?= $escVenda($avisoVenda) ?></p><?php endif; ?>
     <?php if (!$manualVendaAtivo): ?><p role="status">Execução manual de vendas desabilitada.</p><?php endif; ?>
     <?php if (!$filaVendaOk): ?><p role="alert">Fila de vendas indisponível.</p><?php endif; ?>
     <?php if (!$configVendaOk): ?><p role="alert">Data inicial da configuração indisponível ou posterior a hoje.</p><?php endif; ?>
-    <?php if ($acompanhadaVenda): ?>
-        <p class="mb-2" role="status" data-ivb-etapa-previa><?= $escVenda(
-            ivbVendasEstadoPrevia($acompanhadaVenda)['etapa'] ?? 'Aguardando atualização do agente') ?></p>
-    <?php endif; ?>
     <?php if ($ativoEmConferenciaVenda): ?><p role="alert">Envios bloqueados: há um lote aguardando conferência. Consultas continuam disponíveis.</p><?php endif; ?>
     <form method="post" action="?secao=vendas" class="d-flex flex-wrap align-items-end gap-2 mb-3">
         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
@@ -169,6 +180,15 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
             'pendente' => 'Na fila', 'executando' => 'Em andamento', 'concluido' => 'Concluída',
             'conferencia' => isset($pedidoVenda['retomado_por']) ? 'Retomado' : 'Aguardando conferência', 'encerrado sem envio' => 'Encerrado sem envio',
         ][$situacaoVenda] ?? ucfirst($situacaoVenda);
+        $tipoLinha = $ePreviaVenda ? (isset($pedidoVenda['revisao_solicitada']) ? 'Revisão de sugestões' : 'Consulta') : 'Envio';
+        $tomLinha = 'neutro';
+        if (isset($resultadoVenda['revisar_previa'])) {
+            $statusVenda = 'Requer nova consulta'; $tomLinha = 'erro';
+        } elseif ($concluidoVenda) {
+            $statusVenda = $ePreviaVenda ? 'Prévia concluída' : 'Envio concluído';
+            $tomLinha = $ePreviaVenda ? 'consulta' : 'ok';
+        } elseif ($situacaoVenda === 'executando') { $tomLinha = 'consulta';
+        } elseif (in_array($situacaoVenda, ['conferencia','cancelamento solicitado'], true)) { $tomLinha = 'atencao'; }
         $periodoVenda = ($inicioPedidoVenda === '' ? '' : $formatarHoraVenda($inicioPedidoVenda) . ' a ')
             . $formatarHoraVenda($pedidoVenda['fim']);
         $pendenciasPorVenda = array_column($resultadoVenda['pendencias'] ?? [], null, 'origem');
@@ -188,17 +208,8 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
         ?>
         <?php if ($principalVenda): ?>
             <article class="border-top pt-3 mb-4" aria-labelledby="ivb-resultado-atual">
-                <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start mb-3">
-                    <div>
-                        <h3 id="ivb-resultado-atual" class="h5 mb-1"><?= $ePreviaVenda ? 'Prévia atual' : 'Último envio' ?></h3>
-                        <p class="small text-muted mb-0"><?= $escVenda($periodoVenda) ?></p>
-                    </div>
-                    <?php if ($ePreviaVenda && isset($resultadoVenda['previa_vendas'])): ?>
-                        <span class="badge text-bg-light border">Somente prévia · Nenhuma venda enviada</span>
-                    <?php else: ?>
-                        <span class="badge text-bg-light border"<?= $atributoSeloVenda ?>><?= $escVenda(isset($resultadoVenda['revisar_previa']) ? 'Requer nova consulta' : $statusVenda) ?></span>
-                    <?php endif; ?>
-                </div>
+                <div class="ivb-linha mb-2">
+                    <h3 id="ivb-resultado-atual" class="h5 mb-0"><?= $ePreviaVenda ? 'Prévia atual' : 'Último envio' ?></h3>
         <?php else: ?>
             <?php if ($indicePedidoVenda === 1): ?>
                 <details class="border-top pt-3 mb-3" <?= $historicoVendaAberto ? 'open' : '' ?>>
@@ -206,13 +217,20 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
                     <div class="mt-2">
             <?php endif; ?>
             <details class="border-bottom py-2" <?= $acompanhaRevisaoVenda ? 'open' : '' ?>>
-            <summary class="small"><?= !$ePreviaVenda ? 'Envio' : (isset($pedidoVenda['revisao_solicitada']) ? 'Revisão de sugestões' : 'Consulta') ?>
-                · <?= $escVenda($periodoVenda) ?> · <span<?= $atributoSeloVenda ?>><?= $escVenda($statusVenda) ?></span>
-                <?php if (!$ePreviaVenda && ($confirmadasVenda !== null || $concluidoVenda)): ?>
-                    · <?= $confirmadasVenda !== null ? count($confirmadasVenda) : (int)$resultadoVenda['integradas'] ?> confirmadas no auxiliar
-                <?php endif; ?>
-            </summary>
+            <summary class="ivb-linha"><strong><?= $escVenda($tipoLinha) ?></strong>
         <?php endif; ?>
+                <span class="ivb-periodo ivb-num"><small>Período das vendas</small><?= $escVenda($periodoVenda) ?></span>
+                <span class="ivb-estado"><small>Situação</small>
+                    <span role="status" aria-live="polite" class="ivb-situacao" data-tom="<?= $tomLinha ?>"
+                        data-ivb-situacao="<?= $escVenda($empresaId . ':' . $pedidoVenda['id']) ?>"<?= $atributoSeloVenda ?>><?= $escVenda($statusVenda) ?></span>
+                    <?php if ($atributoSeloVenda !== ''): ?><small data-ivb-etapa-previa><?= $escVenda(
+                        ivbVendasEstadoPrevia($pedidoVenda)['etapa'] ?? 'Aguardando atualização do agente') ?></small><?php endif; ?>
+                    <?php if ($concluidoVenda && $ePreviaVenda && !isset($resultadoVenda['revisar_previa'])): ?><small>Nenhuma venda enviada</small><?php endif; ?>
+                    <?php if (!$principalVenda && !$ePreviaVenda && ($confirmadasVenda !== null || $concluidoVenda)): ?>
+                        <small><?= $confirmadasVenda !== null ? count($confirmadasVenda) : (int)$resultadoVenda['integradas'] ?> confirmadas no auxiliar</small>
+                    <?php endif; ?>
+                </span>
+            <?php if ($principalVenda): ?></div><?php else: ?></summary><?php endif; ?>
             <?php if ($resultadoVenda !== null): ?>
                 <dl class="row g-2 py-2 mb-3 <?= $principalVenda ? 'border-bottom' : 'small' ?>">
                     <div class="col-4 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Encontradas</dt>

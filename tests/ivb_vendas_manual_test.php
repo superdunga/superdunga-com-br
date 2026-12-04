@@ -329,8 +329,8 @@ PHP
         require $mod . '/ivb_vendas_manual_painel.php';
         $tela = ob_get_clean();
         conferirVendasManual(1, substr_count($tela, 'data-ivb-selo-previa>Em execução</span>'));
-        conferirVendasManual(true, strpos($tela, $mostrarRevisao ? '<span data-ivb-selo-previa' :
-            '<span class="badge text-bg-light border" data-ivb-selo-previa') !== false);
+        conferirVendasManual(1, preg_match('/<span role="status" aria-live="polite"[^>]*data-ivb-situacao="[^"]+" data-ivb-selo-previa>Em execução<\/span>/', $tela));
+        conferirVendasManual(1, substr_count($tela, 'data-ivb-etapa-previa'));
     }
     $estadoSugestoes = ['ativo' => null, 'pedidos' => [$codigo => $copiaEstado['pedidos'][$codigo]]];
     $res =& $estadoSugestoes['pedidos'][$codigo]['resultado'];
