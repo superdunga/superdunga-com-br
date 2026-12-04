@@ -72,7 +72,7 @@ def permissoes_leitura_vendas(lado, mapa, *, empresa=1, codigo_firebird=1):
 
 def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=None, leitura_producao=True,
                     empresa=1, origem_firebird=1, destino=1, relatorio=None, selecionadas=None,
-                    detalhes=None, recebimentos=None):
+                    detalhes=None, recebimentos=None, progresso=None):
     """Read the configured candidates, never write or reserve a destination number."""
     empresa, origem_firebird, destino = map(codigo_empresa, (empresa, origem_firebird, destino))
     if any(str(config.get(k, 1)) != str(v) for k, v in (('EmpOrigem', origem_firebird), ('EmpDestino', destino))):
@@ -83,6 +83,8 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
         raise ValueError('O executor de producao exige verificacao de estoque.')
     janela = (origem_firebird, *janela_vendas_producao(fim, config | {'DataInicialVendas': opcoes['DataInicialVendas']}))
     por_minuto = isinstance(fim, datetime)
+    if progresso:
+        progresso('coleta')
     sql, binds = consulta_vendas(janela, opcoes, leitura_producao=leitura_producao, por_minuto=por_minuto,
                                  aplicar_filtro_cm=recebimentos is None)
     candidatos = {numero: data for numero, data, _ in origem.execute(sql, binds).fetchall()}
@@ -116,6 +118,8 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
             descricoes[codigo] = (linha[0] or '').strip() if linha else ''
         return descricoes[codigo]
 
+    if candidatos and progresso:
+        progresso('estoque')
     for numero, data in candidatos.items():
         entrada = None
         diagnostico = {} if detalhes is not None else None

@@ -63,7 +63,8 @@ def processar_pedido_vendas(postar, outbox, executar_pedido):
     return True
 
 
-def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, origem=1, destino=1):
+def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, origem=1, destino=1,
+                           postar_progresso=None):
     def executar_pedido(pedido):
         modo = pedido.get('modo')
         selecionadas = pedido.get('selecionadas')
@@ -109,15 +110,24 @@ def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, o
             fim = datetime.fromisoformat(fim)
         else:
             fim = date.fromisoformat(fim)
+
+        def progresso(etapa):
+            try:
+                postar_progresso('etapa_previa_vendas', {'id': pedido['id'], 'etapa': etapa})
+            except (OSError, ValueError):
+                # Telemetry must not prevent delivery of the final receipt.
+                pass
+
         return integrar_vendas(diario, pedido['id'], fim, config=pedido['config'],
                                mapa=mapa, mapa_vendas=mapa_vendas, conexoes=conexoes, escolhas=escolhas,
-                               empresa=empresa, origem=origem, destino=destino, modo=modo, aprovadas=aprovadas)
+                               empresa=empresa, origem=origem, destino=destino, modo=modo, aprovadas=aprovadas,
+                               progresso=progresso if modo == 'previa' and postar_progresso is not None else None)
 
     return executar_pedido
 
 
 def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes, escolhas=None,
-                    empresa=1, origem=1, destino=1, modo='previa', aprovadas=None):
+                    empresa=1, origem=1, destino=1, modo='previa', aprovadas=None, progresso=None):
     """Process a trusted manual request with site-installed connection factories."""
     import fdb
 
@@ -133,9 +143,12 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
     recebimentos = {}
     if modo != 'previa' and (modo != 'gravar' or not aprovadas):
         raise ValueError('Nenhuma venda explicitamente aprovada.')
+    progresso = progresso if modo == 'previa' else None
     with ExitStack() as pilha:
         cursores = {}
         for lado in ('principal', 'auxiliar'):
+            if progresso:
+                progresso('conexao_' + lado)
             c = conexoes[lado]
             usuario = c['usuario_leitura'].strip().upper()
             if usuario in ('SYSDBA', 'RDB$ADMIN', c['usuario_escrita'].strip().upper()):
@@ -159,9 +172,11 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
                                     contratos, fim, config=config, escolhas=escolhas,
                                     empresa=empresa, origem_firebird=origem, destino=destino,
                                     relatorio=relatorio, selecionadas=aprovadas if modo == 'gravar' else None,
-                                    detalhes=detalhes, recebimentos=recebimentos)
+                                    detalhes=detalhes, recebimentos=recebimentos, progresso=progresso)
         except Exception as erro:
             raise RelatorioVendasInterrompido(relatorio, []) from erro
+    if progresso:
+        progresso('relatorio')
     relatorio.update(etapa='preparacao_gravacao', aptas=len(plano['documentos']))
     por_venda = {g['origem']: g for g in recebimentos.values() if g['motivo'] is None}
     hashes = {doc['origem']: hashlib.sha256(serializar({

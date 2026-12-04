@@ -12,7 +12,7 @@ function ivbProducaoResponder(int $codigo, array $corpo): void
 
 $empresa = ivbEmpresaDoConector($_GET);
 $acao = $_GET['acao'] ?? '';
-$vendas = in_array($acao, ['conferir_vendas', 'retirar_vendas', 'retirar_vendas_v2', 'concluir_vendas'], true);
+$vendas = in_array($acao, ['conferir_vendas', 'retirar_vendas', 'retirar_vendas_v2', 'etapa_previa_vendas', 'concluir_vendas'], true);
 $https = in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['on', '1'], true);
 $hashVendas = $vendas ? ivbProducaoHashVendas($empresa) : false;
 if (!$https || ($vendas ? !ivbProducaoCanalHex($hashVendas, 64)
@@ -53,8 +53,9 @@ try {
         } else {
             $raw = file_get_contents('php://input', false, null, 0, IVB_PRODUCAO_CANAL_LIMITE + 1);
             $recibo = is_string($raw) && strlen($raw) <= IVB_PRODUCAO_CANAL_LIMITE ? json_decode($raw, true) : null;
-            $resposta = is_array($recibo) ? ivbVendasFila(static function (&$estado) use ($recibo): array {
-                return ivbVendasConcluir($estado, $recibo);
+            $resposta = is_array($recibo) ? ivbVendasFila(static function (&$estado) use ($recibo, $acao): array {
+                return $acao === 'etapa_previa_vendas' ? ivbVendasRegistrarEtapa($estado, $recibo)
+                    : ivbVendasConcluir($estado, $recibo);
             }, $empresa) : [400, ['erro' => 'Comprovante invalido.']];
         }
     } elseif ($acao === 'retirar') {

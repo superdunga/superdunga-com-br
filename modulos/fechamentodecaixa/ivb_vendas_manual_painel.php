@@ -84,14 +84,26 @@ if (($revisaoAguardandoVenda || $falhouRevisaoVenda) && $destaqueVenda === ($ped
     array_unshift($ultimosVenda, $previaBase[0]);
 }
 $historicoVendaAberto = $pedidoVisivelRevisao !== null && $pedidoVisivelRevisao !== $destaqueVenda;
+$urlEstadoPreviaVenda = $urlEstadoRevisaoVenda;
+$acompanhadaVenda = $revisaoAguardandoVenda ? $pedidoRevisaoVenda : [];
+$pedidoAtualVenda = $ultimosVenda[0] ?? [];
+if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'previa'
+    && in_array($pedidoAtualVenda['situacao'] ?? '', ['pendente', 'executando'], true)) {
+    $urlEstadoPreviaVenda = '?secao=vendas&estado_previa_venda=' . rawurlencode($pedidoAtualVenda['id']);
+    $acompanhadaVenda = $pedidoAtualVenda;
+}
 ?>
-<section aria-labelledby="ivb-venda-manual"<?= $urlEstadoRevisaoVenda !== ''
-    ? ' data-ivb-estado-revisao="' . $escVenda($urlEstadoRevisaoVenda) . '"' : '' ?>>
+<section aria-labelledby="ivb-venda-manual"<?= $urlEstadoPreviaVenda !== ''
+    ? ' data-ivb-estado-previa="' . $escVenda($urlEstadoPreviaVenda) . '"' : '' ?>>
     <h2 id="ivb-venda-manual" class="h5">Integração de vendas</h2>
     <?php if ($avisoVenda !== ''): ?><p class="text-muted mb-2" role="status"><?= $escVenda($avisoVenda) ?></p><?php endif; ?>
     <?php if (!$manualVendaAtivo): ?><p role="status">Execução manual de vendas desabilitada.</p><?php endif; ?>
     <?php if (!$filaVendaOk): ?><p role="alert">Fila de vendas indisponível.</p><?php endif; ?>
     <?php if (!$configVendaOk): ?><p role="alert">Data inicial da configuração indisponível ou posterior a hoje.</p><?php endif; ?>
+    <?php if ($acompanhadaVenda): ?>
+        <p class="mb-2" role="status" data-ivb-etapa-previa><?= $escVenda(
+            ivbVendasEstadoPrevia($acompanhadaVenda)['etapa'] ?? 'Aguardando atualização do agente') ?></p>
+    <?php endif; ?>
     <?php if ($ativoEmConferenciaVenda): ?><p role="alert">Envios bloqueados: há um lote aguardando conferência. Consultas continuam disponíveis.</p><?php endif; ?>
     <form method="post" action="?secao=vendas" class="d-flex flex-wrap align-items-end gap-2 mb-3">
         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
@@ -267,6 +279,10 @@ $historicoVendaAberto = $pedidoVisivelRevisao !== null && $pedidoVisivelRevisao 
             <?php endif; ?>
             <?php if (isset($avisosPreviaVenda[$resultadoVenda['revisar_previa'] ?? ''])): ?>
                 <p role="status" class="text-danger"><?= $escVenda($avisosPreviaVenda[$resultadoVenda['revisar_previa']]) ?></p>
+                <?php if (($resultadoVenda['revisar_previa'] ?? '') === 'consulta_falhou'): ?>
+                    <p class="text-muted">Última etapa registrada: <?= $escVenda(
+                        ivbVendasEstadoPrevia($pedidoVenda)['etapa'] ?? 'Não informada pelo agente') ?>.</p>
+                <?php endif; ?>
             <?php endif; ?>
             <?php if ($acompanhaAceiteEmLote): ?>
                 <p id="ivb-venda-revisada" role="status" style="scroll-margin-top: 9rem">
@@ -275,6 +291,8 @@ $historicoVendaAberto = $pedidoVisivelRevisao !== null && $pedidoVisivelRevisao 
                         <a href="?secao=vendas&amp;revisao_venda=<?= $escVenda($pedidoRevisaoVenda['id']) ?>#ivb-venda-revisada">Atualizar status</a>
                     <?php elseif ($falhouRevisaoVenda): ?>
                         Não foi possível concluir a revisão das sugestões.
+                        Última etapa registrada: <?= $escVenda(
+                            ivbVendasEstadoPrevia($pedidoRevisaoVenda)['etapa'] ?? 'Não informada pelo agente') ?>.
                     <?php else: ?>
                         Sugestões revisadas. Nenhuma venda enviada.
                     <?php endif; ?>

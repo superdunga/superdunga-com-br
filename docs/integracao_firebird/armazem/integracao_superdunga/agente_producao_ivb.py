@@ -36,14 +36,14 @@ def transporte(url, token, ca=None, *, empresa=1, limite=LIMITE):
 
     def postar(acao, dados=None):
         if acao not in ('retirar', 'confirmar', 'conferir_cadastros', 'conferir_vendas',
-                        'retirar_vendas', 'retirar_vendas_v2', 'concluir_vendas'):
+                        'retirar_vendas', 'retirar_vendas_v2', 'etapa_previa_vendas', 'concluir_vendas'):
             raise ValueError('Acao fora do canal.')
         corpo = serializar(dados or {}).encode()
         if len(corpo) > limite:
             raise ValueError('Pedido acima do limite.')
         req = Request(f'{url}?acao={acao}&empresa={empresa}', data=corpo,
                       headers={'X-IVB-Producao-Token': token, 'Content-Type': 'application/json'})
-        with cliente.open(req, timeout=12) as resposta:
+        with cliente.open(req, timeout=2 if acao == 'etapa_previa_vendas' else 12) as resposta:
             raw = resposta.read(limite + 1)
             if len(raw) > limite:
                 raise ValueError('Resposta acima do limite.')

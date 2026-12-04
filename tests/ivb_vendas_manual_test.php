@@ -53,19 +53,42 @@ try {
     }
     conferirVendasManual([], $estadoPorMinuto);
     conferirVendasManual(202, ivbVendasPedir($estadoPorMinuto, 7, $codigo, $fim . 'T10:30', $fim . 'T10:30', $config)[0]);
+    conferirVendasManual('pendente', ivbVendasPreviaOperador($estadoPorMinuto, 7, $codigo)['situacao']);
+    conferirVendasManual(['aguardando' => true, 'etapa' => 'Na fila, aguardando o agente'],
+        ivbVendasEstadoPrevia(ivbVendasPreviaOperador($estadoPorMinuto, 7, $codigo)));
+    conferirVendasManual(null, ivbVendasPreviaOperador($estadoPorMinuto, 8, $codigo));
+    conferirVendasManual(null, ivbVendasPreviaOperador($estadoPorMinuto, 7, [$codigo]));
+    conferirVendasManual(null, ivbVendasRevisaoOperador($estadoPorMinuto, 7, $codigo));
     $pedidoPorMinuto = ivbVendasRetirar($estadoPorMinuto)[1]['pedido'];
+    conferirVendasManual(true, ivbVendasEstadoPrevia($estadoPorMinuto['pedidos'][$codigo])['aguardando']);
+    conferirVendasManual(200, ivbVendasRegistrarEtapa($estadoPorMinuto, ['id' => $codigo, 'etapa' => 'coleta'])[0]);
+    conferirVendasManual(200, ivbVendasRegistrarEtapa($estadoPorMinuto, ['id' => $codigo, 'etapa' => 'estoque'])[0]);
+    conferirVendasManual(200, ivbVendasRegistrarEtapa($estadoPorMinuto, ['id' => $codigo, 'etapa' => 'coleta'])[0]);
+    conferirVendasManual('Conferindo produtos e estoque no auxiliar',
+        ivbVendasEstadoPrevia($estadoPorMinuto['pedidos'][$codigo])['etapa']);
+    conferirVendasManual(422, ivbVendasRegistrarEtapa($estadoPorMinuto, ['id' => $codigo, 'etapa' => 'gravar'])[0]);
     conferirVendasManual($fim, $pedidoPorMinuto['config']['DataInicialVendas']);
     conferirVendasManual('10:30', $pedidoPorMinuto['config']['HoraInicialVendas']);
     conferirVendasManual($fim . 'T10:30', $pedidoPorMinuto['fim']);
     $reciboPorMinuto = ['id' => $codigo, 'resultado' => ['situacao' => 'concluido', 'integradas' => 0, 'pendencias' => [],
         'relatorio' => ['etapa' => 'somente_leitura', 'selecionadas' => 1, 'aptas' => 1, 'vendas_confirmadas_auxiliar' => []],
         'previa_vendas' => [['origem' => 41, 'hash' => str_repeat('a', 64), 'itens' => [], 'data_venda' => $fim . 'T10:30']]]];
+    $estadoComFalha = $estadoPorMinuto;
+    $reciboComFalha = $reciboPorMinuto;
+    unset($reciboComFalha['resultado']['previa_vendas'], $reciboComFalha['resultado']['relatorio']);
+    $reciboComFalha['resultado']['revisar_previa'] = 'consulta_falhou';
+    conferirVendasManual(200, ivbVendasConcluir($estadoComFalha, $reciboComFalha)[0]);
+    conferirVendasManual(['aguardando' => false, 'etapa' => 'Conferindo produtos e estoque no auxiliar'],
+        ivbVendasEstadoPrevia($estadoComFalha['pedidos'][$codigo]));
     conferirVendasManual(200, ivbVendasConcluir($estadoPorMinuto, $reciboPorMinuto)[0]);
+    conferirVendasManual('concluido', ivbVendasPreviaOperador($estadoPorMinuto, 7, $codigo)['situacao']);
+    conferirVendasManual(409, ivbVendasRegistrarEtapa($estadoPorMinuto, ['id' => $codigo, 'etapa' => 'relatorio'])[0]);
     $envioPorMinuto = str_repeat('e', 32);
     conferirVendasManual(422, ivbVendasPedir($estadoPorMinuto, 7, $envioPorMinuto, $fim . 'T10:29', $fim . 'T10:30',
         $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
     conferirVendasManual(202, ivbVendasPedir($estadoPorMinuto, 7, $envioPorMinuto, $fim . 'T10:30', $fim . 'T10:30',
         $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
+    conferirVendasManual(null, ivbVendasPreviaOperador($estadoPorMinuto, 7, $envioPorMinuto));
     conferirVendasManual('10:30', ivbVendasRetirar($estadoPorMinuto)[1]['pedido']['config']['HoraInicialVendas']);
     $pedir = static function (&$estado) use ($codigo, $inicio, $fim, $config) {
         return ivbVendasPedir($estado, 7, $codigo, $inicio, $fim, $config);

@@ -51,21 +51,38 @@ if (window.location.hash === '#ivb-venda-revisada') {
     if (venda) venda.scrollIntoView({block: 'start'});
 }
 
-const acompanhamentoIvb = document.querySelector('[data-ivb-estado-revisao]');
+const acompanhamentoIvb = document.querySelector('[data-ivb-estado-previa], [data-ivb-estado-revisao]');
 if (acompanhamentoIvb) {
     let tentativasIvb = 0;
-    function conferirRevisaoIvb() {
+    const etapaPreviaIvb = acompanhamentoIvb.querySelector('[data-ivb-etapa-previa]');
+    function conferirPreviaIvb() {
+        if (document.hidden) {
+            window.setTimeout(conferirPreviaIvb, 15000);
+            return;
+        }
         tentativasIvb += 1;
-        fetch(acompanhamentoIvb.dataset.ivbEstadoRevisao, {cache: 'no-store', credentials: 'same-origin'})
-            .then(function (r) { return r.ok && !r.redirected ? r.json() : null; })
+        const url = acompanhamentoIvb.dataset.ivbEstadoPrevia || acompanhamentoIvb.dataset.ivbEstadoRevisao;
+        const controle = new AbortController();
+        const prazo = window.setTimeout(function () { controle.abort(); }, 10000);
+        fetch(url, {method: 'GET', cache: 'no-store', credentials: 'same-origin', signal: controle.signal})
+            .then(function (r) {
+                if (r.redirected || [401, 403, 404].includes(r.status)) return {parar: true};
+                return r.ok ? r.json() : null;
+            })
             .catch(function () { return null; })
             .then(function (estado) {
+                window.clearTimeout(prazo);
+                if (estado && estado.parar) return;
                 if (estado && estado.aguardando === false) {
                     window.location.reload();
-                } else if (tentativasIvb < 30) {
-                    window.setTimeout(conferirRevisaoIvb, 4000);
+                } else {
+                    if (etapaPreviaIvb && estado && typeof estado.etapa === 'string'
+                        && etapaPreviaIvb.textContent !== estado.etapa) {
+                        etapaPreviaIvb.textContent = estado.etapa;
+                    }
+                    window.setTimeout(conferirPreviaIvb, tentativasIvb < 10 ? 4000 : 15000);
                 }
             });
     }
-    window.setTimeout(conferirRevisaoIvb, 4000);
+    window.setTimeout(conferirPreviaIvb, 4000);
 }

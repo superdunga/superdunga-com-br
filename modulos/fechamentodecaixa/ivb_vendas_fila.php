@@ -199,15 +199,63 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     return [202, ['id' => $id]];
 }
 
-function ivbVendasRevisaoOperador(array $estado, int $usuario, $id): ?array
+function ivbVendasPreviaOperador(array $estado, int $usuario, $id): ?array
 {
     if (!ivbProducaoCanalHex($id, 32)) { return null; }
     $pedido = $estado['pedidos'][$id] ?? [];
-    if (($pedido['operador'] ?? null) !== $usuario || ($pedido['modo'] ?? null) !== 'previa'
-        || !isset($pedido['revisao_solicitada'])) {
+    if (($pedido['operador'] ?? null) !== $usuario || ($pedido['modo'] ?? null) !== 'previa') {
         return null;
     }
     return $pedido;
+}
+
+function ivbVendasRevisaoOperador(array $estado, int $usuario, $id): ?array
+{
+    $pedido = ivbVendasPreviaOperador($estado, $usuario, $id);
+    return isset($pedido['revisao_solicitada']) ? $pedido : null;
+}
+
+function ivbVendasEtapasPrevia(): array
+{
+    return [
+        'recebida' => 'Pedido recebido pelo agente',
+        'conexao_principal' => 'Conectando ao Firebird principal',
+        'conexao_auxiliar' => 'Conectando ao Firebird auxiliar',
+        'coleta' => 'Buscando vendas e recebimentos no principal',
+        'estoque' => 'Conferindo produtos e estoque no auxiliar',
+        'relatorio' => 'Montando o relatório da prévia',
+    ];
+}
+
+function ivbVendasEstadoPrevia(array $pedido): array
+{
+    $situacao = $pedido['situacao'] ?? null;
+    $ultima = ivbVendasEtapasPrevia()[$pedido['etapa_previa'] ?? ''] ?? null;
+    return [
+        'aguardando' => in_array($situacao, ['pendente', 'executando'], true),
+        'etapa' => $situacao === 'pendente' ? 'Na fila, aguardando o agente' : $ultima,
+    ];
+}
+
+function ivbVendasRegistrarEtapa(array &$estado, array $aviso): array
+{
+    $id = $aviso['id'] ?? null;
+    $etapa = $aviso['etapa'] ?? null;
+    $ordem = array_keys(ivbVendasEtapasPrevia());
+    $posicao = array_search($etapa, $ordem, true);
+    if (count($aviso) !== 2 || !ivbProducaoCanalHex($id, 32) || $posicao === false || $posicao === 0) {
+        return [422, ['erro' => 'Etapa de prévia inválida.']];
+    }
+    $pedido = $estado['pedidos'][$id] ?? [];
+    if (($estado['ativo_previa'] ?? null) !== $id || ($pedido['modo'] ?? null) !== 'previa'
+        || ($pedido['situacao'] ?? null) !== 'executando') {
+        return [409, ['erro' => 'Prévia não está em execução.']];
+    }
+    $ultima = array_search($pedido['etapa_previa'] ?? 'recebida', $ordem, true);
+    if ($ultima === false || $posicao > $ultima) {
+        $estado['pedidos'][$id]['etapa_previa'] = $etapa;
+    }
+    return [200, ['ok' => true]];
 }
 
 function ivbVendasRetirar(array &$estado): array
@@ -219,6 +267,9 @@ function ivbVendasRetirar(array &$estado): array
     }
     $pedido = $estado['pedidos'][$id];
     $estado['pedidos'][$id]['situacao'] = 'executando';
+    if ($pedido['modo'] === 'previa') {
+        $estado['pedidos'][$id]['etapa_previa'] = 'recebida';
+    }
     return [200, ['pedido' => array_intersect_key($pedido, array_flip(['id', 'fim', 'config', 'trocas', 'modo', 'selecionadas']))]];
 }
 

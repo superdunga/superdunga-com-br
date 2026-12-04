@@ -98,7 +98,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['estado_cadastro
     }
     exit;
 }
-if (!$postIvb && isset($_GET['estado_revisao_venda'])) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
+    && (isset($_GET['estado_previa_venda']) || isset($_GET['estado_revisao_venda']))) {
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store');
     if ($secaoIvb !== 'vendas' || $usuarioIvb < 1 || !ivbVendasAtivo($empresaId)) {
@@ -106,11 +107,14 @@ if (!$postIvb && isset($_GET['estado_revisao_venda'])) {
     }
     session_write_close();
     try {
-        $revisaoAtual = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
+        $pedidoAtual = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
+            if (isset($_GET['estado_previa_venda'])) {
+                return ivbVendasPreviaOperador($estado, $usuarioIvb, $_GET['estado_previa_venda']) ?? [];
+            }
             return ivbVendasRevisaoOperador($estado, $usuarioIvb, $_GET['estado_revisao_venda']) ?? [];
         }, $empresaId);
-        if (!$revisaoAtual) { http_response_code(404); echo '{}'; exit; }
-        echo json_encode(['aguardando' => in_array($revisaoAtual['situacao'], ['pendente', 'executando'], true)]);
+        if (!$pedidoAtual) { http_response_code(404); echo '{}'; exit; }
+        echo json_encode(ivbVendasEstadoPrevia($pedidoAtual));
     } catch (Throwable $erro) {
         http_response_code(503); echo '{}';
     }

@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from executar_vendas_producao_ivb import (
     RelatorioVendasInterrompido, VendasAguardandoConferencia, executar_vendas_manual,
-    integrar_vendas, novo_relatorio_vendas, processar_pedido_vendas,
+    executor_da_fila_vendas, integrar_vendas, novo_relatorio_vendas, processar_pedido_vendas,
 )
 from plano_cadastros_manual_ivb import assinatura
 from planejar_vendas_producao_ivb import itens_previa
@@ -104,6 +104,19 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         self.assertTrue(processar_pedido_vendas(postar, self.diario.with_suffix('.json'), executar))
         self.assertEqual(grupos, postar.call_args.args[1]['resultado']['previa_recebimentos'])
 
+    def test_progresso_e_exclusivo_da_previa_e_falha_de_transporte_nao_a_interrompe(self):
+        postar = Mock(side_effect=OSError('sem resposta'))
+        executar = executor_da_fila_vendas(self.diario, mapa={}, mapa_vendas={}, conexoes={},
+                                          empresa=1, postar_progresso=postar)
+        pedido = {'id': 'a' * 32, 'fim': '2026-12-02', 'config': {}, 'trocas': [],
+                  'modo': 'previa', 'selecionadas': []}
+        with patch('executar_vendas_producao_ivb.integrar_vendas') as integrar:
+            executar(pedido)
+            integrar.call_args.kwargs['progresso']('estoque')
+            postar.assert_called_once_with('etapa_previa_vendas', {'id': pedido['id'], 'etapa': 'estoque'})
+            executar(dict(pedido, modo='gravar', selecionadas=[{'origem': 22, 'hash': 'b' * 64}]))
+            self.assertIsNone(integrar.call_args.kwargs['progresso'])
+
     def test_destaques_distinguem_troca_e_quantidade(self):
         entrada = {'itens': [
             {'VENDACONTA': 1, 'PRODUTO': '000001', 'QTDE': Decimal('0.5')},
@@ -191,6 +204,9 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         cms = {22: 2, 23: 3}
 
         def planejar(*args, **kw):
+            if kw['progresso']:
+                kw['progresso']('coleta')
+                kw['progresso']('estoque')
             docs = [dict(origem=i) for i in (22, 23) if kw['selecionadas'] is None or i in kw['selecionadas']]
             kw['recebimentos'].update({f'{i}:{cm}': dict(origem=i, cm=cm, motivo=None, valor='10.00')
                                        for i, cm in cms.items()})
@@ -207,7 +223,9 @@ class ExecucaoManualVendasTest(unittest.TestCase):
             def rodar(**opcoes):
                 return integrar_vendas(self.diario, 'a' * 32, date(2026, 11, 30), config={}, mapa={}, mapa_vendas={},
                                        conexoes=conexoes, **opcoes)
-            previa = rodar()
+            etapas = []
+            previa = rodar(progresso=etapas.append)
+            self.assertEqual(etapas, ['conexao_principal', 'conexao_auxiliar', 'coleta', 'estoque', 'relatorio'])
             self.assertEqual([22, 23], [v['origem'] for v in previa['previa_vendas']])
             self.assertEqual([(22, 2), (23, 3)], [(r['origem'], r['cm']) for r in previa['previa_recebimentos']])
             self.assertEqual('2026-11-30T10:30', previa['previa_vendas'][0]['data_venda'])

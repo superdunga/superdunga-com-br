@@ -139,7 +139,8 @@ def main():
     if empresa != 1 and postar('conferir_vendas') != {'ok': True, 'empresa': empresa, 'fila_consultada': False}:
         raise ValueError('Canal HTTPS nao pertence a empresa instalada.')
     executar = executor_da_fila_vendas(raiz / 'vendas.sqlite', mapa=mapa, mapa_vendas=mapa_vendas,
-                                     conexoes=conexoes, empresa=empresa, origem=origem, destino=destino)
+                                     conexoes=conexoes, empresa=empresa, origem=origem, destino=destino,
+                                     postar_progresso=postar)
     while True:
         try:
             processar_pedido_vendas(postar, raiz / 'vendas-recibo.json', executar)
