@@ -239,8 +239,9 @@ function ivbVendasRetomar(array &$estado, int $usuario, string $perfil, $origina
         || count(array_diff_key($estado['pedidos'] ?? [], $estado['historico_oculto'] ?? [])) >= 128) { return $bloqueio; }
     $copia = $estado;
     $p = array_pop($copia['pedidos']);
+    $mesmo = is_array($p) && ivbVendasRetomavelRole($p, $usuario, $perfil);
     $reserva = is_array($p) && ivbVendasConferirReserva($p, $usuario, $perfil);
-    if (!is_array($p) || ($p['id'] ?? null) !== $original || (!$reserva && !ivbVendasPlanejamentoRetomavel($p, $usuario, $perfil))) {
+    if (!is_array($p) || ($p['id'] ?? null) !== $original || (!$mesmo && !$reserva && !ivbVendasPlanejamentoRetomavel($p, $usuario, $perfil))) {
         return $bloqueio;
     }
     foreach ($copia['pedidos'] as $anterior) {
@@ -265,6 +266,15 @@ function ivbVendasRetomar(array &$estado, int $usuario, string $perfil, $origina
     $n = $copia['pedidos'][$novo];
     foreach (['selecionadas', 'trocas', 'config', 'fim', 'operador', 'modo'] as $campo) {
         if ($n[$campo] !== $p[$campo]) { return $bloqueio; }
+    }
+    if ($mesmo) {
+        $atual = &$estado['pedidos'][$original];
+        $atual['resultado_anterior_role'] = $atual['resultado'];
+        unset($atual['resultado'], $atual['hash_recibo']);
+        $atual['situacao'] = 'pendente';
+        $atual['reserva_de'] = $original;
+        $atual['retomada_em_utc'] = gmdate('c');
+        return [202, ['id' => $original]];
     }
     $estado['pedidos'][$original]['retomado_por'] = $novo;
     $estado['pedidos'][$novo] = $n + ['retomada_de' => $original, 'retomada_em_utc' => gmdate('c')];
@@ -341,7 +351,14 @@ function ivbVendasConferirReserva(array $p, int $usuario, string $perfil): bool
         && is_array($p['trocas'] ?? null) && ivbVendasRelatorioValido($r);
 }
 
-function ivbVendasRetirar(array &$estado, $confereReserva = false): array
+function ivbVendasRetomavelRole(array $p, int $usuario, string $perfil): bool
+{
+    if (($p['role_antes_insert'] ?? false) !== true || isset($p['resultado_anterior_role'])) { return false; }
+    $p['conflito_no_begin'] = true;
+    return ivbVendasConferirReserva($p, $usuario, $perfil);
+}
+
+function ivbVendasRetirar(array &$estado, $confereReserva = false, $provaRole = null): array
 {
     $id = $estado['ativo_previa'] ?? $estado['ativo'] ?? null;
     if ($id === null || ($estado['pedidos'][$id]['situacao'] ?? '') !== 'pendente'
@@ -349,6 +366,7 @@ function ivbVendasRetirar(array &$estado, $confereReserva = false): array
         return [200, ['pedido' => null]];
     }
     $pedido = $estado['pedidos'][$id];
+    if (isset($pedido['resultado_anterior_role']) && $provaRole !== $id) { return [200, ['pedido' => null]]; }
     if (isset($pedido['reserva_de']) && $confereReserva !== true) { return [200, ['pedido' => null]]; }
     $estado['pedidos'][$id]['situacao'] = 'executando';
     if ($pedido['modo'] === 'previa') {
@@ -418,6 +436,10 @@ function ivbVendasConcluir(array &$estado, array $recibo): array
         return [422, ['erro' => 'Resultado inválido.']];
     }
     $pedido = $estado['pedidos'][$id] ?? [];
+    if (isset($pedido['resultado_anterior_role']) && ($recibo['tentativa_role'] ?? null) !== 2) {
+        return $pedido['resultado_anterior_role'] === $resultado ? [200, ['ok' => true]]
+            : [409, ['erro' => 'Tentativa incorreta.']];
+    }
     if (isset($pedido['resultado'])) {
         $igual = isset($pedido['hash_recibo']) ? hash_equals($pedido['hash_recibo'], hash('sha256', serialize($resultado)))
             : $pedido['resultado'] === $resultado;

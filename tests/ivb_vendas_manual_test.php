@@ -8,7 +8,7 @@ $marcador = $fila . '/manual.habilitado';
 $hash = $privado . '/ivb-vendas-e1.sha256';
 $codigo = str_repeat('a', 32);
 $fontes = ['ivb_acesso.php', 'ivb_producao_canal.php', 'ivb_vendas_fila.php', 'ivb_configuracao.php', 'ivb_parametros.php',
-    'ivb_vendas_manual_painel.php', 'ivb_vendas_previa.js'];
+    'ivb_vendas_mysql.php', 'ivb_vendas_manual_painel.php', 'ivb_vendas_previa.js'];
 
 function conferirVendasManual($esperado, $real): void
 {
@@ -18,6 +18,21 @@ function conferirVendasManual($esperado, $real): void
 mkdir($mod, 0700, true);
 mkdir($fila, 0700, true);
 try {
+    mkdir($site . '/config');
+    // Isolated PDO fixture: SQLite serializes this single-process test without FOR UPDATE.
+    file_put_contents($site . '/config/conexao.php', <<<'PHP'
+<?php
+$pdo_master = new class('sqlite::memory:') extends PDO {
+    public function prepare($query, $options = []) {
+        return parent::prepare(str_replace(' FOR UPDATE', '', $query), $options);
+    }
+};
+$pdo_master->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo_master->exec('CREATE TABLE ivb_vendas_fila(empresa INTEGER PRIMARY KEY, estado TEXT)');
+$pdo_master->exec('CREATE TABLE ivb_vendas_pedidos(ordem INTEGER PRIMARY KEY,empresa INTEGER,pedido TEXT,dados TEXT,UNIQUE(empresa,pedido))');
+$pdo_master->prepare('INSERT INTO ivb_vendas_fila VALUES(?,?)')->execute([1, '{"ativo":null,"ativo_previa":null}']);
+PHP
+    );
     foreach ($fontes as $nome) { copy(__DIR__ . '/../modulos/fechamentodecaixa/' . $nome, $mod . '/' . $nome); }
     require $mod . '/ivb_vendas_fila.php';
     $_SERVER['DOCUMENT_ROOT'] = $site;
@@ -287,7 +302,6 @@ try {
     $estadoTela['pedidos'][$novo]['revisao_solicitada'] = ['previa' => $codigo, 'total_sugestoes' => 2];
     $estadoTela['pedidos'][$novo]['resultado']['previa_vendas'][0]['data_venda'] = $inicio . 'T10:30';
     ivbVendasFila(static function (&$estado) use ($estadoTela): array { $estado = $estadoTela; return []; }, 1);
-    $pdo_master = new PDO('sqlite::memory:');
     $pdo_master->exec('CREATE TABLE fechamento_ivb_config (empresa_id INT, parametros TEXT)');
     $pdo_master->prepare('INSERT INTO fechamento_ivb_config VALUES (1, ?)')->execute([json_encode($config)]);
     $empresaId = 1;
@@ -330,6 +344,7 @@ try {
     ];
     $res['pendencias'][0]['outros_produtos'][0]['sugestao']['saldo'] = '2';
     unset($res);
+    $pdo_master->exec('DELETE FROM ivb_vendas_pedidos');
     ivbVendasFila(static function (&$estado) use ($estadoSugestoes): array { $estado = $estadoSugestoes; return []; }, 1);
     ob_start();
     require $mod . '/ivb_vendas_manual_painel.php';
@@ -342,6 +357,8 @@ try {
     unset($_SERVER['HTTPS']);
     conferirVendasManual(false, ivbVendasAtivo(1));
 } finally {
+    unlink($site . '/config/conexao.php');
+    rmdir($site . '/config');
     foreach (array_merge([$marcador, $hash, $fila . '/vendas-manuais.lock', $fila . '/vendas-manuais.json'],
                          array_map(static function ($nome) use ($mod) { return $mod . '/' . $nome; }, $fontes)) as $arquivo) {
         if (is_file($arquivo)) { unlink($arquivo); }

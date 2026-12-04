@@ -57,7 +57,12 @@ try {
                     && ($estado['pedidos'][$id]['situacao'] ?? null) === 'conferencia') {
                     $estado['pedidos'][$id]['conflito_no_begin'] = true;
                 }
-                return ivbVendasRetirar($estado, $suporta);
+                $role = $suporta ? ($cap['role_antes_insert'] ?? null) : null;
+                if (ivbProducaoCanalHex($role, 32) && ($estado['ativo'] ?? null) === $role
+                    && ($estado['pedidos'][$role]['situacao'] ?? null) === 'conferencia') {
+                    $estado['pedidos'][$role]['role_antes_insert'] = true;
+                }
+                return ivbVendasRetirar($estado, $suporta, $role);
             }, $empresa);
         } else {
             $raw = file_get_contents('php://input', false, null, 0, IVB_PRODUCAO_CANAL_LIMITE + 1);

@@ -80,6 +80,26 @@ class ExecucaoManualVendasTest(unittest.TestCase):
             self.rodar()
         self.princ.assert_not_called()
 
+    def test_mesmo_pedido_role_antes_do_insert(self):
+        pedido = 'a' * 32
+        self.aux.side_effect = ValueError('Conta ou role fora do escopo.')
+        with self.assertRaises(ValueError):
+            self.rodar()
+        linhas = ['etapa=inicio', 'etapa=gravacao_auxiliar aptas=1',
+                  'etapa=gravacao_auxiliar venda=- erro=ValueError motivo=Conta ou role fora do escopo. '
+                  'codigos=[] local=gravar_documentos_producao_ivb.py:353:executar',
+                  'etapa=recibo_local situacao=conferencia integradas=0', 'etapa=recibo_confirmado']
+        self.diario.with_name('vendas-diagnostico.log').write_text(
+            ''.join(f'INFO pedido={pedido} {e}\n' for e in linhas), encoding='utf-8')
+        self.assertEqual((pedido, 'role'), conferir_reserva_local(self.diario))
+        self.aux.side_effect = lambda _, dados: hashlib.sha256(dados).hexdigest()
+        def repetir():
+            return executar_vendas_manual(self.diario, pedido, self.plano, self.aux, self.princ, reserva_de=pedido)
+        self.assertEqual(1, repetir()['integradas'])
+        with self.assertRaises(VendasAguardandoConferencia):
+            repetir()
+        self.princ.assert_called_once()
+
     def test_relatorio_distingue_falhas_no_auxiliar_e_no_principal(self):
         for falha_no_auxiliar in (True, False):
             with self.subTest(falha_no_auxiliar=falha_no_auxiliar):
