@@ -234,6 +234,7 @@ function ivbVendasEstadoPrevia(array $pedido): array
     return [
         'aguardando' => in_array($situacao, ['pendente', 'executando'], true),
         'etapa' => $situacao === 'pendente' ? 'Na fila, aguardando o agente' : $ultima,
+        'selo' => ['pendente' => 'Na fila', 'executando' => 'Em execução'][$situacao] ?? null,
     ];
 }
 

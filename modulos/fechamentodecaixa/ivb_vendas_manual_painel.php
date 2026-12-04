@@ -153,7 +153,10 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
         }
         $principalVenda = $pedidoVenda['id'] === $destaqueVenda;
         $situacaoVenda = $pedidoVenda['situacao'];
-        $statusVenda = [
+        $seloPreviaVenda = $ePreviaVenda ? ivbVendasEstadoPrevia($pedidoVenda)['selo'] : null;
+        $atributoSeloVenda = $seloPreviaVenda !== null && ($acompanhadaVenda['id'] ?? null) === $pedidoVenda['id']
+            ? ' data-ivb-selo-previa' : '';
+        $statusVenda = $seloPreviaVenda ?? [
             'pendente' => 'Na fila', 'executando' => 'Em andamento', 'concluido' => 'Concluída',
             'conferencia' => 'Aguardando conferência', 'encerrado sem envio' => 'Encerrado sem envio',
         ][$situacaoVenda] ?? ucfirst($situacaoVenda);
@@ -184,7 +187,7 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
                     <?php if ($ePreviaVenda && isset($resultadoVenda['previa_vendas'])): ?>
                         <span class="badge text-bg-light border">Somente prévia · Nenhuma venda enviada</span>
                     <?php else: ?>
-                        <span class="badge text-bg-light border"><?= $escVenda(isset($resultadoVenda['revisar_previa']) ? 'Requer nova consulta' : $statusVenda) ?></span>
+                        <span class="badge text-bg-light border"<?= $atributoSeloVenda ?>><?= $escVenda(isset($resultadoVenda['revisar_previa']) ? 'Requer nova consulta' : $statusVenda) ?></span>
                     <?php endif; ?>
                 </div>
         <?php else: ?>
@@ -195,7 +198,7 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
             <?php endif; ?>
             <details class="border-bottom py-2" <?= $acompanhaRevisaoVenda ? 'open' : '' ?>>
             <summary class="small"><?= !$ePreviaVenda ? 'Envio' : (isset($pedidoVenda['revisao_solicitada']) ? 'Revisão de sugestões' : 'Consulta') ?>
-                · <?= $escVenda($periodoVenda) ?> · <?= $escVenda($statusVenda) ?>
+                · <?= $escVenda($periodoVenda) ?> · <span<?= $atributoSeloVenda ?>><?= $escVenda($statusVenda) ?></span>
                 <?php if (!$ePreviaVenda && ($confirmadasVenda !== null || $concluidoVenda)): ?>
                     · <?= $confirmadasVenda !== null ? count($confirmadasVenda) : (int)$resultadoVenda['integradas'] ?> confirmadas no auxiliar
                 <?php endif; ?>

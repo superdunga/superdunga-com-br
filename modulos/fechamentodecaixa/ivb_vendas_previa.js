@@ -55,6 +55,7 @@ const acompanhamentoIvb = document.querySelector('[data-ivb-estado-previa], [dat
 if (acompanhamentoIvb) {
     let tentativasIvb = 0;
     const etapaPreviaIvb = acompanhamentoIvb.querySelector('[data-ivb-etapa-previa]');
+    const seloPreviaIvb = acompanhamentoIvb.querySelector('[data-ivb-selo-previa]');
     function conferirPreviaIvb() {
         if (document.hidden) {
             window.setTimeout(conferirPreviaIvb, 15000);
@@ -76,6 +77,10 @@ if (acompanhamentoIvb) {
                 if (estado && estado.aguardando === false) {
                     window.location.reload();
                 } else {
+                    if (seloPreviaIvb && estado && typeof estado.selo === 'string'
+                        && seloPreviaIvb.textContent !== estado.selo) {
+                        seloPreviaIvb.textContent = estado.selo;
+                    }
                     if (etapaPreviaIvb && estado && typeof estado.etapa === 'string'
                         && etapaPreviaIvb.textContent !== estado.etapa) {
                         etapaPreviaIvb.textContent = estado.etapa;

@@ -54,13 +54,14 @@ try {
     conferirVendasManual([], $estadoPorMinuto);
     conferirVendasManual(202, ivbVendasPedir($estadoPorMinuto, 7, $codigo, $fim . 'T10:30', $fim . 'T10:30', $config)[0]);
     conferirVendasManual('pendente', ivbVendasPreviaOperador($estadoPorMinuto, 7, $codigo)['situacao']);
-    conferirVendasManual(['aguardando' => true, 'etapa' => 'Na fila, aguardando o agente'],
+    conferirVendasManual(['aguardando' => true, 'etapa' => 'Na fila, aguardando o agente', 'selo' => 'Na fila'],
         ivbVendasEstadoPrevia(ivbVendasPreviaOperador($estadoPorMinuto, 7, $codigo)));
     conferirVendasManual(null, ivbVendasPreviaOperador($estadoPorMinuto, 8, $codigo));
     conferirVendasManual(null, ivbVendasPreviaOperador($estadoPorMinuto, 7, [$codigo]));
     conferirVendasManual(null, ivbVendasRevisaoOperador($estadoPorMinuto, 7, $codigo));
     $pedidoPorMinuto = ivbVendasRetirar($estadoPorMinuto)[1]['pedido'];
-    conferirVendasManual(true, ivbVendasEstadoPrevia($estadoPorMinuto['pedidos'][$codigo])['aguardando']);
+    conferirVendasManual(['aguardando' => true, 'etapa' => 'Pedido recebido pelo agente', 'selo' => 'Em execução'],
+        ivbVendasEstadoPrevia($estadoPorMinuto['pedidos'][$codigo]));
     conferirVendasManual(200, ivbVendasRegistrarEtapa($estadoPorMinuto, ['id' => $codigo, 'etapa' => 'coleta'])[0]);
     conferirVendasManual(200, ivbVendasRegistrarEtapa($estadoPorMinuto, ['id' => $codigo, 'etapa' => 'estoque'])[0]);
     conferirVendasManual(200, ivbVendasRegistrarEtapa($estadoPorMinuto, ['id' => $codigo, 'etapa' => 'coleta'])[0]);
@@ -78,7 +79,7 @@ try {
     unset($reciboComFalha['resultado']['previa_vendas'], $reciboComFalha['resultado']['relatorio']);
     $reciboComFalha['resultado']['revisar_previa'] = 'consulta_falhou';
     conferirVendasManual(200, ivbVendasConcluir($estadoComFalha, $reciboComFalha)[0]);
-    conferirVendasManual(['aguardando' => false, 'etapa' => 'Conferindo produtos e estoque no auxiliar'],
+    conferirVendasManual(['aguardando' => false, 'etapa' => 'Conferindo produtos e estoque no auxiliar', 'selo' => null],
         ivbVendasEstadoPrevia($estadoComFalha['pedidos'][$codigo]));
     conferirVendasManual(200, ivbVendasConcluir($estadoPorMinuto, $reciboPorMinuto)[0]);
     conferirVendasManual('concluido', ivbVendasPreviaOperador($estadoPorMinuto, 7, $codigo)['situacao']);
@@ -244,6 +245,20 @@ try {
     conferirVendasManual(true, strpos($tela, 'Sugestões revisadas. Nenhuma venda enviada.') !== false);
     conferirVendasManual(1, substr_count($tela, 'name="modo_vendas" value="gravar"'));
     conferirVendasManual(true, strpos($tela, '<details class="border-top pt-3 mb-3" >') !== false);
+    conferirVendasManual(0, substr_count($tela, 'data-ivb-selo-previa'));
+    $estadoTela['pedidos'][$novo]['situacao'] = 'executando';
+    $estadoTela['ativo_previa'] = $novo;
+    unset($estadoTela['pedidos'][$novo]['resultado']);
+    ivbVendasFila(static function (&$estado) use ($estadoTela): array { $estado = $estadoTela; return []; }, 1);
+    foreach ([true, false] as $mostrarRevisao) {
+        if (!$mostrarRevisao) { unset($_GET['revisao_venda']); }
+        ob_start();
+        require $mod . '/ivb_vendas_manual_painel.php';
+        $tela = ob_get_clean();
+        conferirVendasManual(1, substr_count($tela, 'data-ivb-selo-previa>Em execução</span>'));
+        conferirVendasManual(true, strpos($tela, $mostrarRevisao ? '<span data-ivb-selo-previa' :
+            '<span class="badge text-bg-light border" data-ivb-selo-previa') !== false);
+    }
     unset($_SERVER['HTTPS']);
     conferirVendasManual(false, ivbVendasAtivo(1));
 } finally {
