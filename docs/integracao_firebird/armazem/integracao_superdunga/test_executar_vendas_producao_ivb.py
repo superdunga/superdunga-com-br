@@ -179,8 +179,12 @@ class ExecucaoManualVendasTest(unittest.TestCase):
             conexoes[lado] = dict(leitura=Mock(return_value=con), escrita=Mock(), usuario_leitura='LEITOR',
                                   usuario_escrita='GRAVADOR', caminho=lado, identidade='banco')
 
+        cms = {22: 2, 23: 3}
+
         def planejar(*args, **kw):
             docs = [dict(origem=i) for i in (22, 23) if kw['selecionadas'] is None or i in kw['selecionadas']]
+            kw['recebimentos'].update({f'{i}:{cm}': dict(origem=i, cm=cm, motivo=None, valor='10.00')
+                                       for i, cm in cms.items()})
             if kw['detalhes'] is not None:
                 kw['detalhes'].update({doc['origem']: {'itens': [], 'data_venda': '2026-11-30T10:30'} for doc in docs})
             kw['relatorio']['selecionadas'] = len(docs)
@@ -189,18 +193,24 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         fdb = SimpleNamespace(**dict.fromkeys(('isc_tpb_version3', 'isc_tpb_read', 'isc_tpb_concurrency', 'isc_tpb_nowait'), 3))
         modulo = 'executar_vendas_producao_ivb.'
         with patch.dict('sys.modules', {'fdb': fdb}), patch(modulo + 'identidade', return_value='banco'), \
-                patch(modulo + 'contratos_documentos'), patch(modulo + 'executor_documentos', side_effect=[self.princ, self.aux] * 3), \
+                patch(modulo + 'contratos_documentos'), patch(modulo + 'executor_documentos', side_effect=[self.princ, self.aux] * 4), \
                 patch(modulo + 'planejar_vendas', side_effect=planejar):
             def rodar(**opcoes):
                 return integrar_vendas(self.diario, 'a' * 32, date(2026, 11, 30), config={}, mapa={}, mapa_vendas={},
                                        conexoes=conexoes, **opcoes)
             previa = rodar()
             self.assertEqual([22, 23], [v['origem'] for v in previa['previa_vendas']])
+            self.assertEqual([(22, 2), (23, 3)], [(r['origem'], r['cm']) for r in previa['previa_recebimentos']])
             self.assertEqual('2026-11-30T10:30', previa['previa_vendas'][0]['data_venda'])
             self.assertEqual('dados_alterados', rodar(modo='gravar', aprovadas={22: 'a' * 64})['revisar_previa'])
             self.aux.assert_not_called()
             self.princ.assert_not_called()
             hash_aprovado = previa['previa_vendas'][0]['hash']
+            cms[22] = 15
+            self.assertEqual('dados_alterados', rodar(modo='gravar', aprovadas={22: hash_aprovado})['revisar_previa'])
+            self.aux.assert_not_called()
+            self.princ.assert_not_called()
+            cms[22] = 2
             retorno = rodar(modo='gravar', aprovadas={22: hash_aprovado})
             self.assertEqual([22], retorno['relatorio']['vendas_confirmadas_auxiliar'])
             self.aux.assert_called_once()

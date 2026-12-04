@@ -294,7 +294,7 @@ function ivbVendasConcluir(array &$estado, array $recibo): array
         foreach ($estado['pedidos'] as &$antigo) {
             if (isset($antigo['resultado']['previa_vendas'])) {
                 $antigo['hash_recibo'] = hash('sha256', serialize($antigo['resultado']));
-                unset($antigo['resultado']['previa_vendas'], $antigo['resultado']['pendencias']);
+                unset($antigo['resultado']['previa_vendas'], $antigo['resultado']['previa_recebimentos'], $antigo['resultado']['pendencias']);
             }
         }
         unset($antigo);

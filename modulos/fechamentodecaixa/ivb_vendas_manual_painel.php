@@ -132,6 +132,13 @@ $historicoVendaAberto = $pedidoVisivelRevisao !== null && $pedidoVisivelRevisao 
         $qtAptasVenda = $relatorioVenda['aptas'] ?? null;
         $qtPendenciasVenda = $qtAptasVenda !== null ? (int)$relatorioVenda['selecionadas'] - $qtAptasVenda
             : ($concluidoVenda && !isset($resultadoVenda['revisar_previa']) ? count($resultadoVenda['pendencias'] ?? []) : '—');
+        $recebimentosPrevia = $resultadoVenda['previa_recebimentos'] ?? null;
+        $vendasBloqueadasPorCm = [];
+        foreach ($recebimentosPrevia ?? [] as $grupoRecebimento) {
+            if (($grupoRecebimento['motivo'] ?? null) !== null) {
+                $vendasBloqueadasPorCm[(int)$grupoRecebimento['origem']] = true;
+            }
+        }
         $principalVenda = $pedidoVenda['id'] === $destaqueVenda;
         $situacaoVenda = $pedidoVenda['situacao'];
         $statusVenda = [
@@ -185,11 +192,17 @@ $historicoVendaAberto = $pedidoVisivelRevisao !== null && $pedidoVisivelRevisao 
             <?php if ($resultadoVenda !== null): ?>
                 <dl class="row g-2 py-2 mb-3 <?= $principalVenda ? 'border-bottom' : 'small' ?>">
                     <div class="col-4 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Encontradas</dt>
-                        <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= $escVenda($relatorioVenda['selecionadas'] ?? '—') ?></dd></div>
+                        <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= $escVenda(
+                            ($recebimentosPrevia !== null ? ($relatorioVenda['vendas_com_recebimento'] ?? null) : null)
+                            ?? $relatorioVenda['selecionadas'] ?? '—') ?></dd></div>
                     <div class="col-4 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Aptas para envio</dt>
                         <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= $escVenda($qtAptasVenda ?? '—') ?></dd></div>
-                    <div class="col-4 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Com pendências</dt>
+                    <div class="col-4 col-md-auto pe-md-4"><dt class="small fw-normal text-muted"><?= $recebimentosPrevia !== null ? 'Pendências de estoque' : 'Com pendências' ?></dt>
                         <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= $escVenda($qtPendenciasVenda) ?></dd></div>
+                    <?php if ($vendasBloqueadasPorCm): ?>
+                    <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Bloqueadas por CM ou valor</dt>
+                        <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= count($vendasBloqueadasPorCm) ?></dd></div>
+                    <?php endif; ?>
                     <?php if (!$ePreviaVenda): ?>
                     <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Gravadas no auxiliar</dt>
                         <dd class="fw-semibold mb-0"><?= $escVenda($confirmadasVenda !== null
@@ -200,6 +213,42 @@ $historicoVendaAberto = $pedidoVisivelRevisao !== null && $pedidoVisivelRevisao 
                             <dd class="fw-semibold mb-0"><?= (int)$pedidoVenda['aptas_fora_do_envio'] ?></dd></div>
                     <?php endif; ?>
                 </dl>
+                <?php if ($recebimentosPrevia !== null): ?>
+                    <?php
+                    $motivosRecebimento = [
+                        'multiplos_cms' => 'Bloqueado: mais de um CM no filtro',
+                        'recebimento_diferente_da_venda' => 'Bloqueado: valor diferente do total da venda',
+                        'valor_invalido' => 'Bloqueado: valor de parcela inválido',
+                    ];
+                    ?>
+                    <details class="mb-3" <?= $principalVenda && $vendasBloqueadasPorCm ? 'open' : '' ?>>
+                        <summary class="fw-semibold">Recebimentos por venda e CM (<?= count($recebimentosPrevia) ?>)</summary>
+                        <div class="table-responsive mt-2">
+                            <table class="table table-sm mb-0">
+                                <thead><tr><th>Venda</th><th>CM original</th><th>CM para filtro</th><th>Origem</th>
+                                    <th class="text-end">Valor</th><th>Situação</th></tr></thead>
+                                <tbody>
+                                <?php foreach ($recebimentosPrevia as $grupoRecebimento): ?>
+                                    <tr>
+                                        <td><?= (int)$grupoRecebimento['origem'] ?></td>
+                                        <td><?= (int)$grupoRecebimento['cm_original'] ?></td>
+                                        <td>
+                                            <?= (int)$grupoRecebimento['cm'] ?>
+                                            <?php if (!empty($grupoRecebimento['cms_somados'])): ?>
+                                                <small class="d-block text-muted">Inclui CM <?= $escVenda(implode(', ', $grupoRecebimento['cms_somados'])) ?></small>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td><?= $grupoRecebimento['parcelas'] ? 'CR001' : 'EST007' ?></td>
+                                        <td class="text-end text-nowrap"><?= $grupoRecebimento['valor'] === null ? '—'
+                                            : 'R$ ' . number_format((float)$grupoRecebimento['valor'], 2, ',', '.') ?></td>
+                                        <td><?= $escVenda($motivosRecebimento[$grupoRecebimento['motivo'] ?? ''] ?? 'Segue para análise de estoque') ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                <?php endif; ?>
                 <?php if ($confirmadasVenda): ?>
                     <p>Vendas gravadas no auxiliar (IDs do principal): <?= $escVenda(implode(', ', $confirmadasVenda)) ?></p>
                 <?php endif; ?>

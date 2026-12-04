@@ -10,7 +10,10 @@ from gravar_cadastros_producao_ivb import nome
 from homologar_vendas_ivb import (
     VendaParaRevisar, completar_substituicoes_auxiliar, ler_origem, preparar_no_auxiliar,
 )
-from parametros_vendas_ivb import consulta_vendas, janela_vendas_producao, parametros_vendas, tabela_leitura
+from parametros_vendas_ivb import (
+    consulta_recebimentos_vendas, consulta_vendas, grupos_recebimentos_vendas, janela_vendas_producao,
+    parametros_vendas, tabela_leitura,
+)
 from plano_documentos_manual_ivb import preparar_vendas_aptas
 from preparar_venda_ivb import linhas_ativas, tem_fracao
 
@@ -36,14 +39,15 @@ def permissoes_leitura_vendas(lado, mapa, *, empresa=1, codigo_firebird=1):
     codigo = codigo_empresa(codigo_firebird)
     funcao = tabela_leitura('SALDO', empresa)
     yield f'CREATE ROLE {role}'
-    cabecalho = 'EMPRESA VENDACONTADOR REGIMPORT REGDISAB REGSTAMP FINANCGERADO TIPOVENDA CMCONTADOR CANCELADO DTCANCELADO CLIENTE DTVENDA'
+    cabecalho = 'EMPRESA VENDACONTADOR REGIMPORT REGDISAB REGSTAMP FINANCGERADO TIPOVENDA CMCONTADOR CANCELADO DTCANCELADO CLIENTE DTVENDA DTLANC TOTGERAL'
     itens = 'EMPRESA ITEMVENDACONTADOR VENDACONTA PRODUTO QTDE CANCELADO CFOPVENDA CSTITEM TRIBUTACAO'
     if lado == 'principal':
         def campos(secao, extras):
             return sorted(set(extras.split()) | {nome(r['campo_lido'].upper())
                           for r in mapa[secao]['ligacoes'].values() if r['tipo'] == 'leitura_jdbc'})
         tabelas = {'EST007': campos('cabecalho', cabecalho), 'EST008': campos('itens', itens),
-                   'CR002': 'EMPRESA CLICONTADOR TIPOCLIENTE NOME CPF CGC'.split()}
+                   'CR002': 'EMPRESA CLICONTADOR TIPOCLIENTE NOME CPF CGC'.split(),
+                   'CR001': 'EMPRESA CRCONTADOR TIPODOCORIGEM NUMDOCORIGEM CMCONTADOR VLRPARCELA'.split()}
     else:
         yield f"""CREATE FUNCTION {funcao} (CODIGO TYPE OF COLUMN EST004.CODPRODUTO)
           RETURNS NUMERIC(18, 8) SQL SECURITY DEFINER AS DECLARE VARIABLE SALDO NUMERIC(18, 8);
@@ -61,13 +65,14 @@ def permissoes_leitura_vendas(lado, mapa, *, empresa=1, codigo_firebird=1):
         if tabela == 'EST004':
             selecao += f', {funcao}(E.CODPRODUTO) AS SALDO'
         view = tabela_leitura(tabela, empresa)
-        yield f'CREATE VIEW {view} AS SELECT {selecao} FROM {tabela} E WHERE E.EMPRESA = {codigo}'
+        filtro = " AND E.TIPODOCORIGEM = 'VENDA'" if tabela == 'CR001' else ''
+        yield f'CREATE VIEW {view} AS SELECT {selecao} FROM {tabela} E WHERE E.EMPRESA = {codigo}{filtro}'
         yield f'GRANT SELECT ON {view} TO ROLE {role}'
 
 
 def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=None, leitura_producao=True,
                     empresa=1, origem_firebird=1, destino=1, relatorio=None, selecionadas=None,
-                    detalhes=None):
+                    detalhes=None, recebimentos=None):
     """Read the configured candidates, never write or reserve a destination number."""
     empresa, origem_firebird, destino = map(codigo_empresa, (empresa, origem_firebird, destino))
     if any(str(config.get(k, 1)) != str(v) for k, v in (('EmpOrigem', origem_firebird), ('EmpDestino', destino))):
@@ -78,8 +83,19 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
         raise ValueError('O executor de producao exige verificacao de estoque.')
     janela = (origem_firebird, *janela_vendas_producao(fim, config | {'DataInicialVendas': opcoes['DataInicialVendas']}))
     por_minuto = isinstance(fim, datetime)
-    sql, binds = consulta_vendas(janela, opcoes, leitura_producao=leitura_producao, por_minuto=por_minuto)
+    sql, binds = consulta_vendas(janela, opcoes, leitura_producao=leitura_producao, por_minuto=por_minuto,
+                                 aplicar_filtro_cm=recebimentos is None)
     candidatos = {numero: data for numero, data, _ in origem.execute(sql, binds).fetchall()}
+    elegiveis = {}
+    if recebimentos is not None:
+        sql, binds = consulta_recebimentos_vendas(janela, opcoes, leitura_producao=leitura_producao,
+                                                 por_minuto=por_minuto)
+        recebimentos.update(grupos_recebimentos_vendas(origem.execute(sql, binds).fetchall(), opcoes))
+        elegiveis = {g['origem']: g for g in recebimentos.values() if g['motivo'] is None}
+        candidatos = {numero: data for numero, data in candidatos.items() if numero in elegiveis}
+        if relatorio is not None:
+            relatorio.update(grupos_recebimento=len(recebimentos),
+                             vendas_com_recebimento=len({g['origem'] for g in recebimentos.values()}))
     escolhas = escolhas or {}
     if selecionadas is not None:
         candidatos = {numero: data for numero, data in candidatos.items() if numero in selecionadas}
@@ -115,6 +131,8 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
                                            leitura_producao=leitura_producao, origem=origem_firebird)
             if marcada:
                 raise VendaParaRevisar('marcacao_origem_inconsistente', 'Venda ja marcada.')
+            if numero in elegiveis:
+                entrada['venda']['CMCONTADOR'] = elegiveis[numero]['cm']
             entrada = completar_substituicoes_auxiliar(auxiliar, entrada, opcoes, leitura_producao=leitura_producao,
                                                        destino=destino)
             _, plano, esperados, quantidades, saldos = preparar_no_auxiliar(

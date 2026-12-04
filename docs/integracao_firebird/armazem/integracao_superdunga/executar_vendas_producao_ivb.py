@@ -130,6 +130,7 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
     executar = {}
     relatorio = novo_relatorio_vendas()
     detalhes = {} if modo == 'previa' else None
+    recebimentos = {}
     if modo != 'previa' and (modo != 'gravar' or not aprovadas):
         raise ValueError('Nenhuma venda explicitamente aprovada.')
     with ExitStack() as pilha:
@@ -158,18 +159,22 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
                                     contratos, fim, config=config, escolhas=escolhas,
                                     empresa=empresa, origem_firebird=origem, destino=destino,
                                     relatorio=relatorio, selecionadas=aprovadas if modo == 'gravar' else None,
-                                    detalhes=detalhes)
+                                    detalhes=detalhes, recebimentos=recebimentos)
         except Exception as erro:
             raise RelatorioVendasInterrompido(relatorio, []) from erro
     relatorio.update(etapa='preparacao_gravacao', aptas=len(plano['documentos']))
-    hashes = {doc['origem']: assinatura_plano(doc) for doc in plano['documentos']}
+    por_venda = {g['origem']: g for g in recebimentos.values() if g['motivo'] is None}
+    hashes = {doc['origem']: hashlib.sha256(serializar({
+        'plano': assinatura_plano(doc), 'recebimento': por_venda[doc['origem']],
+    }).encode()).hexdigest() for doc in plano['documentos']}
     if modo == 'previa':
         previa = [dict(origem=numero, hash=hashes.get(numero),
                        itens=[{k: v for k, v in item.items() if v is not None and v is not False}
                               for item in detalhe['itens']],
                        **({'data_venda': detalhe['data_venda']} if 'data_venda' in detalhe else {}))
                   for numero, detalhe in detalhes.items()]
-        saida = dict(integradas=0, pendencias=plano['pendentes'], previa_vendas=previa, relatorio=relatorio)
+        saida = dict(integradas=0, pendencias=plano['pendentes'], previa_vendas=previa, relatorio=relatorio,
+                     previa_recebimentos=list(recebimentos.values()))
         if len(serializar(saida).encode()) > 175_000:
             # Return a small receipt rather than getting stuck on an oversized report.
             relatorio.update(aptas=None, etapa='somente_leitura', vendas_confirmadas_auxiliar=[])
