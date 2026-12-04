@@ -36,3 +36,7 @@ Before attributing an execution, update, log, scheduled task, or failure to a se
 ## Receipt import dates
 
 When a receipt import file provides a valid expected payment date, that date is authoritative and must be stored in `data_prevista`. Rules that calculate `data_prevista` from `data_venda` and `CMCONTADOR` are fallbacks only for layouts that do not provide an expected date. Never replace a valid date supplied by an acquirer file with a generic D+1 or D+30 calculation.
+
+## IVB Cadastros: validated production flow
+
+On 2026-12-04 the operator confirmed that the manual Cadastros process worked for company 1 (Armazem). Preserve this behavior. Do not change its button, selection criteria, queue, agents, or Firebird write and confirmation rules without explicit authorization specific to Cadastros. Work on Vendas, installation previews, or restoration diagnostics does not authorize changes to this flow. Do not use an integral preview count as a count of pending updates.

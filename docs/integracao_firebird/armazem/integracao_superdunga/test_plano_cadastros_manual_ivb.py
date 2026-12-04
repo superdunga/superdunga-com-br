@@ -1,10 +1,11 @@
 from datetime import datetime
 from decimal import Decimal
 import unittest
+import sqlite3
 from unittest.mock import patch
 
 from gerar_previa_cadastros_ivb import CADASTROS
-from plano_cadastros_manual_ivb import montar, selecionar
+from plano_cadastros_manual_ivb import montar, selecionar, dados_para_agente
 from planejar_carga_ivb import CADASTROS_OPCIONAIS
 
 
@@ -45,6 +46,25 @@ class PlanoCadastrosTest(unittest.TestCase):
         self.assertEqual({'EMPRESA': 1, 'CODPRODUTO': '000003'}, op['chave'])
         self.assertEqual({'DESCPRODUTO': 'ACUCAR', 'PRECOCUSTO': {'decimal': '4.50'},
                           'REGSTAMP': {'datetime': stamp.isoformat()}}, op['campos'])
+
+    def test_instalacao_nova_inclui_marcados_sem_liberar_envio(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        cur = db.cursor()
+        cur.execute('CREATE TABLE EST004 (EMPRESA, CODPRODUTO, DESCPRODUTO, PRECOCUSTO, REGSTAMP, REGIMPORT)')
+        codigos = [f'{i:06d}' for i in range(4987, 5004)]
+        cur.executemany("INSERT INTO EST004 VALUES (?,?, 'Produto', 1, 0, 'S')",
+                        [(e,c) for e in (1,2) for c in codigos])
+        db.row_factory = lambda cursor,row: tuple(datetime(2026,12,1) if d[0]=='REGSTAMP' else v
+                                                  for d,v in zip(cursor.description,row))
+        cfg = dict(IntegraCadastros='S', ImportProduto='S')
+        with patch('plano_cadastros_manual_ivb.selecionar',
+                   return_value=[(self.produto, ('EMPRESA','CODPRODUTO'), True)]):
+            inicial = montar(db.cursor(),self.mapa,cfg,instalacao_nova=True)
+            self.assertEqual([], montar(db.cursor(),self.mapa,cfg)['operacoes'])
+        self.assertEqual(codigos,[op['chave']['CODPRODUTO'] for op in inicial['operacoes']])
+        with self.assertRaises(ValueError):
+            dados_para_agente(inicial)
 
 
 if __name__ == '__main__':

@@ -132,6 +132,9 @@ def _validar(contrato, operacao, destino=1):
 
 
 def valor_parametro(valor):
+    if isinstance(valor, dict) and set(valor) == {'base64'} and isinstance(valor['base64'], str):
+        from base64 import b64decode
+        return b64decode(valor['base64'], validate=True)
     if isinstance(valor, dict) and set(valor) == {'decimal'} and isinstance(valor['decimal'], str):
         if not re.fullmatch(r'-?[0-9]{1,38}(?:\.[0-9]{1,38})?', valor['decimal']):
             raise ValueError('Decimal invalido no plano.')
