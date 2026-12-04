@@ -209,6 +209,54 @@ function ivbVendasPreviaOperador(array $estado, int $usuario, $id): ?array
     return $pedido;
 }
 
+function ivbVendasPlanejamentoRetomavel(array $p, int $usuario, string $perfil): bool
+{
+    $r = $p['resultado'] ?? [];
+    $rel = $r['relatorio'] ?? [];
+    return strtoupper($perfil) === 'MASTER' && $usuario > 0 && ($p['operador'] ?? null) === $usuario
+        && ($p['modo'] ?? null) === 'gravar' && ($p['situacao'] ?? null) === 'conferencia'
+        && !isset($p['retomado_por']) && !isset($p['retomada_de'])
+        && ($r['situacao'] ?? null) === 'conferencia' && ($r['integradas'] ?? null) === 0
+        && ($r['pendencias'] ?? null) === [] && ($rel['etapa'] ?? null) === 'planejamento'
+        && array_key_exists('aptas', $rel) && $rel['aptas'] === null
+        && array_key_exists('vendas_confirmadas_auxiliar', $rel) && $rel['vendas_confirmadas_auxiliar'] === null
+        && is_array($p['selecionadas'] ?? null) && count($p['selecionadas']) >= 1
+        && count($p['selecionadas']) <= 100 && ($rel['selecionadas'] ?? null) === count($p['selecionadas'])
+        && is_array($p['trocas'] ?? null) && ivbVendasRelatorioValido($r);
+}
+
+function ivbVendasRetomar(array &$estado, int $usuario, string $perfil, $original, string $novo, array $config): array
+{
+    $bloqueio = [409, ['erro' => 'Retomada indisponível: a fila ou a aprovação original mudou.']];
+    if (!ivbProducaoCanalHex($original, 32) || !ivbProducaoCanalHex($novo, 32)
+        || ($estado['ativo'] ?? null) !== $original || ($estado['ativo_previa'] ?? null) !== null
+        || isset($estado['pedidos'][$novo]) || count($estado['pedidos'] ?? []) >= 128) { return $bloqueio; }
+    $copia = $estado;
+    $p = array_pop($copia['pedidos']);
+    if (!is_array($p) || ($p['id'] ?? null) !== $original || !ivbVendasPlanejamentoRetomavel($p, $usuario, $perfil)) {
+        return $bloqueio;
+    }
+    foreach ($copia['pedidos'] as $anterior) {
+        if (in_array($anterior['situacao'] ?? '', ['pendente', 'executando'], true)) { return $bloqueio; }
+    }
+    // Rebuild through the original approval checks; never remove the failed request from actual history.
+    $previa = end($copia['pedidos']);
+    if (!$previa || ($previa['modo'] ?? '') !== 'previa') { return $bloqueio; }
+    $inicio = $p['config']['DataInicialVendas'] . (isset($p['config']['HoraInicialVendas']) ? 'T' . $p['config']['HoraInicialVendas'] : '');
+    $copia['ativo'] = null;
+    $res = ivbVendasPedir($copia, $usuario, $novo, $inicio, $p['fim'], $config, ['lote' => $previa['id']],
+        'gravar', array_map('strval', array_column($p['selecionadas'], 'origem')));
+    if ($res[0] !== 202) { return $bloqueio; }
+    $n = $copia['pedidos'][$novo];
+    foreach (['selecionadas', 'trocas', 'config', 'fim', 'operador', 'modo'] as $campo) {
+        if ($n[$campo] !== $p[$campo]) { return $bloqueio; }
+    }
+    $estado['pedidos'][$original]['retomado_por'] = $novo;
+    $estado['pedidos'][$novo] = $n + ['retomada_de' => $original, 'retomada_em_utc' => gmdate('c')];
+    $estado['ativo'] = $novo;
+    return $res;
+}
+
 function ivbVendasRevisaoOperador(array $estado, int $usuario, $id): ?array
 {
     $pedido = ivbVendasPreviaOperador($estado, $usuario, $id);

@@ -91,6 +91,49 @@ try {
         $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
     conferirVendasManual(null, ivbVendasPreviaOperador($estadoPorMinuto, 7, $envioPorMinuto));
     conferirVendasManual('10:30', ivbVendasRetirar($estadoPorMinuto)[1]['pedido']['config']['HoraInicialVendas']);
+    $falhaPlano = ['id' => $envioPorMinuto, 'resultado' => ['situacao' => 'conferencia', 'integradas' => 0,
+        'pendencias' => [], 'relatorio' => ['etapa' => 'planejamento', 'selecionadas' => 1, 'aptas' => null,
+            'vendas_confirmadas_auxiliar' => null]]];
+    conferirVendasManual(200, ivbVendasConcluir($estadoPorMinuto, $falhaPlano)[0]);
+    $reenvio = str_repeat('9', 32);
+    $retomar = static function (&$e, $u, $perfil, $c) use ($envioPorMinuto, $reenvio) {
+        return ivbVendasRetomar($e, $u, $perfil, $envioPorMinuto, $reenvio, $c)[0];
+    };
+    $e = $estadoPorMinuto;
+    conferirVendasManual(409, $retomar($e, 7, 'OPERADOR', $config));
+    conferirVendasManual(409, $retomar($e, 8, 'MASTER', $config));
+    conferirVendasManual(409, $retomar($e, 7, 'MASTER', $config + ['TiposReceb' => '3']));
+    conferirVendasManual($estadoPorMinuto, $e);
+    foreach (['gravacao_auxiliar', 'marcacao_principal', 'coleta', 'preparacao_gravacao'] as $etapa) {
+        $e = $estadoPorMinuto;
+        $e['pedidos'][$envioPorMinuto]['resultado']['relatorio']['etapa'] = $etapa;
+        $antes = $e;
+        conferirVendasManual(409, $retomar($e, 7, 'MASTER', $config));
+        conferirVendasManual($antes, $e);
+    }
+    foreach (['hash', 'trocas', 'ocupado', 'pendencia', 'depois', 'retentativa'] as $caso) {
+        $e = $estadoPorMinuto;
+        if ($caso === 'hash') { $e['pedidos'][$codigo]['resultado']['previa_vendas'][0]['hash'] = str_repeat('2',64); }
+        if ($caso === 'trocas') { $e['pedidos'][$envioPorMinuto]['trocas'][] = ['origem'=>41, 'produto'=>'000001', 'codigo'=>'000002']; }
+        if ($caso === 'ocupado') { $e['ativo_previa'] = $codigo; }
+        if ($caso === 'pendencia') { $e['pedidos'][$envioPorMinuto]['resultado']['pendencias'] = [['origem'=>41]]; }
+        if ($caso === 'depois') { $e['pedidos']['outro'] = ['id'=>'outro', 'situacao'=>'pendente']; }
+        if ($caso === 'retentativa') { $e['pedidos'][$envioPorMinuto]['retomada_de'] = $codigo; }
+        $antes = $e;
+        conferirVendasManual(409, $retomar($e, 7, 'MASTER', $config));
+        conferirVendasManual($antes, $e);
+    }
+    $e = $estadoPorMinuto;
+    conferirVendasManual(202, $retomar($e, 7, 'MASTER', $config));
+    conferirVendasManual($falhaPlano['resultado'], $e['pedidos'][$envioPorMinuto]['resultado']);
+    conferirVendasManual($reenvio, $e['pedidos'][$envioPorMinuto]['retomado_por']);
+    conferirVendasManual($envioPorMinuto, $e['pedidos'][$reenvio]['retomada_de']);
+    conferirVendasManual(409, $retomar($e, 7, 'MASTER', $config));
+    $retirado = ivbVendasRetirar($e)[1]['pedido'];
+    foreach (['config','modo','trocas','selecionadas','fim'] as $k) {
+        conferirVendasManual($e['pedidos'][$envioPorMinuto][$k], $retirado[$k]);
+    }
+    conferirVendasManual(null, ivbVendasRetirar($e)[1]['pedido']);
     $pedir = static function (&$estado) use ($codigo, $inicio, $fim, $config) {
         return ivbVendasPedir($estado, 7, $codigo, $inicio, $fim, $config);
     };

@@ -167,7 +167,7 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
             ? ' data-ivb-selo-previa' : '';
         $statusVenda = $seloPreviaVenda ?? [
             'pendente' => 'Na fila', 'executando' => 'Em andamento', 'concluido' => 'Concluída',
-            'conferencia' => 'Aguardando conferência', 'encerrado sem envio' => 'Encerrado sem envio',
+            'conferencia' => isset($pedidoVenda['retomado_por']) ? 'Retomado' : 'Aguardando conferência', 'encerrado sem envio' => 'Encerrado sem envio',
         ][$situacaoVenda] ?? ucfirst($situacaoVenda);
         $periodoVenda = ($inicioPedidoVenda === '' ? '' : $formatarHoraVenda($inicioPedidoVenda) . ' a ')
             . $formatarHoraVenda($pedidoVenda['fim']);
@@ -276,11 +276,25 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
                 <?php if ($confirmadasVenda): ?>
                     <p>Vendas gravadas no auxiliar (IDs do principal): <?= $escVenda(implode(', ', $confirmadasVenda)) ?></p>
                 <?php endif; ?>
-                <?php if ($conferenciaVenda): ?>
+                <?php if ($conferenciaVenda && !isset($pedidoVenda['retomado_por'])): ?>
                     <p class="text-danger">
                         Etapa: <?= $escVenda($etapasVenda[$relatorioVenda['etapa'] ?? ''] ?? 'Não registrada neste lote') ?>.
                         Confira os dois bancos antes de reenviar.
                     </p>
+                    <?php if ($manualVendaAtivo && $configVendaOk && !$previaEmAndamentoVenda
+                        && $ativoVenda === $pedidoVenda['id'] && $ultimoPedidoId === $ativoVenda
+                        && ivbVendasPlanejamentoRetomavel($pedidoVenda, $usuarioIvb, $perfilIvb ?? '')): ?>
+                        <form method="post" action="?secao=vendas" class="mb-3">
+                            <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
+                            <input type="hidden" name="modo_vendas" value="retomar">
+                            <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
+                            <div class="form-check mb-2">
+                                <input type="checkbox" required class="form-check-input" name="conferido_sem_gravacao" value="1" id="ivb-conferi-retomada">
+                                <label class="form-check-label" for="ivb-conferi-retomada">Conferi os dois bancos: nenhuma venda foi gravada no auxiliar ou marcada no principal.</label>
+                            </div>
+                            <button class="btn btn-primary" name="integrar_vendas_manual" value="1">Retomar <?= count($pedidoVenda['selecionadas']) ?> vendas com <?= count($pedidoVenda['trocas']) ?> substituições</button>
+                        </form>
+                    <?php endif; ?>
                 <?php endif; ?>
             <?php else: ?>
                 <?php if (in_array($situacaoVenda, ['pendente', 'executando'], true)): ?>
