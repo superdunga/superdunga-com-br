@@ -64,10 +64,10 @@ try {
     if ($manualVendaAtivo) {
         [$ativoVenda, $ultimosVenda, $ultimoPedidoId, $ativoEmConferenciaVenda, $previaEmAndamentoVenda,
             $pedidoRevisaoVenda] = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
-            $lista = array_filter(array_reverse($estado['pedidos'] ?? []), static function ($p) use ($usuarioIvb) {
+            $pedidos = array_diff_key($estado['pedidos'] ?? [], $estado['historico_oculto'] ?? []);
+            $lista = array_filter(array_reverse($pedidos), static function ($p) use ($usuarioIvb) {
                 return $p['operador'] === $usuarioIvb;
             });
-            $pedidos = $estado['pedidos'] ?? [];
             $ultimo = end($pedidos);
             $ativo = $estado['ativo'] ?? null;
             return [$ativo, array_values(array_slice($lista, 0, 10)), $ultimo['id'] ?? null,

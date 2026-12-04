@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/ivb_producao_canal.php';
+require_once __DIR__ . '/ivb_vendas_mysql.php';
 
 function ivbVendasAtivo(int $empresa): bool
 {
@@ -17,7 +18,11 @@ function ivbVendasAtivo(int $empresa): bool
 
 function ivbVendasFila(callable $operacao, int $empresa): array
 {
-    return ivbProducaoCanalTransacao($operacao, $empresa, true);
+    if (!ivbEmpresaHabilitada($empresa)) { throw new RuntimeException('Empresa IVB desabilitada.'); }
+    global $pdo_master;
+    require_once __DIR__ . '/../../config/conexao.php';
+    ivbVendaGarantirMigracao($pdo_master, $empresa);
+    return ivbVendaEstadoMysql($pdo_master, $empresa, $operacao);
 }
 
 function ivbVendasDataValida($data, DateTimeZone $fuso): bool
@@ -105,7 +110,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     $ativo = $estado['ativo'] ?? null;
     $emConferencia = $ativo !== null && ($estado['pedidos'][$ativo]['situacao'] ?? '') === 'conferencia';
     if (($estado['ativo_previa'] ?? null) !== null || ($ativo !== null && ($modo === 'gravar' || !$emConferencia))
-        || count($estado['pedidos'] ?? []) >= 128) {
+        || count(array_diff_key($estado['pedidos'] ?? [], $estado['historico_oculto'] ?? [])) >= 128) {
         return [409, ['erro' => 'Há um lote em andamento ou aguardando conferência.']];
     }
     $trocas = [];
@@ -114,7 +119,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     $selecionadas = [];
     if ($revisao) {
         $anterior = end($estado['pedidos']);
-        if (!$anterior || $anterior['operador'] !== $usuario || $anterior['situacao'] !== 'concluido'
+        if (!$anterior || isset($estado['historico_oculto'][$anterior['id']]) || $anterior['operador'] !== $usuario || $anterior['situacao'] !== 'concluido'
             || $anterior['id'] !== ($revisao['lote'] ?? null) || $anterior['fim'] !== $fim
             || $anterior['config'] !== $config || ($anterior['modo'] ?? '') !== 'previa'
             || !isset($anterior['resultado']['previa_vendas'])) {
@@ -201,7 +206,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
 
 function ivbVendasPreviaOperador(array $estado, int $usuario, $id): ?array
 {
-    if (!ivbProducaoCanalHex($id, 32)) { return null; }
+    if (!ivbProducaoCanalHex($id, 32) || isset($estado['historico_oculto'][$id])) { return null; }
     $pedido = $estado['pedidos'][$id] ?? [];
     if (($pedido['operador'] ?? null) !== $usuario || ($pedido['modo'] ?? null) !== 'previa') {
         return null;
@@ -230,7 +235,8 @@ function ivbVendasRetomar(array &$estado, int $usuario, string $perfil, $origina
     $bloqueio = [409, ['erro' => 'Retomada indisponível: a fila ou a aprovação original mudou.']];
     if (!ivbProducaoCanalHex($original, 32) || !ivbProducaoCanalHex($novo, 32)
         || ($estado['ativo'] ?? null) !== $original || ($estado['ativo_previa'] ?? null) !== null
-        || isset($estado['pedidos'][$novo]) || count($estado['pedidos'] ?? []) >= 128) { return $bloqueio; }
+        || isset($estado['historico_oculto'][$original]) || isset($estado['pedidos'][$novo])
+        || count(array_diff_key($estado['pedidos'] ?? [], $estado['historico_oculto'] ?? [])) >= 128) { return $bloqueio; }
     $copia = $estado;
     $p = array_pop($copia['pedidos']);
     $reserva = is_array($p) && ivbVendasConferirReserva($p, $usuario, $perfil);
