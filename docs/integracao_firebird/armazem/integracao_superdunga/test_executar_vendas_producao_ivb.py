@@ -95,6 +95,32 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         self.assertEqual(postar.call_args_list[1], postar.call_args_list[2])
         executar.assert_called_once_with(pedido)
 
+    def test_falha_do_planejamento_registra_venda_e_codigos_somente_no_log_local(self):
+        pedido = dict(id='a' * 32, fim='2026-12-01', config={}, trocas=[],
+                      modo='gravar', selecionadas=[dict(origem=22, hash='b' * 64)])
+        erro_fb = type('DatabaseError', (Exception,), {'__module__': 'fdb.fbcore'})
+        rel = novo_relatorio_vendas()
+        rel.update(etapa='planejamento', selecionadas=1)
+        def executar(_):
+            try:
+                raise erro_fb('SQLCODE: -551\n- no permission for SELECT access to TABLE EST007\n'
+                              '- SQL com dado_privado', -551, 335544352)
+            except erro_fb as causa:
+                falha = RelatorioVendasInterrompido(rel, [])
+                falha.venda = 22
+                raise falha from causa
+
+        postar = Mock(side_effect=[{'pedido': pedido}, {'ok': True}])
+        with self.assertLogs('ivb.vendas.manual', 'INFO') as log:
+            processar_pedido_vendas(postar, self.diario.with_suffix('.json'), executar)
+        texto = '\n'.join(log.output)
+        for detalhe in (pedido['id'], 'etapa=planejamento venda=22', 'DatabaseError', 'TABLE EST007',
+                        '-551', '335544352', 'etapa=recibo_confirmado'):
+            self.assertIn(detalhe, texto)
+        self.assertNotIn('dado_privado', texto)
+        self.assertEqual(postar.call_args.args[1]['resultado'],
+                         dict(situacao='conferencia', integradas=0, pendencias=[], relatorio=rel))
+
     def test_recibo_web_inclui_os_recebimentos_da_previa(self):
         pedido = {'id': 'a' * 32, 'fim': '2026-12-02', 'config': {}, 'trocas': [],
                   'modo': 'previa', 'selecionadas': []}

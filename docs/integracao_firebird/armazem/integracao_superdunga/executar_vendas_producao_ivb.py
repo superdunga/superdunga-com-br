@@ -3,8 +3,11 @@
 from contextlib import ExitStack, closing
 from datetime import date, datetime, timedelta, timezone
 import hashlib
+import logging
+from pathlib import Path
 import re
 import sqlite3
+from traceback import walk_tb
 
 from controle_lote_vendas_ivb import ler_json, salvar_json
 from controle_producao_ivb import serializar
@@ -14,6 +17,42 @@ from gerar_previa_cadastros_ivb import codigo_empresa
 from planejar_vendas_producao_ivb import planejar_vendas, role_leitura_vendas
 from plano_documentos_manual_ivb import dados_para_agente
 from plano_cadastros_manual_ivb import assinatura as assinatura_plano
+
+
+LOG = logging.getLogger('ivb.vendas.manual')
+
+
+def registrar_falha(pedido, erro, etapa):
+    causa = erro.__cause__ if isinstance(erro, RelatorioVendasInterrompido) and erro.__cause__ else erro
+    venda = getattr(erro, 'venda', None)
+    mensagem = causa.args[0] if causa.args and isinstance(causa.args[0], str) else ''
+    motivo = 'mensagem externa omitida'
+    local = '-'
+    for frame, linha in walk_tb(causa.__traceback__):
+        codigo = frame.f_code
+        if Path(codigo.co_filename).parent != Path(__file__).parent:
+            continue
+        local = f'{Path(codigo.co_filename).name}:{linha}:{codigo.co_name}'
+        # Only literal application diagnostics, never query parameters or row values.
+        if mensagem and mensagem in codigo.co_consts:
+            motivo = mensagem
+        if codigo.co_name in ('inserir_documento', 'marcar_documento', 'validar_documento'):
+            doc = frame.f_locals.get('documento')
+            if isinstance(doc, dict) and type(doc.get('origem')) is int:
+                venda = doc['origem']
+        if codigo.co_name == 'preparar_vendas_aptas' and isinstance(frame.f_locals.get('venda'), dict):
+            venda = frame.f_locals['venda'].get('venda_origem')
+    if causa.__class__.__module__.startswith('fdb.'):
+        linhas = [s.strip(' -\r') for s in mensagem.splitlines()]
+        seguros = [s for s in linhas if re.fullmatch(
+            r'(?:SQLCODE: -?\d+|(?:no permission for (?:SELECT|UPDATE|INSERT|EXECUTE) access to '
+            r'(?:TABLE|VIEW|COLUMN|PROCEDURE|FUNCTION) [\w.$]+)|(?:deadlock|update conflicts with concurrent update|'
+            r'lock conflict on no wait transaction|arithmetic exception, numeric overflow, or string truncation))',
+            s, re.I)]
+        motivo = '; '.join(seguros) or 'Firebird'
+    codigos = [n for n in causa.args[1:] if type(n) is int]
+    LOG.error('pedido=%s etapa=%s venda=%s erro=%s motivo=%s codigos=%s local=%s',
+              pedido, etapa, venda if type(venda) is int else '-', type(causa).__name__, motivo, codigos, local)
 
 
 class VendasAguardandoConferencia(RuntimeError):
@@ -42,6 +81,8 @@ def processar_pedido_vendas(postar, outbox, executar_pedido):
                 r'[a-f0-9]{32}', pedido.get('id', '')):
             raise ValueError('Pedido de vendas invalido.')
         try:
+            if pedido.get('modo') == 'gravar':
+                LOG.info('pedido=%s etapa=inicio', pedido['id'])
             retorno = executar_pedido(pedido)
             resultado = {'situacao': 'concluido', 'integradas': retorno['integradas'],
                          'pendencias': retorno['pendencias']}
@@ -49,16 +90,23 @@ def processar_pedido_vendas(postar, outbox, executar_pedido):
                 if campo in retorno:
                     resultado[campo] = retorno[campo]
         except RelatorioVendasInterrompido as erro:
+            registrar_falha(pedido['id'], erro, erro.relatorio['etapa'])
             resultado = dict(situacao='conferencia', integradas=0, pendencias=erro.pendencias,
                              relatorio=erro.relatorio)
-        except Exception:
+        except Exception as erro:
+            registrar_falha(pedido['id'], erro, 'executor')
             resultado = dict(situacao='conferencia', integradas=0, pendencias=[], relatorio=novo_relatorio_vendas())
         if pedido.get('modo') == 'previa' and resultado['situacao'] == 'conferencia':
             resultado.update(situacao='concluido', revisar_previa='consulta_falhou')
             resultado['relatorio'].update(etapa='somente_leitura', vendas_confirmadas_auxiliar=[])
         salvar_json(outbox, {'id': pedido['id'], 'resultado': resultado})
-    if postar('concluir_vendas', ler_json(outbox)).get('ok') is not True:
+        if pedido.get('modo') == 'gravar':
+            LOG.info('pedido=%s etapa=recibo_local situacao=%s integradas=%s', pedido['id'],
+                     resultado['situacao'], resultado['integradas'])
+    recibo = ler_json(outbox)
+    if postar('concluir_vendas', recibo).get('ok') is not True:
         raise RuntimeError('Servidor nao confirmou o recibo de vendas.')
+    LOG.info('pedido=%s etapa=recibo_confirmado', recibo['id'])
     outbox.unlink()
     return True
 
@@ -167,14 +215,23 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
             executar[lado] = executor_documentos(c['escrita'], lado, usuario=c['usuario_escrita'],
                                                   caminho=c['caminho'], identidade_esperada=c['identidade'],
                                                   contratos=contratos, empresa=empresa, origem=origem, destino=destino)
+        venda_atual = None
+
+        def acompanhar(numero):
+            nonlocal venda_atual
+            venda_atual = numero
+
         try:
             plano = planejar_vendas(cursores['principal'], cursores['auxiliar'], mapa_vendas,
                                     contratos, fim, config=config, escolhas=escolhas,
                                     empresa=empresa, origem_firebird=origem, destino=destino,
                                     relatorio=relatorio, selecionadas=aprovadas if modo == 'gravar' else None,
-                                    detalhes=detalhes, recebimentos=recebimentos, progresso=progresso)
+                                    detalhes=detalhes, recebimentos=recebimentos, progresso=progresso,
+                                    ao_analisar=acompanhar)
         except Exception as erro:
-            raise RelatorioVendasInterrompido(relatorio, []) from erro
+            falha = RelatorioVendasInterrompido(relatorio, [])
+            falha.venda = venda_atual
+            raise falha from erro
     if progresso:
         progresso('relatorio')
     relatorio.update(etapa='preparacao_gravacao', aptas=len(plano['documentos']))
@@ -246,11 +303,13 @@ def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_princ
         con.commit()
         if documentos:
             relatorio['etapa'] = 'gravacao_auxiliar'
+            LOG.info('pedido=%s etapa=gravacao_auxiliar aptas=%d', pedido, len(documentos))
             prova = aplicar_auxiliar({**base, 'lado': 'auxiliar'}, dados)
             if prova != assinatura:
                 raise VendasAguardandoConferencia('Gravacao no auxiliar sem comprovante valido.')
             relatorio.update(etapa='marcacao_principal', vendas_confirmadas_auxiliar=vendas)
             con.execute("UPDATE vendas_manuais SET etapa='auxiliar_confirmado' WHERE pedido=?", (pedido,))
+            LOG.info('pedido=%s etapa=marcacao_principal confirmadas_auxiliar=%d', pedido, len(documentos))
             prova_origem = marcar_principal({**base, 'lado': 'principal', 'prova_auxiliar': prova}, dados)
             if prova_origem != assinatura:
                 raise VendasAguardandoConferencia('Marcacao no principal sem comprovante valido.')

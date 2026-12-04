@@ -4,6 +4,7 @@ import argparse
 from contextlib import closing
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import ntpath
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 from agente_producao_ivb import transporte
-from executar_vendas_producao_ivb import executor_da_fila_vendas, processar_pedido_vendas
+from executar_vendas_producao_ivb import LOG, executor_da_fila_vendas, processar_pedido_vendas
 from gerar_previa_cadastros_ivb import codigo_empresa
 from gravar_cadastros_producao_ivb import identidade
 from gravar_documentos_producao_ivb import acesso, role_documentos
@@ -141,11 +142,21 @@ def main():
     executar = executor_da_fila_vendas(raiz / 'vendas.sqlite', mapa=mapa, mapa_vendas=mapa_vendas,
                                      conexoes=conexoes, empresa=empresa, origem=origem, destino=destino,
                                      postar_progresso=postar)
+    # Private service directory; UTC timestamps can be correlated with HTTPS receipts.
+    handler = RotatingFileHandler(raiz / 'vendas-diagnostico.log', maxBytes=2_000_000,
+                                  backupCount=3, encoding='utf-8')
+    formato = logging.Formatter('%(asctime)sZ %(levelname)s %(message)s', '%Y-%m-%dT%H:%M:%S')
+    formato.converter = time.gmtime
+    handler.setFormatter(formato)
+    LOG.addHandler(handler)
+    LOG.propagate = False
+    LOG.setLevel(logging.INFO)
+    LOG.info('empresa=%s etapa=agente_iniciado', empresa)
     while True:
         try:
             processar_pedido_vendas(postar, raiz / 'vendas-recibo.json', executar)
         except Exception as erro:
-            logging.warning('Canal de vendas: %s', type(erro).__name__)
+            LOG.warning('etapa=canal erro=%s', type(erro).__name__)
         time.sleep(15)
 
 

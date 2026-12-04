@@ -72,7 +72,7 @@ def permissoes_leitura_vendas(lado, mapa, *, empresa=1, codigo_firebird=1):
 
 def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=None, leitura_producao=True,
                     empresa=1, origem_firebird=1, destino=1, relatorio=None, selecionadas=None,
-                    detalhes=None, recebimentos=None, progresso=None):
+                    detalhes=None, recebimentos=None, progresso=None, ao_analisar=None):
     """Read the configured candidates, never write or reserve a destination number."""
     empresa, origem_firebird, destino = map(codigo_empresa, (empresa, origem_firebird, destino))
     if any(str(config.get(k, 1)) != str(v) for k, v in (('EmpOrigem', origem_firebird), ('EmpDestino', destino))):
@@ -121,6 +121,8 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
     if candidatos and progresso:
         progresso('estoque')
     for numero, data in candidatos.items():
+        if ao_analisar:
+            ao_analisar(numero)
         entrada = None
         diagnostico = {} if detalhes is not None else None
         if detalhes is not None:
@@ -169,6 +171,8 @@ def planejar_vendas(origem, auxiliar, mapa, contratos, fim, *, config, escolhas=
         registros.append({**plano, 'situacao': 'apta'})
         for produto, quantidade in quantidades.items():
             consumo[produto] += quantidade
+    if ao_analisar:
+        ao_analisar(None)
     resultado = preparar_vendas_aptas(registros, contratos, stamps, empresa=empresa, empresa_destino=destino)
     por_numero = {r['venda_origem']: r for r in registros}
     for item in resultado['pendentes']:
