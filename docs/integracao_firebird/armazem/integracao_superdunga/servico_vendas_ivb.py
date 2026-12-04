@@ -26,7 +26,7 @@ from planejar_vendas_producao_ivb import role_leitura_vendas
 ARQUIVOS_OFICIAIS = {'principal': r'C:\Adm_EmporioDunga\Data\ESTOQUE.FDB',
                     'auxiliar': r'C:\Administrativo\Data\ESTOQUE.FDB'}
 HOSTS = {'principal': {'localhost', '127.0.0.1'}, 'auxiliar': {'192.168.2.140'}}
-VIEWS = {'principal': ('EST007', 'EST008', 'CR002'), 'auxiliar': ('EST007', 'EST008', 'EST004')}
+VIEWS = {'principal': ('EST007', 'EST008', 'CR001', 'CR002'), 'auxiliar': ('EST007', 'EST008', 'EST004')}
 
 
 def configurar_conexoes(fdb, perfil):
@@ -90,7 +90,10 @@ def conferir_bancos(fdb, conexoes, empresa=1):
                              else [(t, acesso(lado, t, empresa)) for t in VIEWS[lado] if t in ('EST007', 'EST008')
                                    and (t == 'EST007' or lado == 'auxiliar')])
                     for tabela, view in views:
-                        campos = 'EMPRESA, PESADO, UNIDADE' if tabela == 'EST004' else 'EMPRESA'
+                        campos = {
+                            'EST004': 'EMPRESA, PESADO, UNIDADE, SALDO',
+                            'CR001': 'EMPRESA, CRCONTADOR, TIPODOCORIGEM, NUMDOCORIGEM, CMCONTADOR, VLRPARCELA',
+                        }.get(tabela, 'EMPRESA')
                         cur.execute(f'SELECT {campos} FROM {view} WHERE 1=0').fetchall()
                 finally:
                     con.rollback()

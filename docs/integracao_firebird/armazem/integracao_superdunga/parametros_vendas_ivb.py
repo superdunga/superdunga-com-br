@@ -99,9 +99,11 @@ def consulta_recebimentos_vendas(janela, config, *, leitura_producao=False, por_
     tabela = tabela_leitura('EST007', leitura_producao)
     cr = tabela_leitura('CR001', leitura_producao)
     candidatos = cabecalhos.rsplit('ORDER BY VENDACONTADOR', 1)[0]
+    # Firebird can widen SUM to INT128, which the legacy fdb driver cannot fetch.
     return f"""WITH CANDIDATOS AS ({candidatos})
         SELECT V.VENDACONTADOR, V.CMCONTADOR, V.TOTGERAL,
-               C.CMCONTADOR, SUM(C.VLRPARCELA), COUNT(C.CRCONTADOR), COUNT(C.VLRPARCELA)
+               C.CMCONTADOR, CAST(SUM(C.VLRPARCELA) AS NUMERIC(18, 8)),
+               COUNT(C.CRCONTADOR), COUNT(C.VLRPARCELA)
         FROM CANDIDATOS P
         JOIN {tabela} V ON V.EMPRESA = ? AND V.VENDACONTADOR = P.VENDACONTADOR
         LEFT JOIN {cr} C ON C.EMPRESA = V.EMPRESA AND C.NUMDOCORIGEM = V.VENDACONTADOR
