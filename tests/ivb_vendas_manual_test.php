@@ -105,6 +105,11 @@ PHP
     conferirVendasManual(202, ivbVendasPedir($estadoPorMinuto, 7, $envioPorMinuto, $fim . 'T10:30', $fim . 'T10:30',
         $config, ['lote' => $codigo], 'gravar', ['41'])[0]);
     conferirVendasManual(null, ivbVendasPreviaOperador($estadoPorMinuto, 7, $envioPorMinuto));
+    $pedidoEnvioStatus = ivbVendasPedidoStatusOperador($estadoPorMinuto, 7, $envioPorMinuto, 'gravar');
+    conferirVendasManual(true, ivbVendasEstadoPrevia($pedidoEnvioStatus)['aguardando']);
+    conferirVendasManual(null, ivbVendasPedidoStatusOperador($estadoPorMinuto, 8, $envioPorMinuto, 'gravar'));
+    $pedidoEnvioStatus['situacao'] = 'concluido';
+    conferirVendasManual(false, ivbVendasEstadoPrevia($pedidoEnvioStatus)['aguardando']);
     conferirVendasManual('10:30', ivbVendasRetirar($estadoPorMinuto)[1]['pedido']['config']['HoraInicialVendas']);
     $falhaPlano = ['id' => $envioPorMinuto, 'resultado' => ['situacao' => 'conferencia', 'integradas' => 0,
         'pendencias' => [], 'relatorio' => ['etapa' => 'planejamento', 'selecionadas' => 1, 'aptas' => null,

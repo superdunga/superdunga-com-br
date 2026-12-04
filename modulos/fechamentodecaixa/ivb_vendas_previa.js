@@ -92,7 +92,11 @@ if (acompanhamentoIvb) {
                 window.clearTimeout(prazo);
                 if (estado && estado.parar) return;
                 if (estado && estado.aguardando === false) {
-                    window.location.reload();
+                    if (new URL(url, window.location.href).searchParams.has('estado_envio_venda')) {
+                        window.location.replace('?secao=vendas');
+                    } else {
+                        window.location.reload();
+                    }
                 } else {
                     if (seloPreviaIvb && estado && typeof estado.selo === 'string'
                         && seloPreviaIvb.textContent !== estado.selo) {

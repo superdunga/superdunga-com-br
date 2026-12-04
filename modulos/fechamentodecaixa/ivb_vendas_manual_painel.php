@@ -96,9 +96,10 @@ $historicoVendaAberto = $pedidoVisivelRevisao !== null && $pedidoVisivelRevisao 
 $urlEstadoPreviaVenda = $urlEstadoRevisaoVenda;
 $acompanhadaVenda = $revisaoAguardandoVenda ? $pedidoRevisaoVenda : [];
 $pedidoAtualVenda = $ultimosVenda[0] ?? [];
-if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'previa'
+if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, ['previa', 'gravar'], true)
     && in_array($pedidoAtualVenda['situacao'] ?? '', ['pendente', 'executando'], true)) {
-    $urlEstadoPreviaVenda = '?secao=vendas&estado_previa_venda=' . rawurlencode($pedidoAtualVenda['id']);
+    $parametroEstado = $pedidoAtualVenda['modo'] === 'gravar' ? 'estado_envio_venda' : 'estado_previa_venda';
+    $urlEstadoPreviaVenda = '?secao=vendas&' . $parametroEstado . '=' . rawurlencode($pedidoAtualVenda['id']);
     $acompanhadaVenda = $pedidoAtualVenda;
 }
 ?>
@@ -173,7 +174,7 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
         }
         $principalVenda = $pedidoVenda['id'] === $destaqueVenda;
         $situacaoVenda = $pedidoVenda['situacao'];
-        $seloPreviaVenda = $ePreviaVenda ? ivbVendasEstadoPrevia($pedidoVenda)['selo'] : null;
+        $seloPreviaVenda = ivbVendasEstadoPrevia($pedidoVenda)['selo'];
         $atributoSeloVenda = $seloPreviaVenda !== null && ($acompanhadaVenda['id'] ?? null) === $pedidoVenda['id']
             ? ' data-ivb-selo-previa' : '';
         $statusVenda = $seloPreviaVenda ?? [

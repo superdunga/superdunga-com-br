@@ -206,9 +206,14 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
 
 function ivbVendasPreviaOperador(array $estado, int $usuario, $id): ?array
 {
+    return ivbVendasPedidoStatusOperador($estado, $usuario, $id, 'previa');
+}
+
+function ivbVendasPedidoStatusOperador(array $estado, int $usuario, $id, string $modo): ?array
+{
     if (!ivbProducaoCanalHex($id, 32) || isset($estado['historico_oculto'][$id])) { return null; }
     $pedido = $estado['pedidos'][$id] ?? [];
-    if (($pedido['operador'] ?? null) !== $usuario || ($pedido['modo'] ?? null) !== 'previa') {
+    if (($pedido['operador'] ?? null) !== $usuario || ($pedido['modo'] ?? null) !== $modo) {
         return null;
     }
     return $pedido;

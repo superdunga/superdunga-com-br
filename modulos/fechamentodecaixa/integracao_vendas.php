@@ -99,7 +99,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['estado_cadastro
     exit;
 }
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
-    && (isset($_GET['estado_previa_venda']) || isset($_GET['estado_revisao_venda']))) {
+    && (isset($_GET['estado_previa_venda']) || isset($_GET['estado_revisao_venda']) || isset($_GET['estado_envio_venda']))) {
     header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store');
     if ($secaoIvb !== 'vendas' || $usuarioIvb < 1 || !ivbVendasAtivo($empresaId)) {
@@ -108,6 +108,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
     session_write_close();
     try {
         $pedidoAtual = ivbVendasFila(static function ($estado) use ($usuarioIvb): array {
+            if (isset($_GET['estado_envio_venda'])) {
+                return ivbVendasPedidoStatusOperador($estado, $usuarioIvb, $_GET['estado_envio_venda'], 'gravar') ?? [];
+            }
             if (isset($_GET['estado_previa_venda'])) {
                 return ivbVendasPreviaOperador($estado, $usuarioIvb, $_GET['estado_previa_venda']) ?? [];
             }
