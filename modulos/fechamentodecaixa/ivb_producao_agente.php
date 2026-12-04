@@ -51,6 +51,10 @@ try {
         } elseif ($acao === 'retirar_vendas_v2') {
             $cap = json_decode((string)file_get_contents('php://input', false, null, 0, 128), true);
             $resposta = ivbVendasFila(static function (&$estado) use ($cap): array {
+                if (is_array($cap) && (isset($cap['cancel_ack']) ||
+                    (($cap['cancelar'] ?? false) === true && ($estado['pedidos'][$estado['ativo'] ?? '']['situacao'] ?? '') === 'cancelamento solicitado'))) {
+                    return ivbVendasCancelarCanal($estado, $cap);
+                }
                 $suporta = is_array($cap) && ($cap['retomar_reserva'] ?? false) === true;
                 $id = $suporta ? ($cap['conflito_no_begin'] ?? null) : null;
                 if (ivbProducaoCanalHex($id, 32) && ($estado['ativo'] ?? null) === $id

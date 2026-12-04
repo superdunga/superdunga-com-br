@@ -71,7 +71,8 @@ def novo_relatorio_vendas():
     return dict(etapa='coleta', selecionadas=None, aptas=None, vendas_confirmadas_auxiliar=None)
 
 
-def processar_pedido_vendas(postar, outbox, executar_pedido, *, suporta_retomada_reserva=False, reserva_local=None):
+def processar_pedido_vendas(postar, outbox, executar_pedido, *, suporta_retomada_reserva=False, reserva_local=None,
+                           cancelar=None):
     """A lost HTTPS response replays the receipt, never the sale writes."""
     if not outbox.is_file():
         cap = {'retomar_reserva': True}
@@ -80,8 +81,21 @@ def processar_pedido_vendas(postar, outbox, executar_pedido, *, suporta_retomada
                 cap['role_antes_insert'] = reserva_local[0]
             else:
                 cap['conflito_no_begin'] = reserva_local
-        pedido = (postar('retirar_vendas_v2', cap) if suporta_retomada_reserva
-                  else postar('retirar_vendas_v2'))['pedido']
+        if cancelar is not None:
+            cap['cancelar'] = True
+        resposta = (postar('retirar_vendas_v2', cap) if suporta_retomada_reserva or cancelar is not None
+                    else postar('retirar_vendas_v2'))
+        if 'cancelar' in resposta and cancelar is not None:
+            cmd = resposta['cancelar']
+            try:
+                cancelar(cmd)
+                ok = True
+            except Exception as erro:
+                LOG.warning('cancelamento recusado pedido=%s erro=%s', cmd.get('id'), type(erro).__name__)
+                ok = False
+            postar('retirar_vendas_v2', {'cancel_ack': cmd['token'], 'ok': ok})
+            return False
+        pedido = resposta['pedido']
         if pedido is None:
             return False
         campos = {'id', 'fim', 'config', 'trocas'}
@@ -335,6 +349,33 @@ def conferir_reserva_local(diario):
     return None
 
 
+def arquivar_cancelamento(diario, cmd, conferir_bancos):
+    """Serialize reconciliation with writers; keep original journal entries as tombstones."""
+    ids = cmd['vendas']
+    if (not diario.is_file() or not re.fullmatch('[a-f0-9]{32}', cmd['id'])
+            or not 1 <= len(ids) <= 100 or any(type(i) is not int or i <= 0 for i in ids)
+            or len(ids) != len(set(ids)) or cmd['id'] not in cmd['permitidos']):
+        raise ValueError('Escopo do cancelamento invalido.')
+    with closing(sqlite3.connect(diario.resolve().as_uri() + '?mode=rw', uri=True, isolation_level=None)) as con:
+        con.execute('BEGIN IMMEDIATE')
+        con.execute('CREATE TABLE IF NOT EXISTS vendas_canceladas (pedido TEXT PRIMARY KEY, assinatura TEXT, '
+                    'etapa TEXT, quantidade INTEGER, solicitacao TEXT NOT NULL)')
+        abertas = con.execute("SELECT pedido,assinatura,etapa,quantidade FROM vendas_manuais "
+                              "WHERE etapa <> 'concluido' OR pedido=?", (cmd['id'],)).fetchall()
+        for pedido, _, etapa, qtd in abertas:
+            if (pedido not in cmd['permitidos'] or etapa != 'aplicando' or qtd != len(ids)
+                    or not (falha_comprovada_no_begin(diario.parent, pedido, role=True)
+                            or falha_comprovada_no_begin(diario.parent, pedido))):
+                raise ValueError('Diario sem prova de falha antes da gravacao.')
+        conferir_bancos(ids)
+        for row in abertas:
+            con.execute('INSERT INTO vendas_canceladas VALUES (?,?,?,?,?)', (*row, cmd['id']))
+            con.execute('DELETE FROM vendas_manuais WHERE pedido=?', (row[0],))
+        con.execute('INSERT OR IGNORE INTO vendas_canceladas VALUES (?,NULL,NULL,?,?)',
+                    (cmd['id'], len(ids), cmd['id']))
+        con.commit()
+
+
 def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_principal, *, empresa=1, relatorio=None,
                            reserva_de=None):
     empresa = codigo_empresa(empresa)
@@ -358,6 +399,9 @@ def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_princ
         con.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uma_execucao_vendas
                        ON vendas_manuais ((1)) WHERE etapa <> 'concluido'""")
         con.execute('BEGIN IMMEDIATE')
+        if (con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vendas_canceladas'").fetchone()
+                and con.execute('SELECT 1 FROM vendas_canceladas WHERE pedido IN (?,?)', (pedido, reserva_de)).fetchone()):
+            raise VendasAguardandoConferencia('Envio cancelado; recibo preservado.')
         if (con.execute("SELECT 1 FROM sqlite_master WHERE name='retomadas_reserva' AND type='table'").fetchone()
                 and con.execute('SELECT 1 FROM retomadas_reserva WHERE novo=?', (pedido,)).fetchone()):
             raise VendasAguardandoConferencia('Retomada de reserva ja utilizada.')

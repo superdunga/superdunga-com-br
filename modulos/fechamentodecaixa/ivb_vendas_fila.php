@@ -283,6 +283,46 @@ function ivbVendasRetomar(array &$estado, int $usuario, string $perfil, $origina
     return $res;
 }
 
+function ivbVendasCancelar(array &$e, $id, int $usuario, string $perfil): array
+{
+    $p = $e['pedidos'][$id] ?? [];
+    if (strtoupper($perfil) !== 'MASTER' || $usuario <= 0) { return [403, ['erro'=>'Apenas Master pode cancelar.']]; }
+    if (($e['ativo'] ?? null) !== $id || ($p['modo'] ?? '') !== 'gravar' || ($p['situacao'] ?? '') !== 'conferencia'
+        || ($p['resultado']['integradas'] ?? null) !== 0 || !empty($p['resultado']['relatorio']['vendas_confirmadas_auxiliar'])) {
+        return [409, ['erro'=>'Envio em andamento, confirmado ou fora de conferência.']];
+    }
+    $e['pedidos'][$id]['situacao'] = 'cancelamento solicitado';
+    $e['pedidos'][$id]['cancelamento'] = ['operador'=>$usuario,'em'=>gmdate('c'),'token'=>bin2hex(random_bytes(16))];
+    return [202, ['id'=>$id]];
+}
+
+function ivbVendasCancelarCanal(array &$e, array $cap): array
+{
+    $id = $e['ativo'] ?? null;
+    $p = $e['pedidos'][$id] ?? [];
+    $vazio = [200, ['pedido'=>null]];
+    if (($p['situacao'] ?? '') !== 'cancelamento solicitado') { return $vazio; }
+    $token = $p['cancelamento']['token'];
+    if (isset($cap['cancel_ack'])) {
+        if ($cap['cancel_ack'] !== $token) { return $vazio; }
+        $ok = ($cap['ok'] ?? false) === true;
+        $e['pedidos'][$id]['situacao'] = $ok ? 'encerrado sem envio' : 'conferencia';
+        $e['pedidos'][$id]['cancelamento']['confirmado'] = $ok;
+        $e['pedidos'][$id]['cancelamento']['resposta_em'] = gmdate('c');
+        if ($ok) { $e['ativo'] = null; }
+        return $vazio;
+    }
+    $ids = array_column($p['selecionadas'], 'origem');
+    $permitidos = [$id];
+    foreach ($e['pedidos'] as $anterior) {
+        if (($anterior['modo'] ?? '') === 'gravar' && ($anterior['situacao'] ?? '') === 'encerrado sem envio'
+            && $anterior['selecionadas'] === $p['selecionadas'] && $anterior['trocas'] === $p['trocas']) {
+            $permitidos[] = $anterior['id'];
+        }
+    }
+    return [200, ['pedido'=>null,'cancelar'=>['id'=>$id,'token'=>$token,'vendas'=>$ids,'permitidos'=>$permitidos]]];
+}
+
 function ivbVendasRevisaoOperador(array $estado, int $usuario, $id): ?array
 {
     $pedido = ivbVendasPreviaOperador($estado, $usuario, $id);

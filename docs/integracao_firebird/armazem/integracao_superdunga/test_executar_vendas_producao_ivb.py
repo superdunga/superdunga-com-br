@@ -100,6 +100,35 @@ class ExecucaoManualVendasTest(unittest.TestCase):
             repetir()
         self.princ.assert_called_once()
 
+    def test_cancelamento_por_painel_com_diario_antigo(self):
+        from executar_vendas_producao_ivb import arquivar_cancelamento
+        a, b = 'a' * 32, 'b' * 32
+        self.aux.side_effect = ValueError('Conta ou role fora do escopo.')
+        with self.assertRaises(ValueError):
+            self.rodar()
+        cmd = dict(id=b, vendas=[42], permitidos=[b, a])
+        banco = Mock(return_value=None)
+        with self.assertRaises(ValueError):
+            arquivar_cancelamento(self.diario, cmd, banco)
+        banco.assert_not_called()
+        linhas = ['etapa=inicio', 'etapa=gravacao_auxiliar aptas=1',
+                  'etapa=gravacao_auxiliar venda=- erro=ValueError motivo=Conta ou role fora do escopo. '
+                  'codigos=[] local=gravar_documentos_producao_ivb.py:353:executar',
+                  'etapa=recibo_local situacao=conferencia integradas=0', 'etapa=recibo_confirmado']
+        self.diario.with_name('vendas-diagnostico.log').write_text(
+            ''.join(f'INFO pedido={a} {e}\n' for e in linhas), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            arquivar_cancelamento(self.diario, cmd, Mock(side_effect=ValueError('venda presente')))
+        self.assertEqual((a, 'role'), conferir_reserva_local(self.diario))
+        for _ in range(2):
+            arquivar_cancelamento(self.diario, cmd, banco)
+        for id_antigo in ('a', 'b'):
+            with self.assertRaises(VendasAguardandoConferencia):
+                self.rodar(id_antigo)
+        self.assertIsNone(conferir_reserva_local(self.diario))
+        self.aux.assert_called_once()
+        self.princ.assert_not_called()
+
     def test_relatorio_distingue_falhas_no_auxiliar_e_no_principal(self):
         for falha_no_auxiliar in (True, False):
             with self.subTest(falha_no_auxiliar=falha_no_auxiliar):

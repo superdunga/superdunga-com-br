@@ -277,6 +277,18 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
                     <p>Vendas gravadas no auxiliar (IDs do principal): <?= $escVenda(implode(', ', $confirmadasVenda)) ?></p>
                 <?php endif; ?>
                 <?php if ($conferenciaVenda && !isset($pedidoVenda['retomado_por'])): ?>
+                    <?php if ($manualVendaAtivo && $ativoVenda === $pedidoVenda['id'] && $situacaoVenda === 'conferencia'
+                        && strtoupper($perfilIvb ?? '') === 'MASTER' && ($resultadoVenda['integradas'] ?? null) === 0
+                        && empty($confirmadasVenda)): ?>
+                    <form method="post" action="?secao=vendas" class="mb-2" onsubmit="return confirm('Solicitar o cancelamento deste envio? O agente verificará os dois bancos antes de liberar a fila.');">
+                        <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
+                        <input type="hidden" name="modo_vendas" value="cancelar">
+                        <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
+                        <button class="btn btn-outline-danger" name="integrar_vendas_manual" value="1">Cancelar envio</button>
+                    </form>
+                    <?php if (($pedidoVenda['cancelamento']['confirmado'] ?? null) === false): ?>
+                        <p class="text-danger">Cancelamento não confirmado pelo agente. A fila permanece bloqueada.</p>
+                    <?php endif; endif; ?>
                     <p class="text-danger">
                         Etapa: <?= $escVenda($etapasVenda[$relatorioVenda['etapa'] ?? ''] ?? 'Não registrada neste lote') ?>.
                         Confira os dois bancos antes de reenviar.

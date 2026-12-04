@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 from agente_producao_ivb import transporte
 from executar_vendas_producao_ivb import LOG, conferir_reserva_local, executor_da_fila_vendas, processar_pedido_vendas
+from executar_vendas_producao_ivb import arquivar_cancelamento
 from gerar_previa_cadastros_ivb import codigo_empresa
 from gravar_cadastros_producao_ivb import identidade
 from gravar_documentos_producao_ivb import acesso, role_documentos
@@ -160,11 +161,37 @@ def main():
     LOG.setLevel(logging.INFO)
     LOG.info('empresa=%s etapa=agente_iniciado', empresa)
     exclusivo = conexoes['auxiliar']['vendas_so_ivb']
-    reserva_local = conferir_reserva_local(raiz / 'vendas.sqlite') if exclusivo else None
+    def verificar_ausencia(ids):
+        binds = ','.join('?' for _ in ids)
+        view = tabela_leitura('EST007', empresa)
+        for lado, codigo in [('principal', origem), ('auxiliar', destino)]:
+            c = conexoes[lado]
+            with closing(c['leitura']()) as con:
+                con.begin(tpb=fdb.ISOLATION_LEVEL_READ_COMMITED_RO)
+                cur = con.cursor()
+                if identidade(cur, lado, c['caminho']) != c['identidade']:
+                    raise ValueError('Identidade divergente.')
+                if lado == 'principal':
+                    cur.execute(f'SELECT VENDACONTADOR,TRIM(REGIMPORT),TRIM(REGDISAB) FROM {view} '
+                                f'WHERE EMPRESA=? AND VENDACONTADOR IN ({binds})', (codigo, *ids))
+                    if sorted(cur.fetchall()) != [(i, 'N', 'N') for i in sorted(ids)]:
+                        raise ValueError('Venda ausente ou marcada no principal.')
+                else:
+                    cur.execute(f'SELECT FIRST 1 1 FROM {view} WHERE EMPRESA=? AND (DOCORIGEMGERADO IN ({binds}) '
+                                f'OR NUMDOC IN ({binds}) OR NUMDOC IN ({binds}))',
+                                (codigo, *ids, *map(str, ids), *('I'+str(i) for i in ids)))
+                    if cur.fetchone():
+                        raise ValueError('Venda localizada no auxiliar.')
+                con.rollback()
+
+    diario = raiz / 'vendas.sqlite'
+    reserva_local = conferir_reserva_local(diario) if exclusivo else None
     while True:
         try:
             processar_pedido_vendas(postar, raiz / 'vendas-recibo.json', executar,
-                                    suporta_retomada_reserva=exclusivo, reserva_local=reserva_local)
+                                    suporta_retomada_reserva=exclusivo, reserva_local=reserva_local,
+                                    cancelar=(lambda cmd: arquivar_cancelamento(diario, cmd, verificar_ausencia))
+                                    if exclusivo else None)
         except Exception as erro:
             LOG.warning('etapa=canal erro=%s', type(erro).__name__)
         time.sleep(15)
