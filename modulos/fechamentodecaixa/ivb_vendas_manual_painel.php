@@ -1,5 +1,14 @@
 <?php
 $escVenda = static function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
+$criterioSugestaoVenda = static function ($sugestao) {
+    $criterio = $sugestao['criterio'] ?? null;
+    $rotulos = [
+        'mesmo_grupo_faixa_preco' => 'Mesmo grupo e faixa de preço',
+        'qualquer_grupo_faixa_preco' => 'Faixa de preço, sem exigir o mesmo grupo',
+        'qualquer_grupo_com_saldo' => 'Saldo suficiente, sem restrição de grupo ou preço',
+    ];
+    return 'Critério: ' . ($rotulos[is_string($criterio) ? $criterio : ''] ?? 'Não identificado nesta prévia');
+};
 $motivoIvbVenda = static function ($motivo) {
     return [
         'saldo_insuficiente' => 'Estoque insuficiente',
@@ -403,7 +412,8 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
                                         <?php if (isset($sugestaoItem['codigo'])): ?>
                                             <div class="mt-1"><strong>Sugestão: <?= $escVenda($sugestaoItem['codigo']) ?></strong>
                                                 <small class="d-block"><?= $escVenda($sugestaoItem['descricao'] ?? '') ?></small>
-                                                <small class="d-block">Saldo consultado: <?= $escVenda($sugestaoItem['saldo']) ?> (não reservado)</small></div>
+                                                <small class="d-block">Saldo consultado: <?= $escVenda($sugestaoItem['saldo']) ?> (não reservado)</small>
+                                                <small class="d-block"><?= $escVenda($criterioSugestaoVenda($sugestaoItem)) ?></small></div>
                                         <?php elseif (!isset($itemPrevia['produto_auxiliar'])): ?>
                                             <small><?= $problemaItem ? 'Sem sugestão' : 'Não avaliado' ?></small>
                                         <?php endif; ?>
@@ -433,7 +443,7 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
                                                         <datalist id="<?= $escVenda($listaAlternativas) ?>">
                                                             <?php foreach ($sugestaoItem['alternativas'] as $alternativa): ?>
                                                                 <option value="<?= $escVenda($alternativa['codigo']) ?>"
-                                                                        label="<?= $escVenda($alternativa['descricao'] . ' · saldo ' . $alternativa['saldo']) ?>"></option>
+                                                                        label="<?= $escVenda($alternativa['descricao'] . ' · saldo ' . $alternativa['saldo'] . ' · ' . $criterioSugestaoVenda($alternativa)) ?>"></option>
                                                             <?php endforeach; ?>
                                                         </datalist>
                                                     <?php endif; ?>
@@ -506,6 +516,7 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
                     <?php if (isset($pendenciaVenda['motivo_revisao'])): ?> · <?= $escVenda($pendenciaVenda['motivo_revisao']) ?><?php endif; ?>
                     <?php if (isset($pendenciaVenda['sugestao']['codigo'])): ?>
                         · Sugestão: <?= $escVenda($pendenciaVenda['sugestao']['codigo']) ?>
+                        · <?= $escVenda($criterioSugestaoVenda($pendenciaVenda['sugestao'])) ?>
                     <?php endif; ?>
                 </div>
             <?php endforeach; ?>

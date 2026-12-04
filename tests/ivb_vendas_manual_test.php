@@ -259,6 +259,27 @@ try {
         conferirVendasManual(true, strpos($tela, $mostrarRevisao ? '<span data-ivb-selo-previa' :
             '<span class="badge text-bg-light border" data-ivb-selo-previa') !== false);
     }
+    $estadoSugestoes = ['ativo' => null, 'pedidos' => [$codigo => $copiaEstado['pedidos'][$codigo]]];
+    $res =& $estadoSugestoes['pedidos'][$codigo]['resultado'];
+    $res['previa_vendas'][1]['itens'] = [['produto' => '000001'], ['produto' => '000008']];
+    $res['pendencias'][0]['sugestao'] = [
+        'codigo' => '000002', 'descricao' => 'Principal', 'saldo' => '10', 'criterio' => 'mesmo_grupo_faixa_preco',
+        'alternativas' => [
+            ['codigo' => '000003', 'descricao' => 'Alternativa', 'saldo' => '8', 'criterio' => 'qualquer_grupo_faixa_preco'],
+            ['codigo' => '000004', 'descricao' => 'Alternativa', 'saldo' => '5', 'criterio' => 'qualquer_grupo_com_saldo'],
+        ],
+    ];
+    $res['pendencias'][0]['outros_produtos'][0]['sugestao']['saldo'] = '2';
+    unset($res);
+    ivbVendasFila(static function (&$estado) use ($estadoSugestoes): array { $estado = $estadoSugestoes; return []; }, 1);
+    ob_start();
+    require $mod . '/ivb_vendas_manual_painel.php';
+    $tela = ob_get_clean();
+    foreach (['Critério: Mesmo grupo e faixa de preço</small>', 'saldo 8 · Critério: Faixa de preço, sem exigir o mesmo grupo',
+              'saldo 5 · Critério: Saldo suficiente, sem restrição de grupo ou preço',
+              'Critério: Não identificado nesta prévia</small>'] as $texto) {
+        if (strpos($tela, $texto) === false) { throw new RuntimeException('Critério ausente na tela: ' . $texto); }
+    }
     unset($_SERVER['HTTPS']);
     conferirVendasManual(false, ivbVendasAtivo(1));
 } finally {
