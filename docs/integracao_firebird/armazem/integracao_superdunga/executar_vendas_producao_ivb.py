@@ -45,7 +45,7 @@ def processar_pedido_vendas(postar, outbox, executar_pedido):
             retorno = executar_pedido(pedido)
             resultado = {'situacao': 'concluido', 'integradas': retorno['integradas'],
                          'pendencias': retorno['pendencias']}
-            for campo in ('relatorio', 'previa_vendas', 'revisar_previa'):
+            for campo in ('relatorio', 'previa_vendas', 'previa_recebimentos', 'revisar_previa'):
                 if campo in retorno:
                     resultado[campo] = retorno[campo]
         except RelatorioVendasInterrompido as erro:

@@ -95,6 +95,15 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         self.assertEqual(postar.call_args_list[1], postar.call_args_list[2])
         executar.assert_called_once_with(pedido)
 
+    def test_recibo_web_inclui_os_recebimentos_da_previa(self):
+        pedido = {'id': 'a' * 32, 'fim': '2026-12-02', 'config': {}, 'trocas': [],
+                  'modo': 'previa', 'selecionadas': []}
+        grupos = [{'origem': 126233, 'cm': 2, 'valor': '20.90'}]
+        executar = Mock(return_value={'integradas': 0, 'pendencias': [], 'previa_recebimentos': grupos})
+        postar = Mock(side_effect=[{'pedido': pedido}, {'ok': True}])
+        self.assertTrue(processar_pedido_vendas(postar, self.diario.with_suffix('.json'), executar))
+        self.assertEqual(grupos, postar.call_args.args[1]['resultado']['previa_recebimentos'])
+
     def test_destaques_distinguem_troca_e_quantidade(self):
         entrada = {'itens': [
             {'VENDACONTA': 1, 'PRODUTO': '000001', 'QTDE': Decimal('0.5')},

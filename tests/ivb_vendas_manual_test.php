@@ -95,6 +95,12 @@ try {
     conferirVendasManual(true, ivbVendasRelatorioValido($conferencia));
     $recibo['resultado']['relatorio'] = ['etapa' => 'somente_leitura', 'selecionadas' => 3, 'aptas' => 2,
         'vendas_confirmadas_auxiliar' => []];
+    conferirVendasManual(true, ivbVendasRelatorioValido($recibo['resultado']));
+    $recibo['resultado']['relatorio']['grupos_recebimento'] = 4;
+    $recibo['resultado']['relatorio']['vendas_com_recebimento'] = 4;
+    $invalido = $recibo['resultado'];
+    unset($invalido['relatorio']['vendas_com_recebimento']);
+    conferirVendasManual(false, ivbVendasRelatorioValido($invalido));
     $recibo['resultado']['previa_vendas'] = [
         ['origem' => 41, 'hash' => str_repeat('a', 64), 'itens' => []],
         ['origem' => 42, 'hash' => null, 'itens' => []],
@@ -103,9 +109,18 @@ try {
     $recibo['resultado']['pendencias'][0]['outros_produtos'] = [
         ['produto' => '000008', 'motivo' => 'saldo_insuficiente', 'sugestao' => ['codigo' => '000009']],
     ];
+    // Recover the queued receipt created before the agent included the group details.
     $concluir = static function (&$estado) use ($recibo) { return ivbVendasConcluir($estado, $recibo); };
     conferirVendasManual(200, ivbVendasFila($concluir, 1)[0]);
     conferirVendasManual(200, ivbVendasFila($concluir, 1)[0]);
+    $comGrupos = $recibo;
+    $comGrupos['resultado']['previa_recebimentos'] = array_fill(0, 4, ['origem' => 41, 'cm' => 2]);
+    $executando = ['ativo' => null, 'ativo_previa' => $codigo, 'pedidos' => [
+        $codigo => ['modo' => 'previa', 'situacao' => 'executando'],
+    ]];
+    conferirVendasManual(200, ivbVendasConcluir($executando, $comGrupos)[0]);
+    conferirVendasManual($comGrupos['resultado']['previa_recebimentos'],
+        $executando['pedidos'][$codigo]['resultado']['previa_recebimentos']);
     $revisao = ['lote' => $codigo, 'origem' => '42', 'substituto' => '000002', 'quantidades_auxiliares' => [1 => '1', 2 => '2']];
     $novo = str_repeat('b', 32);
     $copiaEstado = ivbVendasFila(static function (&$estado) { return $estado; }, 1);

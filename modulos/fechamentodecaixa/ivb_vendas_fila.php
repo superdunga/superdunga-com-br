@@ -228,7 +228,8 @@ function ivbVendasRelatorioValido(array $resultado): bool
         return true; // Recibos de agentes anteriores.
     }
     $r = $resultado['relatorio'];
-    if (!is_array($r) || count($r) !== 4
+    if (!is_array($r) || array_diff_key($r, array_flip(['etapa', 'selecionadas', 'aptas',
+            'vendas_confirmadas_auxiliar', 'grupos_recebimento', 'vendas_com_recebimento']))
         || !in_array($r['etapa'] ?? null, ['coleta', 'planejamento', 'preparacao_gravacao',
             'gravacao_auxiliar', 'marcacao_principal', 'concluido', 'somente_leitura'], true)) {
         return false;
@@ -239,6 +240,14 @@ function ivbVendasRelatorioValido(array $resultado): bool
     $selecionadas = $r['selecionadas'];
     $aptas = $r['aptas'];
     $confirmadas = $r['vendas_confirmadas_auxiliar'];
+    if (array_key_exists('grupos_recebimento', $r) || array_key_exists('vendas_com_recebimento', $r)) {
+        $grupos = $r['grupos_recebimento'] ?? null;
+        $vendas = $r['vendas_com_recebimento'] ?? null;
+        if (!is_int($grupos) || !is_int($vendas) || $vendas < 0 || $grupos < $vendas
+            || (is_int($selecionadas) && $vendas < $selecionadas)) {
+            return false;
+        }
+    }
     if (($selecionadas !== null && (!is_int($selecionadas) || $selecionadas < 0))
         || ($aptas !== null && (!is_int($aptas) || $aptas < 0 || $selecionadas === null
             || $aptas + count($resultado['pendencias']) !== $selecionadas))) {
@@ -285,6 +294,8 @@ function ivbVendasConcluir(array &$estado, array $recibo): array
         return [409, ['erro' => 'Pedido não retirado.']];
     }
     if ((isset($resultado['previa_vendas']) && ($modo !== 'previa' || !is_array($resultado['previa_vendas'])))
+        || (isset($resultado['previa_recebimentos']) && ($modo !== 'previa' || !is_array($resultado['previa_recebimentos'])
+            || count($resultado['previa_recebimentos']) !== ($resultado['relatorio']['grupos_recebimento'] ?? null)))
         || ($modo === 'previa' && ($resultado['integradas'] !== 0 || !empty($resultado['relatorio']['vendas_confirmadas_auxiliar'])))
         || (isset($resultado['revisar_previa']) && !in_array($resultado['revisar_previa'],
             ['intervalo_extenso', 'dados_alterados', 'consulta_falhou'], true))) {
