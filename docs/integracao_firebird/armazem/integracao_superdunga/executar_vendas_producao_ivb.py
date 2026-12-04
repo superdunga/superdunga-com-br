@@ -15,6 +15,7 @@ from gravar_cadastros_producao_ivb import identidade
 from gravar_documentos_producao_ivb import contratos_documentos, executor_documentos
 from gerar_previa_cadastros_ivb import codigo_empresa
 from planejar_vendas_producao_ivb import planejar_vendas, role_leitura_vendas
+from parametros_vendas_ivb import tabela_leitura
 from plano_documentos_manual_ivb import dados_para_agente
 from plano_cadastros_manual_ivb import assinatura as assinatura_plano
 
@@ -70,14 +71,21 @@ def novo_relatorio_vendas():
     return dict(etapa='coleta', selecionadas=None, aptas=None, vendas_confirmadas_auxiliar=None)
 
 
-def processar_pedido_vendas(postar, outbox, executar_pedido):
+def processar_pedido_vendas(postar, outbox, executar_pedido, *, suporta_retomada_reserva=False, reserva_local=None):
     """A lost HTTPS response replays the receipt, never the sale writes."""
     if not outbox.is_file():
-        pedido = postar('retirar_vendas_v2')['pedido']
+        cap = {'retomar_reserva': True}
+        if reserva_local is not None:
+            cap['conflito_no_begin'] = reserva_local
+        pedido = (postar('retirar_vendas_v2', cap) if suporta_retomada_reserva
+                  else postar('retirar_vendas_v2'))['pedido']
         if pedido is None:
             return False
         campos = {'id', 'fim', 'config', 'trocas'}
-        if set(pedido) not in (campos, campos | {'modo', 'selecionadas'}) or not re.fullmatch(
+        formatos = [campos, campos | {'modo', 'selecionadas'}]
+        if suporta_retomada_reserva:
+            formatos.append(campos | {'modo', 'selecionadas', 'reserva_de'})
+        if set(pedido) not in formatos or not re.fullmatch(
                 r'[a-f0-9]{32}', pedido.get('id', '')):
             raise ValueError('Pedido de vendas invalido.')
         try:
@@ -166,16 +174,22 @@ def executor_da_fila_vendas(diario, *, mapa, mapa_vendas, conexoes, empresa=1, o
                 # Telemetry must not prevent delivery of the final receipt.
                 pass
 
+        reserva = pedido.get('reserva_de')
+        if reserva is not None and (modo != 'gravar' or conexoes['auxiliar'].get('vendas_so_ivb') is not True
+                or not isinstance(reserva, str) or not re.fullmatch('[a-f0-9]{32}', reserva)
+                or reserva == pedido['id'] or not falha_comprovada_no_begin(diario.parent, reserva)):
+            raise VendasAguardandoConferencia('Sem prova local de conflito antes do primeiro INSERT.')
         return integrar_vendas(diario, pedido['id'], fim, config=pedido['config'],
                                mapa=mapa, mapa_vendas=mapa_vendas, conexoes=conexoes, escolhas=escolhas,
                                empresa=empresa, origem=origem, destino=destino, modo=modo, aprovadas=aprovadas,
-                               progresso=progresso if modo == 'previa' and postar_progresso is not None else None)
+                               progresso=progresso if modo == 'previa' and postar_progresso is not None else None,
+                               reserva_de=reserva)
 
     return executar_pedido
 
 
 def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes, escolhas=None,
-                    empresa=1, origem=1, destino=1, modo='previa', aprovadas=None, progresso=None):
+                    empresa=1, origem=1, destino=1, modo='previa', aprovadas=None, progresso=None, reserva_de=None):
     """Process a trusted manual request with site-installed connection factories."""
     import fdb
 
@@ -214,7 +228,8 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
             cursores[lado] = cur
             executar[lado] = executor_documentos(c['escrita'], lado, usuario=c['usuario_escrita'],
                                                   caminho=c['caminho'], identidade_esperada=c['identidade'],
-                                                  contratos=contratos, empresa=empresa, origem=origem, destino=destino)
+                                                  contratos=contratos, empresa=empresa, origem=origem, destino=destino,
+                                                  auxiliar_exclusivo_ivb=conexoes['auxiliar'].get('vendas_so_ivb') is True)
         venda_atual = None
 
         def acompanhar(numero):
@@ -222,6 +237,19 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
             venda_atual = numero
 
         try:
+            if reserva_de is not None:
+                ids = sorted(aprovadas)
+                tabela = tabela_leitura('EST007', empresa)
+                binds = ','.join('?' for _ in ids)
+                flags = cursores['principal'].execute(
+                    f'SELECT VENDACONTADOR, TRIM(REGIMPORT), TRIM(REGDISAB) FROM {tabela} WHERE EMPRESA=? '
+                    f'AND VENDACONTADOR IN ({binds})', (origem, *ids)).fetchall()
+                presente = cursores['auxiliar'].execute(
+                    f"SELECT FIRST 1 1 FROM {tabela} WHERE EMPRESA=? AND TIPOGERADO='IMP' AND "
+                    f'(DOCORIGEMGERADO IN ({binds}) OR NUMDOC IN ({binds}))',
+                    (destino, *ids, *map(str, ids))).fetchone()
+                if sorted(flags) != [(i, 'N', 'N') for i in ids] or presente is not None:
+                    raise VendasAguardandoConferencia('Existe venda integrada, marcada ou ausente do principal.')
             plano = planejar_vendas(cursores['principal'], cursores['auxiliar'], mapa_vendas,
                                     contratos, fim, config=config, escolhas=escolhas,
                                     empresa=empresa, origem_firebird=origem, destino=destino,
@@ -258,13 +286,47 @@ def integrar_vendas(diario, pedido, fim, *, config, mapa, mapa_vendas, conexoes,
         return dict(integradas=0, pendencias=plano['pendentes'], revisar_previa='dados_alterados', relatorio=relatorio)
     try:
         resultado = executar_vendas_manual(diario, pedido, plano, executar['auxiliar'], executar['principal'],
-                                           empresa=empresa, relatorio=relatorio)
+                                           empresa=empresa, relatorio=relatorio, reserva_de=reserva_de)
     except Exception as erro:
         raise RelatorioVendasInterrompido(relatorio, plano['pendentes']) from erro
     return {**resultado, 'pendencias': plano['pendentes'], 'relatorio': relatorio}
 
 
-def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_principal, *, empresa=1, relatorio=None):
+def falha_comprovada_no_begin(pasta, pedido):
+    eventos = []
+    prefixo = 'pedido=' + pedido + ' '
+    for sufixo in ('.3', '.2', '.1', ''):
+        arquivo = pasta / ('vendas-diagnostico.log' + sufixo)
+        if not arquivo.is_file():
+            continue
+        with arquivo.open(encoding='utf-8') as linhas:
+            for linha in linhas:
+                if prefixo in linha:
+                    eventos.append(linha.partition(prefixo)[2].strip())
+    return (sum(e == 'etapa=inicio' for e in eventos) == 1
+            and sum(e.startswith('etapa=gravacao_auxiliar aptas=') for e in eventos) == 1
+            and sum(' erro=' in e for e in eventos) == 1
+            and any(re.fullmatch(r'etapa=gravacao_auxiliar venda=- erro=DatabaseError motivo=SQLCODE: -901; '
+                                 r'lock conflict on no wait transaction codigos=\[-901, 335544345\] '
+                                 r'local=gravar_documentos_producao_ivb\.py:\d+:iniciar_reserva', e) for e in eventos)
+            and not any(e.startswith('etapa=marcacao_principal') for e in eventos)
+            and eventos[-2:] == ['etapa=recibo_local situacao=conferencia integradas=0', 'etapa=recibo_confirmado'])
+
+
+def conferir_reserva_local(diario):
+    if not diario.is_file():
+        return None
+    with closing(sqlite3.connect(diario.resolve().as_uri() + '?mode=ro', uri=True)) as con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vendas_manuais'").fetchone():
+            return None
+        linhas = con.execute("SELECT pedido FROM vendas_manuais WHERE etapa='aplicando' LIMIT 2").fetchall()
+    if len(linhas) == 1 and re.fullmatch('[a-f0-9]{32}', linhas[0][0]) and falha_comprovada_no_begin(diario.parent, linhas[0][0]):
+        return linhas[0][0]
+    return None
+
+
+def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_principal, *, empresa=1, relatorio=None,
+                           reserva_de=None):
     empresa = codigo_empresa(empresa)
     if (not isinstance(pedido, str) or not re.fullmatch(r'[a-f0-9]{32}', pedido)
             or plano.get('fase') != 'vendas_aptas' or plano.get('empresa') != empresa):
@@ -286,20 +348,32 @@ def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_princ
         con.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uma_execucao_vendas
                        ON vendas_manuais ((1)) WHERE etapa <> 'concluido'""")
         con.execute('BEGIN IMMEDIATE')
+        if (con.execute("SELECT 1 FROM sqlite_master WHERE name='retomadas_reserva' AND type='table'").fetchone()
+                and con.execute('SELECT 1 FROM retomadas_reserva WHERE novo=?', (pedido,)).fetchone()):
+            raise VendasAguardandoConferencia('Retomada de reserva ja utilizada.')
+        chave = reserva_de if reserva_de is not None else pedido
         anterior = con.execute('SELECT assinatura, etapa, quantidade FROM vendas_manuais WHERE pedido=?',
-                               (pedido,)).fetchone()
-        if anterior:
+                               (chave,)).fetchone()
+        if reserva_de is not None:
+            if (anterior != (assinatura, 'aplicando', len(documentos)) or not documentos or chave == pedido
+                    or con.execute('SELECT 1 FROM vendas_manuais WHERE pedido=?', (pedido,)).fetchone()):
+                raise VendasAguardandoConferencia('Diario ou plano divergente na retomada de reserva.')
+            con.execute('CREATE TABLE IF NOT EXISTS retomadas_reserva (anterior TEXT PRIMARY KEY, novo TEXT UNIQUE NOT NULL)')
+            # A crash after this point must not open another write attempt.
+            con.execute('INSERT INTO retomadas_reserva VALUES (?, ?)', (chave, pedido))
+        elif anterior:
             if anterior == (assinatura, 'auxiliar_confirmado', len(documentos)):
                 relatorio.update(etapa='marcacao_principal', vendas_confirmadas_auxiliar=vendas)
             if anterior != (assinatura, 'concluido', len(documentos)):
                 raise VendasAguardandoConferencia('Pedido alterado ou sem confirmacao nos dois bancos.')
             relatorio.update(etapa='concluido', vendas_confirmadas_auxiliar=vendas)
             return {'integradas': anterior[2], 'repetido': True}
-        try:
-            con.execute('INSERT INTO vendas_manuais VALUES (?, ?, ?, ?)',
-                        (pedido, assinatura, 'aplicando' if documentos else 'concluido', len(documentos)))
-        except sqlite3.IntegrityError as erro:
-            raise VendasAguardandoConferencia('Ha uma execucao em andamento ou aguardando conferencia.') from erro
+        else:
+            try:
+                con.execute('INSERT INTO vendas_manuais VALUES (?, ?, ?, ?)',
+                            (pedido, assinatura, 'aplicando' if documentos else 'concluido', len(documentos)))
+            except sqlite3.IntegrityError as erro:
+                raise VendasAguardandoConferencia('Ha uma execucao em andamento ou aguardando conferencia.') from erro
         con.commit()
         if documentos:
             relatorio['etapa'] = 'gravacao_auxiliar'
@@ -308,11 +382,11 @@ def executar_vendas_manual(diario, pedido, plano, aplicar_auxiliar, marcar_princ
             if prova != assinatura:
                 raise VendasAguardandoConferencia('Gravacao no auxiliar sem comprovante valido.')
             relatorio.update(etapa='marcacao_principal', vendas_confirmadas_auxiliar=vendas)
-            con.execute("UPDATE vendas_manuais SET etapa='auxiliar_confirmado' WHERE pedido=?", (pedido,))
+            con.execute("UPDATE vendas_manuais SET etapa='auxiliar_confirmado' WHERE pedido=?", (chave,))
             LOG.info('pedido=%s etapa=marcacao_principal confirmadas_auxiliar=%d', pedido, len(documentos))
             prova_origem = marcar_principal({**base, 'lado': 'principal', 'prova_auxiliar': prova}, dados)
             if prova_origem != assinatura:
                 raise VendasAguardandoConferencia('Marcacao no principal sem comprovante valido.')
-            con.execute("UPDATE vendas_manuais SET etapa='concluido' WHERE pedido=?", (pedido,))
+            con.execute("UPDATE vendas_manuais SET etapa='concluido' WHERE pedido=?", (chave,))
     relatorio.update(etapa='concluido', vendas_confirmadas_auxiliar=vendas)
     return {'integradas': len(documentos), 'repetido': False}

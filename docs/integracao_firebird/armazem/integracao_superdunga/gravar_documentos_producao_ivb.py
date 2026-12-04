@@ -209,16 +209,23 @@ def _saldo(cursor, codigo, empresa):
     return Decimal(str(saldo))
 
 
-def iniciar_reserva(con, lado, fase):
+def iniciar_reserva(con, lado, fase, *, auxiliar_exclusivo_ivb=False):
     from fdb import TPB, isc_tpb_lock_write, isc_tpb_nowait, isc_tpb_protected
 
+    tpb = TPB()
+    tpb.lock_resolution = isc_tpb_nowait
+    if fase == 'vendas_aptas' and auxiliar_exclusivo_ivb is True:
+        # The auxiliary has one sales writer. Its company PK arbitrates any collision;
+        # the source update already matches the original row and version (REGSTAMP).
+        from fdb import isc_tpb_read_committed, isc_tpb_rec_version
+        tpb.isolation_level = (isc_tpb_read_committed, isc_tpb_rec_version)
+        con.begin(tpb=tpb)
+        return
     tabelas = FASES[fase]
     if lado == 'principal':
         tabelas = tabelas & CHAVES.keys()
     elif fase == 'vendas_aptas':
         tabelas = tabelas | {'EST004', 'EST005', 'EST006', 'EST698'}
-    tpb = TPB()
-    tpb.lock_resolution = isc_tpb_nowait
     for tabela in sorted(tabelas):
         tpb.table_reservation[tabela] = (isc_tpb_protected, isc_tpb_lock_write)
     con.begin(tpb=tpb)
@@ -315,7 +322,7 @@ def marcar_documento(cursor, fase, contratos, documento, *, empresa=1, origem=1,
 
 
 def executor_documentos(conectar, lado, *, usuario, caminho, identidade_esperada, contratos,
-                        empresa=1, origem=1, destino=1):
+                        empresa=1, origem=1, destino=1, auxiliar_exclusivo_ivb=False):
     if lado not in ROLES or usuario.upper() in ('SYSDBA', 'RDB$ADMIN'):
         raise ValueError('Use uma conta exclusiva de documentos com role restrita.')
 
@@ -340,7 +347,7 @@ def executor_documentos(conectar, lado, *, usuario, caminho, identidade_esperada
             vistos.add(vinculo)
         with closing(conectar()) as con, closing(con.cursor()) as cursor:
             try:
-                iniciar_reserva(con, lado, fase)
+                iniciar_reserva(con, lado, fase, auxiliar_exclusivo_ivb=auxiliar_exclusivo_ivb)
                 atual = cursor.execute('SELECT CURRENT_USER, CURRENT_ROLE FROM RDB$DATABASE').fetchone()
                 if [v.strip().upper() for v in atual] != [usuario.upper(), role_documentos(lado, empresa)]:
                     raise ValueError('Conta ou role fora do escopo.')

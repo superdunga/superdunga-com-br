@@ -64,3 +64,21 @@ O canal nao substitui os endpoints de previa nem de homologacao.
    interrupcao entre commit no auxiliar e marcacao na origem.
 4. Conferir backups e a previa final. Nao abrir o IVB antigo durante a
    janela manual e nao habilitar o automatico para o primeiro lote.
+
+### Vendas manuais em auxiliar exclusivo do IVB
+
+No Armazem, o caixa grava vendas no principal. No auxiliar, apenas um IVB
+pode estar em uso. O agente usa MAX(VENDACONTADOR) da empresa + 1, vincula
+os itens ao numero efetivo e grava o lote em uma transacao sem reservar
+tabelas do caixa. A chave primaria impede reaproveitar um numero ocupado;
+um conflito interrompe o lote, sem sobrescrever ou renumerar as escondidas.
+O principal so e marcado por chave e REGSTAMP depois do recibo do auxiliar.
+Nao liberar este modo para um auxiliar que tambem recebe vendas de um PDV.
+O parametro local bancos.auxiliar.vendas_so_ivb e booleano; fora do piloto
+o padrao e falso. Compras e CT-e conservam suas reservas.
+
+Na retomada de conflito anterior ao BEGIN, o agente declara ao painel apenas
+o identificador comprovado pelo log local e pelo diario SQLite. O Master
+mantem a aprovacao original. O agente reconfere as duas bases, os hashes por
+venda e a assinatura integral do diario. A retomada e de uso unico; falha
+durante INSERT, commit incerto ou marcacao parcial nao autoriza esta via.

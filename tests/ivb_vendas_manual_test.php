@@ -134,6 +134,22 @@ try {
         conferirVendasManual($e['pedidos'][$envioPorMinuto][$k], $retirado[$k]);
     }
     conferirVendasManual(null, ivbVendasRetirar($e)[1]['pedido']);
+    $falhaReserva = $falhaPlano;
+    $falhaReserva['id'] = $reenvio;
+    $falhaReserva['resultado']['relatorio']['etapa'] = 'gravacao_auxiliar';
+    $falhaReserva['resultado']['relatorio']['aptas'] = 1;
+    conferirVendasManual(200, ivbVendasConcluir($e, $falhaReserva)[0]);
+    $reserva = str_repeat('8', 32);
+    conferirVendasManual(409, ivbVendasRetomar($e, 7, 'MASTER', $reenvio, $reserva, $config)[0]);
+    $e['pedidos'][$reenvio]['conflito_no_begin'] = true;
+    conferirVendasManual(409, ivbVendasRetomar($e, 7, 'OPERADOR', $reenvio, $reserva, $config)[0]);
+    conferirVendasManual(202, ivbVendasRetomar($e, 7, 'MASTER', $reenvio, $reserva, $config)[0]);
+    conferirVendasManual(null, ivbVendasRetirar($e)[1]['pedido']);
+    $entregaReserva = ivbVendasRetirar($e, true)[1]['pedido'];
+    conferirVendasManual($reenvio, $entregaReserva['reserva_de']);
+    foreach (['config','modo','trocas','selecionadas','fim'] as $k) {
+        conferirVendasManual($retirado[$k], $entregaReserva[$k]);
+    }
     $pedir = static function (&$estado) use ($codigo, $inicio, $fim, $config) {
         return ivbVendasPedir($estado, 7, $codigo, $inicio, $fim, $config);
     };

@@ -51,6 +51,51 @@ def documento(origem, *registros):
 
 
 class DocumentosProducaoTest(unittest.TestCase):
+    @unittest.skipUnless(fixture.DLL and fixture.MODELO and fixture.JAR, 'Requer modelo isolado do Firebird.')
+    def test_vendas_exclusivas_sem_reserva_do_caixa(self):
+        fixture.CargaIvbEsquemaArmazemTest.setUpClass()
+        base = fixture.CargaIvbEsquemaArmazemTest()
+        import fdb
+        with criar_copias(base.modelo) as pasta:
+            def conectar(lado):
+                return fdb.connect(dsn=str(pasta / f'{lado}.fdb'), charset='UTF8', user='SYSDBA')
+
+            def abrir(con, lado):
+                documentos.iniciar_reserva(con, lado, 'vendas_aptas', auxiliar_exclusivo_ivb=True)
+                return con.cursor()
+
+            sql = 'INSERT INTO EST007 (EMPRESA, VENDACONTADOR) VALUES (1, ?)'
+            numero = 'SELECT COALESCE(MAX(VENDACONTADOR), 0)+1 FROM EST007 WHERE EMPRESA=1'
+            with closing(conectar('auxiliar')) as a, closing(conectar('auxiliar')) as b:
+                b.cursor().execute('SELECT VENDACONTADOR FROM EST007').fetchall()
+                c = abrir(a, 'auxiliar')
+                n = c.execute(numero).fetchone()[0]
+                c.execute(sql, (n,))
+                b.rollback()
+                outro = abrir(b, 'auxiliar')
+                self.assertEqual(n, outro.execute(numero).fetchone()[0])
+                with self.assertRaises(fdb.DatabaseError) as ex:
+                    outro.execute(sql, (n,))
+                self.assertTrue(set(ex.exception.args[1:]) & {335544665, 335544345, 335544336})
+                b.rollback()
+                a.commit()
+                self.assertEqual(n + 1, b.cursor().execute(numero).fetchone()[0])
+                self.assertEqual(1, b.cursor().execute('SELECT COUNT(*) FROM EST007').fetchone()[0])
+
+            with closing(conectar('principal')) as ivb, closing(conectar('principal')) as caixa:
+                caixa.cursor().execute(sql, (50,))
+                caixa.commit()
+                # Simulate the PDV with a sale in progress both before and after IVB begins.
+                direto = abrir(caixa, 'principal')
+                direto.execute(sql, (51,))
+                c = abrir(ivb, 'principal')
+                c.execute("UPDATE EST007 SET REGIMPORT='S', REGDISAB='S' WHERE EMPRESA=1 AND VENDACONTADOR=50")
+                direto.execute(sql, (52,))
+                caixa.commit()
+                ivb.commit()
+                self.assertEqual([(50,'S'), (51,'N'), (52,'N')], caixa.cursor().execute(
+                    'SELECT VENDACONTADOR, REGIMPORT FROM EST007 WHERE EMPRESA=1 ORDER BY 1').fetchall())
+
     def test_rejeita_financeiro_que_nao_pertence_ao_documento(self):
         escopo = {'EST043': ('EMPRESA', 'FRETECONTADOR', 'CLASSIFICACAO', 'NUMDOC', 'TRANSPORTADORA'),
                   'CP001': ('EMPRESA', 'CPCONTADOR', 'TIPODOCORIGEM', 'NUMDOCORIGEM')}
@@ -122,7 +167,8 @@ class DocumentosProducaoTest(unittest.TestCase):
                     con.commit()
                     id_banco = identidade(cur, lado, caminho)
                 executores[lado] = executor_documentos(lambda l=lado: conectar(l, True), lado,
-                    usuario=usuarios[lado], caminho=caminho, identidade_esperada=id_banco, contratos=contratos)
+                    usuario=usuarios[lado], caminho=caminho, identidade_esperada=id_banco, contratos=contratos,
+                    auxiliar_exclusivo_ivb=True)
                 importar_cadastros[lado] = cadastros.executor_cadastros(
                     lambda l=lado, dsn=caminho: base.fdb.connect(dsn=dsn, charset='UTF8',
                         user=usuarios[l], role=cadastros.ROLES[l]), lado, usuario=usuarios[lado],

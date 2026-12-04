@@ -10,7 +10,7 @@ $python = Join-Path $raiz 'runtime\python.exe'
 $exe = Join-Path $raiz 'ServicoVendasIVB.exe'
 $backup = Join-Path $raiz "backup-previa-$Versao"
 $esperados = @('agente_producao_ivb.py', 'consultar_substitutos_ivb.py', 'executar_vendas_producao_ivb.py',
-    'homologar_vendas_ivb.py', 'parametros_vendas_ivb.py', 'planejar_vendas_producao_ivb.py',
+    'gravar_documentos_producao_ivb.py', 'homologar_vendas_ivb.py', 'parametros_vendas_ivb.py', 'planejar_vendas_producao_ivb.py',
     'plano_cadastros_manual_ivb.py', 'servico_vendas_ivb.py')
 $lista = @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'manifest-previa.csv'))
 if ($lista.Count -ne $esperados.Count -or (Compare-Object $esperados @($lista.Name))) {

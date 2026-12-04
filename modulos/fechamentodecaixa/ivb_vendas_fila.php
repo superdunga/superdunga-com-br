@@ -233,13 +233,22 @@ function ivbVendasRetomar(array &$estado, int $usuario, string $perfil, $origina
         || isset($estado['pedidos'][$novo]) || count($estado['pedidos'] ?? []) >= 128) { return $bloqueio; }
     $copia = $estado;
     $p = array_pop($copia['pedidos']);
-    if (!is_array($p) || ($p['id'] ?? null) !== $original || !ivbVendasPlanejamentoRetomavel($p, $usuario, $perfil)) {
+    $reserva = is_array($p) && ivbVendasConferirReserva($p, $usuario, $perfil);
+    if (!is_array($p) || ($p['id'] ?? null) !== $original || (!$reserva && !ivbVendasPlanejamentoRetomavel($p, $usuario, $perfil))) {
         return $bloqueio;
     }
     foreach ($copia['pedidos'] as $anterior) {
         if (in_array($anterior['situacao'] ?? '', ['pendente', 'executando'], true)) { return $bloqueio; }
     }
     // Rebuild through the original approval checks; never remove the failed request from actual history.
+    if ($reserva && isset($p['retomada_de'])) {
+        $pai = array_pop($copia['pedidos']);
+        if (!is_array($pai) || ($pai['id'] ?? null) !== $p['retomada_de']
+            || ($pai['retomado_por'] ?? null) !== $original) { return $bloqueio; }
+        foreach (['selecionadas', 'trocas', 'config', 'fim', 'operador', 'modo'] as $campo) {
+            if ($pai[$campo] !== $p[$campo]) { return $bloqueio; }
+        }
+    }
     $previa = end($copia['pedidos']);
     if (!$previa || ($previa['modo'] ?? '') !== 'previa') { return $bloqueio; }
     $inicio = $p['config']['DataInicialVendas'] . (isset($p['config']['HoraInicialVendas']) ? 'T' . $p['config']['HoraInicialVendas'] : '');
@@ -253,6 +262,7 @@ function ivbVendasRetomar(array &$estado, int $usuario, string $perfil, $origina
     }
     $estado['pedidos'][$original]['retomado_por'] = $novo;
     $estado['pedidos'][$novo] = $n + ['retomada_de' => $original, 'retomada_em_utc' => gmdate('c')];
+    if ($reserva) { $estado['pedidos'][$novo]['reserva_de'] = $original; }
     $estado['ativo'] = $novo;
     return $res;
 }
@@ -307,7 +317,25 @@ function ivbVendasRegistrarEtapa(array &$estado, array $aviso): array
     return [200, ['ok' => true]];
 }
 
-function ivbVendasRetirar(array &$estado): array
+function ivbVendasConferirReserva(array $p, int $usuario, string $perfil): bool
+{
+    $r = $p['resultado'] ?? [];
+    $rel = $r['relatorio'] ?? [];
+    $q = is_array($p['selecionadas'] ?? null) ? count($p['selecionadas']) : 0;
+    // The receipt alone cannot prove absence of writes. Only the new agent may claim
+    // this request, and only after checking its local BEGIN error, journal and both banks can it write.
+    return strtoupper($perfil) === 'MASTER' && $usuario > 0 && ($p['operador'] ?? null) === $usuario
+        && ($p['modo'] ?? null) === 'gravar' && ($p['situacao'] ?? null) === 'conferencia'
+        && ($p['conflito_no_begin'] ?? false) === true && !isset($p['reserva_de'])
+        && !isset($p['retomado_por']) && $q >= 1 && $q <= 100
+        && ($r['situacao'] ?? null) === 'conferencia' && ($r['integradas'] ?? null) === 0
+        && ($r['pendencias'] ?? null) === [] && ($rel['etapa'] ?? null) === 'gravacao_auxiliar'
+        && ($rel['selecionadas'] ?? null) === $q && ($rel['aptas'] ?? null) === $q
+        && array_key_exists('vendas_confirmadas_auxiliar', $rel) && $rel['vendas_confirmadas_auxiliar'] === null
+        && is_array($p['trocas'] ?? null) && ivbVendasRelatorioValido($r);
+}
+
+function ivbVendasRetirar(array &$estado, $confereReserva = false): array
 {
     $id = $estado['ativo_previa'] ?? $estado['ativo'] ?? null;
     if ($id === null || ($estado['pedidos'][$id]['situacao'] ?? '') !== 'pendente'
@@ -315,11 +343,12 @@ function ivbVendasRetirar(array &$estado): array
         return [200, ['pedido' => null]];
     }
     $pedido = $estado['pedidos'][$id];
+    if (isset($pedido['reserva_de']) && $confereReserva !== true) { return [200, ['pedido' => null]]; }
     $estado['pedidos'][$id]['situacao'] = 'executando';
     if ($pedido['modo'] === 'previa') {
         $estado['pedidos'][$id]['etapa_previa'] = 'recebida';
     }
-    return [200, ['pedido' => array_intersect_key($pedido, array_flip(['id', 'fim', 'config', 'trocas', 'modo', 'selecionadas']))]];
+    return [200, ['pedido' => array_intersect_key($pedido, array_flip(['id', 'fim', 'config', 'trocas', 'modo', 'selecionadas', 'reserva_de']))]];
 }
 
 function ivbVendasRelatorioValido(array $resultado): bool

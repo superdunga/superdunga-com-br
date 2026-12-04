@@ -283,7 +283,8 @@ if ($urlEstadoPreviaVenda === '' && ($pedidoAtualVenda['modo'] ?? null) === 'pre
                     </p>
                     <?php if ($manualVendaAtivo && $configVendaOk && !$previaEmAndamentoVenda
                         && $ativoVenda === $pedidoVenda['id'] && $ultimoPedidoId === $ativoVenda
-                        && ivbVendasPlanejamentoRetomavel($pedidoVenda, $usuarioIvb, $perfilIvb ?? '')): ?>
+                        && (ivbVendasPlanejamentoRetomavel($pedidoVenda, $usuarioIvb, $perfilIvb ?? '')
+                            || ivbVendasConferirReserva($pedidoVenda, $usuarioIvb, $perfilIvb ?? ''))): ?>
                         <form method="post" action="?secao=vendas" class="mb-3">
                             <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
                             <input type="hidden" name="modo_vendas" value="retomar">

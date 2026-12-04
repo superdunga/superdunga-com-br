@@ -9,7 +9,7 @@ import sqlite3
 from unittest.mock import Mock, patch
 
 from executar_vendas_producao_ivb import (
-    RelatorioVendasInterrompido, VendasAguardandoConferencia, executar_vendas_manual,
+    RelatorioVendasInterrompido, VendasAguardandoConferencia, conferir_reserva_local, executar_vendas_manual,
     executor_da_fila_vendas, integrar_vendas, novo_relatorio_vendas, processar_pedido_vendas,
 )
 from plano_cadastros_manual_ivb import assinatura
@@ -47,6 +47,30 @@ class ExecucaoManualVendasTest(unittest.TestCase):
             with self.assertRaises(VendasAguardandoConferencia):
                 self.rodar(id_lote)
         self.aux.assert_called_once()
+        self.princ.assert_called_once()
+
+    def test_retomada_da_reserva_exige_prova_local_e_usa_diario_uma_vez(self):
+        a, b = 'a' * 32, 'b' * 32
+        self.aux.side_effect = RuntimeError('begin')
+        with self.assertRaises(RuntimeError):
+            self.rodar()
+        self.assertIsNone(conferir_reserva_local(self.diario))
+        log = self.diario.with_name('vendas-diagnostico.log')
+        linhas = ['etapa=inicio', 'etapa=gravacao_auxiliar aptas=1',
+                  'etapa=gravacao_auxiliar venda=- erro=DatabaseError motivo=SQLCODE: -901; '
+                  'lock conflict on no wait transaction codigos=[-901, 335544345] '
+                  'local=gravar_documentos_producao_ivb.py:224:iniciar_reserva',
+                  'etapa=recibo_local situacao=conferencia integradas=0', 'etapa=recibo_confirmado']
+        conteudo = ''.join(f'INFO pedido={a} {e}\n' for e in linhas)
+        log.write_text(conteudo.replace('iniciar_reserva', 'inserir_documento'), encoding='utf-8')
+        self.assertIsNone(conferir_reserva_local(self.diario))
+        log.write_text(conteudo, encoding='utf-8')
+        self.assertEqual(a, conferir_reserva_local(self.diario))
+        self.aux.side_effect = lambda _, dados: hashlib.sha256(dados).hexdigest()
+        self.assertEqual(1, executar_vendas_manual(self.diario, b, self.plano, self.aux, self.princ, reserva_de=a)['integradas'])
+        with self.assertRaises(VendasAguardandoConferencia):
+            self.rodar('b')
+        self.assertIsNone(conferir_reserva_local(self.diario))
         self.princ.assert_called_once()
 
     def test_auxiliar_sem_comprovante_nao_marca_principal(self):

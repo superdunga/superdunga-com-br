@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 from agente_producao_ivb import transporte
-from executar_vendas_producao_ivb import LOG, executor_da_fila_vendas, processar_pedido_vendas
+from executar_vendas_producao_ivb import LOG, conferir_reserva_local, executor_da_fila_vendas, processar_pedido_vendas
 from gerar_previa_cadastros_ivb import codigo_empresa
 from gravar_cadastros_producao_ivb import identidade
 from gravar_documentos_producao_ivb import acesso, role_documentos
@@ -67,6 +67,13 @@ def configurar_conexoes(fdb, perfil):
             leitura=lambda f=conectar, u=leitura, s=senha_ro: f(u, role_leitura_vendas(empresa), s),
             escrita=lambda f=conectar, u=escrita, s=senha_rw, l=lado: f(u, role_documentos(l, empresa), s),
         )
+        if lado == 'auxiliar':
+            # The verified Armazem pilot has no POS sales writer on the auxiliary.
+            # Other installations must explicitly attest this in their local profile.
+            exclusivo = dados.get('vendas_so_ivb', empresa == 1)
+            if type(exclusivo) is not bool:
+                raise ValueError('vendas_so_ivb deve ser booleano no perfil local do auxiliar.')
+            conexoes[lado]['vendas_so_ivb'] = exclusivo
     return conexoes
 
 
@@ -152,9 +159,12 @@ def main():
     LOG.propagate = False
     LOG.setLevel(logging.INFO)
     LOG.info('empresa=%s etapa=agente_iniciado', empresa)
+    exclusivo = conexoes['auxiliar']['vendas_so_ivb']
+    reserva_local = conferir_reserva_local(raiz / 'vendas.sqlite') if exclusivo else None
     while True:
         try:
-            processar_pedido_vendas(postar, raiz / 'vendas-recibo.json', executar)
+            processar_pedido_vendas(postar, raiz / 'vendas-recibo.json', executar,
+                                    suporta_retomada_reserva=exclusivo, reserva_local=reserva_local)
         except Exception as erro:
             LOG.warning('etapa=canal erro=%s', type(erro).__name__)
         time.sleep(15)

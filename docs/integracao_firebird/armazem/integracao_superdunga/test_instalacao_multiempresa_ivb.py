@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from executar_vendas_producao_ivb import integrar_vendas
+from executar_vendas_producao_ivb import integrar_vendas, RelatorioVendasInterrompido
 from gravar_cadastros_producao_ivb import contratos_config, executor_cadastros, identidade, role_cadastro
 from gravar_documentos_producao_ivb import role_documentos
 from homologar_vendas_ivb import criar_auxiliar_teste
@@ -62,11 +62,14 @@ class InstalacaoMultiempresaTest(unittest.TestCase):
         with criar_auxiliar_teste(fixture.modelo) as auxiliar:
             fixture.semear_auxiliar(auxiliar.parent, [
                 *[("""INSERT INTO EST007 (EMPRESA, VENDACONTADOR, TIPOVENDA, FINANCGERADO, CMCONTADOR,
-                    REGIMPORT, CANCELADO, DTVENDA, MOVIMENTAESTOQUE)
-                    VALUES (?, ?, 'VE', 'S', 2, 'N', 'N', ?, 'S')""",
+                    REGIMPORT, REGDISAB, CANCELADO, DTVENDA, MOVIMENTAESTOQUE, TOTGERAL)
+                    VALUES (?, ?, 'VE', 'S', 2, 'N', 'N', 'N', ?, 'S', 10)""",
                    (emp, venda, datetime(2026, 11, 30, 12))) for emp, venda in ((1, 199), (4, 200))],
                 ("""INSERT INTO EST008 (EMPRESA, ITEMVENDACONTADOR, VENDACONTA, QTDE, PRODUTO,
-                    TIPOVENDA, MOVESTOQUE, CANCELADO) VALUES (4, 200, 1, 1, ?, 'V', 'S', 'N')""", (fixtures.PRODUTO,)),
+                    TIPOVENDA, MOVESTOQUE, CANCELADO, VALOR, TOTPROD)
+                    VALUES (4, 200, 1, 1, ?, 'V', 'S', 'N', 10, 10)""", (fixtures.PRODUTO,)),
+                ("""INSERT INTO CR001 (EMPRESA, CRCONTADOR, TIPODOCORIGEM, NUMDOCORIGEM, CMCONTADOR, VLRPARCELA)
+                    VALUES (4, 1, 'VENDA', 200, 2, 10)""", ()),
             ], nome='principal_teste.fdb')
             fixture.semear_auxiliar(auxiliar.parent, [
                 ("INSERT INTO ZCONFIG008 (EMPRESA, CONFIGCONTA, VALOR) VALUES (7, 10011, '3')", ()),
@@ -109,14 +112,20 @@ class InstalacaoMultiempresaTest(unittest.TestCase):
                                        conexoes=conexoes, empresa=5, origem=4, destino=7, **opcoes)
             previa = rodar('a' * 32)
             self.assertEqual(0, previa['integradas'])
-            retorno = rodar('a' * 32, modo='gravar',
-                            aprovadas={v['origem']: v['hash'] for v in previa['previa_vendas'] if v['hash']})
+            aprovadas = {v['origem']: v['hash'] for v in previa['previa_vendas'] if v['hash']}
+            self.assertEqual({200}, set(aprovadas))
+            with patch('gravar_documentos_producao_ivb.iniciar_reserva', side_effect=RuntimeError('begin')):
+                with self.assertRaises(RelatorioVendasInterrompido):
+                    rodar('a' * 32, modo='gravar', aprovadas=aprovadas)
+            retorno = rodar('b' * 32, modo='gravar', aprovadas=aprovadas, reserva_de='a' * 32)
             self.assertEqual(1, retorno['integradas'])
             self.assertEqual([], rodar('b' * 32)['previa_vendas'])
             self.assertEqual([1, 1], fixture.estado(auxiliar.parent, 'auxiliar_teste',
                 ['SELECT COUNT(*) FROM EST007', 'SELECT COUNT(*) FROM EST007 WHERE EMPRESA=7']))
             self.assertEqual(['N', 'S'], fixture.estado(auxiliar.parent, 'principal_teste',
                 ['SELECT REGIMPORT FROM EST007 WHERE EMPRESA=1', 'SELECT REGIMPORT FROM EST007 WHERE EMPRESA=4']))
+            with self.assertRaises(RelatorioVendasInterrompido):
+                rodar('c' * 32, modo='gravar', aprovadas=aprovadas, reserva_de='a' * 32)
 
     def test_empresa_5_cadastros_gravam_e_marcam_so_a_empresa_mapeada(self):
         fixture = self.fixture
