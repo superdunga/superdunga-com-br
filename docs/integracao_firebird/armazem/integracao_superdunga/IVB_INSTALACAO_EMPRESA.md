@@ -36,7 +36,7 @@ Para uma DLL em caminho diferente em cada máquina, use o parâmetro `-FbClient`
 ## Validação antes de liberar
 
 1. Publique o código web compatível. Configure o ambiente privado com os três hashes emitidos, os endereços e códigos Firebird de cada lado. Cadastre a empresa na lista de empresas habilitadas, mantendo **Cadastros em N** e **sem** o marcador web de Vendas. Não conceda acesso a operadores nessa etapa.
-2. Crie `empresa-<ID>/vendas` sob `IVB_EMPRESAS_DIR`, fora da raiz web e sem links simbólicos. A fila e o histórico dessa empresa usam essa pasta. Cadastros usa as tabelas `ivb_cadastros_execucoes` e `ivb_cadastros_partes` separadas por empresa.
+2. Crie `empresa-<ID>/vendas` sob `IVB_EMPRESAS_DIR`, fora da raiz web e sem links simbólicos, para o controle de habilitação. A fila e o histórico de Vendas ficam no MySQL, separados por empresa. Cadastros usa as tabelas `ivb_cadastros_execucoes` e `ivb_cadastros_partes` separadas por empresa.
 3. Rode `conferir_ivb_empresa.ps1 -Empresa 5 -Componente Vendas` e repita para `Principal` e `Auxiliar`. Essa verificação usa transações de leitura e o HTTPS autenticado, sem retirar pedidos. Confira empresa, lado e `fila_consultada=false`.
 4. Só após validar e autorizar a ativação: configure os parâmetros no painel como Master, verifique que não há pedidos ativos, crie `execucao-manual.habilitada` na pasta privada de cada serviço e inicie apenas os três serviços da empresa. Habilite o canal web de Cadastros (`IVB_E<ID>_CADASTROS_EXECUCAO=S`) e o de Vendas (arquivo `manual.habilitado` na pasta privada de vendas). Cadastros/Vendas ficam inicialmente só para Master; para autorizar o uso por Operador, ajuste as permissões e libere `IVB_E<ID>_OPERADORES=S` separadamente.
 
