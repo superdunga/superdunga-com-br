@@ -226,6 +226,9 @@ if ($modoEdicao) {
     }
 
     $observacao = trim($_POST['observacao'] ?? '');
+    if ($tipo === 'T' && $observacao === '') {
+        $observacao = 'Troca';
+    }
 
     if (!empty($_POST['data_mov'])) {
         $data_mov = date('Y-m-d H:i:s', strtotime($_POST['data_mov']));
@@ -293,7 +296,7 @@ if ($modoEdicao) {
         $totalArquivosExistentes = (int)$stmtExist->fetchColumn();
     }
 
-    $exigirComprovante = !$modoEdicao && !$dispensaComprovante && ($tipo === 'D' || $tipo === 'C');
+    $exigirComprovante = !$modoEdicao && !$dispensaComprovante && $tipo === 'D';
     if ($exigirComprovante && ($totalArquivos + $totalArquivosExistentes) === 0) {
         die('Anexe pelo menos um comprovante.');
     }
@@ -1487,7 +1490,7 @@ textarea {
 
                 <?php if (!$dispensaComprovante): ?>
                 <div class="col-md-6 mb-2">
-                    <label>Comprovantes <?= ($dispensaComprovante || $modoEdicao) ? '(opcional)' : '*' ?></label>
+                    <label for="comprovante">Comprovantes <span id="indicadorComprovante"><?= !$modoEdicao && $tipoFormulario === 'D' ? '*' : '(opcional)' ?></span></label>
 
                     <?php if (!empty($comprovantes)): ?>
                         <div style="margin-top:10px;">
@@ -1523,6 +1526,16 @@ textarea {
 
 <script>
 function setTipo(tipo, btn) {
+    const obs = document.querySelector('textarea[name="observacao"]');
+    if (tipo === 'T' && !obs.value.trim()) {
+        obs.value = 'Troca';
+        obs.dataset.automatico = '1';
+    } else if (tipo !== 'T' && obs.dataset.automatico) {
+        obs.value = '';
+        delete obs.dataset.automatico;
+    }
+    const indicador = document.getElementById('indicadorComprovante');
+    if (indicador) indicador.textContent = tipo === 'D' && !<?= $modoEdicao ? 'true' : 'false' ?> ? '*' : '(opcional)';
     document.getElementById('tipoMovimentacao').value = tipo;
 
     document.querySelectorAll('.btn-tipo').forEach(function(botao) {
@@ -1650,7 +1663,7 @@ function calcular() {
     } else if (!historico) {
         ok = false;
         msg = 'Informe o histórico';
-    } else if (!modoEdicao && !dispensaComprovante && (tipo === 'D' || tipo === 'C') && totalArquivos === 0) {
+    } else if (!modoEdicao && !dispensaComprovante && tipo === 'D' && totalArquivos === 0) {
         ok = false;
         msg = 'Anexe pelo menos um comprovante';
     } else if (tipo === 'D' && totalSaida <= totalEntrada) {
@@ -1710,7 +1723,10 @@ document.querySelectorAll('.qtd').forEach(function(input) {
     });
 });
 
-document.querySelector('textarea[name="observacao"]').addEventListener('input', calcular);
+document.querySelector('textarea[name="observacao"]').addEventListener('input', function() {
+    delete this.dataset.automatico;
+    calcular();
+});
 
 document.getElementById('formMovimentacao').addEventListener('submit', function(e) {
     const btnSalvar = document.getElementById('btnSalvar');
