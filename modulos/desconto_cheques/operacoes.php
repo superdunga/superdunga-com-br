@@ -1199,7 +1199,7 @@ require '../../layout/header.php';
                         <input type="hidden" name="renovar_origem_id" value="<?= (int)$operacaoRenovar['id'] ?>">
                         <div class="col-12">
                             <div class="alert alert-info mb-0">
-                                Informe somente os novos vencimentos dos documentos. Os dados e fotos da operacao original serao reaproveitados.
+                                Informe os novos vencimentos. Adicione ou remova documentos desta renovacao sem alterar a operacao original.
                             </div>
                         </div>
                     <?php endif; ?>
@@ -1234,7 +1234,7 @@ require '../../layout/header.php';
                             <div class="col-12 col-sm-6 col-xl-3">
                                 <div class="dc-total-card">
                                     <div class="dc-total-label">Valor bruto</div>
-                                    <div class="dc-total-value"><?= moedaDC($formOperacao['valor_bruto'] ?? 0) ?></div>
+                                    <div class="dc-total-value" id="totalBrutoDC"><?= moedaDC($formOperacao['valor_bruto'] ?? 0) ?></div>
                                 </div>
                             </div>
                             <div class="col-12 col-sm-6 col-xl-3">
@@ -1261,9 +1261,7 @@ require '../../layout/header.php';
                     <div class="col-12">
                         <div class="d-flex flex-column flex-md-row justify-content-between gap-2 mb-2">
                             <h2 class="h6 fw-bold mb-0">Documentos</h2>
-                            <?php if (!$modoRenovacao): ?>
-                                <button type="button" class="btn btn-sm btn-primary" id="btnAddDocumento">Adicionar documento</button>
-                            <?php endif; ?>
+                            <button type="button" class="btn btn-sm btn-primary" id="btnAddDocumento">Adicionar documento</button>
                         </div>
                         <div id="documentosContainer" class="d-flex flex-column gap-2" data-iniciar-recolhido="<?= $operacaoEditar ? '1' : '0' ?>">
                             <?php foreach ($formDocumentos as $docForm): ?>
@@ -1320,7 +1318,7 @@ require '../../layout/header.php';
                                             <label class="form-label small">Vencimento</label>
                                             <input type="date" name="data_vencimento[]" class="form-control" required value="<?= htmlspecialchars((string)($docForm['data_vencimento'] ?? '')) ?>">
                                             <?php if ($modoRenovacao && !empty($docForm['data_vencimento_original'])): ?>
-                                                <div class="small text-muted mt-1">Vencimento original: <?= dataBRDC($docForm['data_vencimento_original']) ?></div>
+                                                <div class="small text-muted mt-1 dc-vencimento-original">Vencimento original: <?= dataBRDC($docForm['data_vencimento_original']) ?></div>
                                             <?php endif; ?>
                                         </div>
                                         <div class="dc-doc-file-cheque">
@@ -1359,9 +1357,7 @@ require '../../layout/header.php';
                                         <div class="dc-doc-remove">
                                             <div class="d-grid gap-2">
                                                 <button type="button" class="btn btn-primary btn-salvar-doc"><?= $modoRenovacao ? 'Confirmar vencimento' : 'Salvar documento' ?></button>
-                                                <?php if (!$modoRenovacao): ?>
-                                                    <button type="button" class="btn btn-outline-danger btn-remover-doc">Remover</button>
-                                                <?php endif; ?>
+                                                <button type="button" class="btn btn-outline-danger btn-remover-doc">Remover</button>
                                             </div>
                                         </div>
                                     </div>
@@ -1383,9 +1379,7 @@ require '../../layout/header.php';
                                         <div class="dc-doc-summary-thumb small text-muted">Sem anexo</div>
                                         <div class="dc-doc-summary-actions">
                                             <button type="button" class="btn btn-sm btn-outline-primary btn-editar-doc">Editar</button>
-                                            <?php if (!$modoRenovacao): ?>
-                                                <button type="button" class="btn btn-sm btn-outline-danger btn-remover-doc">Remover</button>
-                                            <?php endif; ?>
+                                            <button type="button" class="btn btn-sm btn-outline-danger btn-remover-doc">Remover</button>
                                         </div>
                                     </div>
                                 </div>
@@ -1868,7 +1862,17 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     };
 
+    function atualizarBrutoRenovacao() {
+        if (!modoRenovacao) return;
+        const centavos = Array.from(container.querySelectorAll('input[name="valor[]"]')).reduce((soma, campo) => {
+            const valor = Number(campo.value.replace(/\./g, '').replace(',', '.'));
+            return soma + (Number.isFinite(valor) ? Math.round(valor * 100) : 0);
+        }, 0);
+        document.getElementById('totalBrutoDC').textContent = (centavos / 100).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+    }
+
     function atualizarBotoes() {
+        atualizarBrutoRenovacao();
         const linhas = container.querySelectorAll('.documento-row');
         linhas.forEach(function (linha) {
             const botao = linha.querySelector('.btn-remover-doc');
@@ -1901,6 +1905,12 @@ document.addEventListener('DOMContentLoaded', function () {
         clone.querySelectorAll('input').forEach(function (input) {
             input.value = '';
         });
+        if (modoRenovacao) {
+            clone.querySelectorAll('[readonly]').forEach(campo => campo.removeAttribute('readonly'));
+            clone.querySelectorAll('.dc-vencimento-original, .dc-doc-file-verso a').forEach(el => el.remove());
+            clone.querySelector('input[name="arquivo_frente[]"]').required = true;
+            clone.querySelector('.btn-salvar-doc').textContent = 'Confirmar documento';
+        }
         const idDocumento = clone.querySelector('input[name="documento_id[]"]');
         if (idDocumento) {
             idDocumento.value = '0';
@@ -1934,7 +1944,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     if (btnAdd) {
         btnAdd.addEventListener('click', function () {
-            if (linhaAtiva) {
+            if (linhaAtiva && !modoRenovacao) {
                 linhaAtiva.scrollIntoView({behavior: 'smooth', block: 'center'});
                 const primeiroCampo = linhaAtiva.querySelector('input, select, textarea');
                 if (primeiroCampo) {
@@ -2023,6 +2033,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     container.addEventListener('input', function (event) {
+        if (event.target.name === 'valor[]') atualizarBrutoRenovacao();
         const linha = event.target.closest('.documento-row');
         if (linha) {
             atualizarResumoLinha(linha, Array.from(container.querySelectorAll('.documento-row')).indexOf(linha) + 1);
