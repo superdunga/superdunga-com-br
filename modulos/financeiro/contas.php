@@ -882,51 +882,61 @@ if ($mostrarAcertos !== 'nao' && $visao === 'extrato' && $tipoes === '' && $docu
     });
 }
 
-if (!empty($contasSelecionadas) && !empty($registros)) {
-    $primeiroRegistro = $registros[0];
-    $primeiraDataMov = $primeiroRegistro['DTMOV'];
-    $primeiroMovcontador = (int)$primeiroRegistro['MOVCONTADOR'];
-    $saldoBaseVisual = 0.0;
-
-    foreach ($contasSelecionadas as $contaSaldoVisual) {
-        $saldoConta = $saldosIniciaisPorConta[$contaSaldoVisual] ?? null;
-        $paramsSaldoVisual = [$empresaId, $contaSaldoVisual];
-        $filtrosSaldoVisual = [
-            'b.EMPRESA = ?',
-            'b.CBCONTADOR = ?',
-            "COALESCE(b.deletado, 'N') <> 'S'",
-        ];
-
-        if ($saldoConta) {
-            $saldoBaseVisual += (float)$saldoConta['valor_saldo'];
-            $filtrosSaldoVisual[] = 'DATE(b.DTMOV) > ?';
-            $paramsSaldoVisual[] = $saldoConta['data_saldo'];
+if ($visao === 'extrato' && $contasSelecionadas) {
+    // O acerto agrupa a exibicao; somente os movimentos reais compoem o saldo.
+    $inicioSaldo = $registros ? substr($registros[0]['DTMOV'], 0, 10) : $dataFim;
+    $saldoCorrente = 0.0;
+    $condicoes = [];
+    $paramSaldo = [$empresaId];
+    foreach ($contasSelecionadas as $conta) {
+        $base = $saldosIniciaisPorConta[$conta] ?? null;
+        $condicao = 'CBCONTADOR = ?';
+        $paramSaldo[] = $conta;
+        if ($base) {
+            $saldoCorrente += (float)$base['valor_saldo'];
+            $condicao .= ' AND DTMOV >= DATE_ADD(?, INTERVAL 1 DAY)';
+            $paramSaldo[] = $base['data_saldo'];
         }
-
-        $filtrosSaldoVisual[] = '(b.DTMOV < ? OR (b.DTMOV = ? AND b.MOVCONTADOR < ?))';
-        $paramsSaldoVisual[] = $primeiraDataMov;
-        $paramsSaldoVisual[] = $primeiraDataMov;
-        $paramsSaldoVisual[] = $primeiroMovcontador;
-
-        $stmtSaldoVisual = $pdo_master->prepare("
-            SELECT COALESCE(SUM(CASE WHEN b.TIPOMOV = 'C' THEN ABS(b.VALORMOV) ELSE -ABS(b.VALORMOV) END), 0)
-            FROM armazem_bnc001 b
-            WHERE " . implode(' AND ', $filtrosSaldoVisual) . "
-        ");
-        $stmtSaldoVisual->execute($paramsSaldoVisual);
-        $saldoBaseVisual += (float)$stmtSaldoVisual->fetchColumn();
+        $condicoes[] = '(' . $condicao . ')';
     }
+    $origemSaldo = " FROM armazem_bnc001 WHERE EMPRESA = ? AND COALESCE(deletado,'N') <> 'S'
+        AND (" . implode(' OR ', $condicoes) . ")";
+    $valorAssinado = "CASE WHEN TIPOMOV = 'C' THEN ABS(VALORMOV) ELSE -ABS(VALORMOV) END";
+    $antes = $pdo_master->prepare("SELECT COALESCE(SUM($valorAssinado),0) $origemSaldo AND DTMOV < ?");
+    $antes->execute(array_merge($paramSaldo, [$inicioSaldo]));
+    $saldoCorrente += (float)$antes->fetchColumn();
 
-    $saldoBase = $saldoBaseVisual;
+    $movimentosSaldo = $pdo_master->prepare("SELECT DTMOV, MOVCONTADOR, $valorAssinado AS delta
+        $origemSaldo AND DTMOV >= ? AND DTMOV < DATE_ADD(?, INTERVAL 1 DAY)
+        ORDER BY DTMOV, MOVCONTADOR");
+    $movimentosSaldo->execute(array_merge($paramSaldo, [$inicioSaldo, $dataFim]));
+    $ordemSaldo = [];
+    foreach ($registros as $indice => $registro) {
+        $limite = (int)$registro['MOVCONTADOR'];
+        if (($registro['tipo_linha'] ?? '') === 'acerto') {
+            foreach ($itensAcertos[$registro['acerto_id']] ?? [] as $item) {
+                if ($item['DTMOV'] === $registro['DTMOV']) {
+                    $limite = max($limite, (int)$item['movcontador']);
+                }
+            }
+        }
+        $ordemSaldo[$indice] = [$registro['DTMOV'], $limite];
+    }
+    asort($ordemSaldo);
+    $mov = $movimentosSaldo->fetch(PDO::FETCH_ASSOC);
+    foreach ($ordemSaldo as $indice => $limite) {
+        while ($mov && [$mov['DTMOV'], (int)$mov['MOVCONTADOR']] <= $limite) {
+            $saldoCorrente += (float)$mov['delta'];
+            $mov = $movimentosSaldo->fetch(PDO::FETCH_ASSOC);
+        }
+        $registros[$indice]['saldo_calculado'] = $saldoCorrente;
+    }
+    while ($mov) {
+        $saldoCorrente += (float)$mov['delta'];
+        $mov = $movimentosSaldo->fetch(PDO::FETCH_ASSOC);
+    }
+    $saldoResumo = $saldoCorrente;
 }
-
-$saldoCorrente = $saldoBase;
-foreach ($registros as &$registro) {
-    $valor = abs((float)$registro['VALORMOV']);
-    $saldoCorrente += strtoupper((string)$registro['TIPOMOV']) === 'C' ? $valor : -$valor;
-    $registro['saldo_calculado'] = $saldoCorrente;
-}
-unset($registro);
 
 function queryContasBanco(array $extra = []): string
 {
@@ -1534,7 +1544,7 @@ require '../../layout/header.php';
                                 <span class="badge <?= $mov === 'C' ? 'text-bg-success' : ($mov === 'D' ? 'text-bg-danger' : 'text-bg-info') ?>"><?= htmlspecialchars($mov ?: '-') ?></span>
                             </td>
                             <td data-label="Valor" class="text-end fw-semibold col-money"><?= moedaContasBanco(abs((float)$registro['VALORMOV'])) ?></td>
-                            <td data-label="Saldo" class="text-end col-money <?= ((float)$registro['saldo_calculado']) < 0 ? 'saldo-card-negativo' : 'saldo-card-positivo' ?>">
+                            <td data-label="Saldo" class="text-end col-money <?= ((float)($registro['saldo_calculado'] ?? 0)) < 0 ? 'saldo-card-negativo' : 'saldo-card-positivo' ?>">
                                 <?= !empty($contasSelecionadas) ? saldoContasBancoHtml($registro['saldo_calculado']) : '-' ?>
                             </td>
                         </tr>
