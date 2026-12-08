@@ -46,4 +46,8 @@ $fila = Join-Path $estado 'fila'
 $null = New-Item -ItemType Directory -Path $segredos, $fila
 & icacls.exe $fila /grant:r ('*' + $sid + ':(OI)(CI)M')
 if ($LASTEXITCODE) { throw 'Falha ao configurar o diretorio da fila.' }
+& sc.exe failure $nome reset= 86400 actions= restart/60000/restart/120000/restart/300000
+if ($LASTEXITCODE) { throw 'Falha ao configurar a recuperacao do agente de Vendas.' }
+& sc.exe config $nome start= delayed-auto
+if ($LASTEXITCODE) { throw 'Falha ao configurar o inicio automatico do agente de Vendas.' }
 Get-Service $nome | Select-Object Name, Status, StartType

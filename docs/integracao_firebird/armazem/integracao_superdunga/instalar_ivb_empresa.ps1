@@ -121,6 +121,12 @@ $null = New-Item -ItemType Directory -Path $fila,$privado
 if ($LASTEXITCODE) { throw 'Falha ao configurar a fila.' }
 foreach ($k in $segredos.Keys) { [IO.File]::WriteAllBytes((Join-Path $privado "$k.dpapi"),$segredos[$k]) }
 $perfil | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $estado 'perfil.json') -Encoding UTF8
+if ($Componente -eq 'Vendas') {
+    & sc.exe failure $nome reset= 86400 actions= restart/60000/restart/120000/restart/300000
+    if ($LASTEXITCODE) { throw 'Falha ao configurar a recuperacao do agente de Vendas.' }
+    & sc.exe config $nome start= delayed-auto
+    if ($LASTEXITCODE) { throw 'Falha ao configurar o inicio automatico do agente de Vendas.' }
+}
 Get-Service -Name $nome | Select-Object Name,Status,StartType
 "$hashVar=$hash"
 'Instalado sem iniciar. Valide e habilite separadamente.'
