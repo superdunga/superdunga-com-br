@@ -179,7 +179,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
         $qtPendenciasVenda = $qtAptasVenda !== null ? (int)$relatorioVenda['selecionadas'] - $qtAptasVenda
             : ($concluidoVenda && !isset($resultadoVenda['revisar_previa']) ? count($resultadoVenda['pendencias'] ?? []) : '—');
         $recebimentosPrevia = $resultadoVenda['previa_recebimentos'] ?? null;
-        $totalCentavos = 0;
+        $centavosPorVenda = [];
         $totalCompleto = $recebimentosPrevia !== null;
         $cmsPorVenda = [];
         $cmsDisponiveis = [];
@@ -188,10 +188,13 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
             $cmFiltro = (int)$grupoRecebimento['cm'];
             $cmsPorVenda[$grupoRecebimento['origem']][] = $cmFiltro;
             $cmsDisponiveis[$cmFiltro] = $cmFiltro;
-            if (isset($grupoRecebimento['motivo']) || !is_numeric($grupoRecebimento['valor'])) {
+            // Nas previas antigas, apenas o grupo validado garante valor igual ao TOTGERAL.
+            $valorPrincipal = $grupoRecebimento['total_principal']
+                ?? (isset($grupoRecebimento['motivo']) ? null : $grupoRecebimento['valor']);
+            if (!is_numeric($valorPrincipal)) {
                 $totalCompleto = false;
             } else {
-                $totalCentavos += (int)round((float)$grupoRecebimento['valor'] * 100);
+                $centavosPorVenda[$grupoRecebimento['origem']] = (int)round((float)$valorPrincipal * 100);
             }
             if (($grupoRecebimento['motivo'] ?? null) !== null) {
                 $vendasBloqueadasPorCm[(int)$grupoRecebimento['origem']] = true;
@@ -269,7 +272,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                         <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= $escVenda($qtPendenciasVenda) ?></dd></div>
                     <?php if ($ePreviaVenda && $recebimentosPrevia !== null): ?>
                     <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Valor total das vendas</dt>
-                        <dd class="fw-semibold mb-0"><?= $totalCompleto ? 'R$ ' . number_format($totalCentavos / 100, 2, ',', '.') : 'Indisponível (recebimentos divergentes)' ?></dd></div>
+                        <dd class="fw-semibold mb-0"><?= $totalCompleto ? 'R$ ' . number_format(array_sum($centavosPorVenda) / 100, 2, ',', '.') : 'Total original não informado nesta prévia' ?></dd></div>
                     <?php endif; ?>
                     <?php if ($vendasBloqueadasPorCm): ?>
                     <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Bloqueadas por CM ou valor</dt>
@@ -467,6 +470,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                                             <?php if ($podeEnviarPrevia && $envioApto): ?>
                                                 <input class="form-check-input" type="checkbox" form="<?= $escVenda($formPreviaVenda) ?>"
                                                        name="vendas[]" value="<?= (int)$vendaPrevia['origem'] ?>"
+                                                       data-centavos="<?= $centavosPorVenda[$vendaPrevia['origem']] ?? '' ?>"
                                                        aria-label="Enviar venda <?= (int)$vendaPrevia['origem'] ?>"
                                                        <?= $qtAptasVenda <= 100 ? 'checked' : '' ?>>
                                             <?php else: ?>—<?php endif; ?>

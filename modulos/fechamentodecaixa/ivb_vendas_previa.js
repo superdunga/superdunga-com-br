@@ -12,10 +12,15 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
 
     function atualizarSelecao() {
         if (!envio) return;
-        const quantidade = Array.from(marcadas).filter(function (campo) { return campo.checked && !campo.disabled; }).length;
+        const selecionadas = Array.from(marcadas).filter(function (campo) { return campo.checked && !campo.disabled; });
+        const quantidade = selecionadas.length;
+        const valor = selecionadas.every(campo => /^-?\d+$/.test(campo.dataset.centavos))
+            ? (selecionadas.reduce((soma, campo) => soma + Number(campo.dataset.centavos), 0) / 100)
+                .toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})
+            : 'não informado nesta prévia';
         envio.querySelector('[data-ivb-enviar]').disabled = quantidade < 1 || quantidade > 100;
         envio.querySelector('[data-ivb-marcadas]').textContent = quantidade + (quantidade === 1 ? ' venda selecionada' : ' vendas selecionadas') +
-            (quantidade > 100 ? ' · limite: 100 por envio' : '');
+            ' · Total selecionado: ' + valor + (quantidade > 100 ? ' · limite: 100 por envio' : '');
     }
 
     function filtrar(modo) {

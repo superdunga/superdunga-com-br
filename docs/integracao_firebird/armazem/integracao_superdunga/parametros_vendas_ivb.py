@@ -157,7 +157,8 @@ def grupos_recebimentos_vendas(linhas, config):
                 motivo = None
             chave = f'{venda}:{cm}'
             grupos[chave] = dict(chave=chave, origem=venda, cm=cm, cm_original=cm_original,
-                                 valor=None if valor is None else format(valor, 'f'), parcelas=parcelas, motivo=motivo)
+                                 valor=None if valor is None else format(valor, 'f'), parcelas=parcelas, motivo=motivo,
+                                 total_principal=None if total is None else str(total))
             if outros_cms:
                 grupos[chave]['cms_somados'] = outros_cms
     return grupos
