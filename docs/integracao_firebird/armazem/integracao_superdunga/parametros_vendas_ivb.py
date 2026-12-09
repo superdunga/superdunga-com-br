@@ -20,6 +20,11 @@ def parametros_vendas(valores=None):
         raise ValueError('Parametros de vendas invalidos.')
     config = {chave: valores.get(chave, valor) for chave, valor in PADRAO_VENDAS.items()}
     data_inicial_vendas(config)
+    if 'VendaPrincipal' in valores:
+        numero = valores['VendaPrincipal']
+        if type(numero) is not int or not 1 <= numero <= 2147483647:
+            raise ValueError('Numero de venda invalido.')
+        config['VendaPrincipal'] = numero
     if not isinstance(config['TipoVenda'], str) or not re.fullmatch(r'[A-Z0-9]{2}', config['TipoVenda']):
         raise ValueError('TipoVenda invalido.')
     for chave in ('FiltroReceb', 'SometeFinanceiroGerado', 'DadosClienteNFCE', 'ManterNome',
@@ -79,6 +84,9 @@ def consulta_vendas(janela, config, *, somente_prontidao_empresa_1=False, leitur
               else tabela_leitura('EST007', leitura_producao))
     condicoes = ["TIPOVENDA = ?"]
     params = [*janela, config['TipoVenda']]
+    if 'VendaPrincipal' in config:
+        condicoes.append('VENDACONTADOR = ?')
+        params.append(config['VendaPrincipal'])
     cms = cms_validos(config) if aplicar_filtro_cm else ()
     if cms:
         condicoes.append('CMCONTADOR IN (' + ', '.join('?' for _ in cms) + ')')

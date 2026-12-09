@@ -32,11 +32,19 @@ class PreviaRecebimentosEmpresa1(unittest.TestCase):
             PRAGMA query_only = ON;
         """)
 
-    def previa(self, tipos):
-        config = parametros_vendas({'TiposReceb': tipos})
+    def previa(self, tipos, **opcoes):
+        config = parametros_vendas({'TiposReceb': tipos, **opcoes})
         sql, params = consulta_recebimentos_vendas((1, '2026-12-01 13:15', '2026-12-01 13:16'), config,
                                                    por_minuto=True)
         return grupos_recebimentos_vendas(self.banco.execute(sql, params).fetchall(), config)
+
+    def test_por_numero_preserva_cm_e_marcacao(self):
+        self.assertEqual(self.previa('2,3', VendaPrincipal=126233),
+                         {'126233:2': self.previa('2,3')['126233:2']})
+        for numero in (11, 13, 999999):
+            self.assertEqual(self.previa('2,3', VendaPrincipal=numero), {})
+        with self.assertRaises(ValueError):
+            self.previa('2,3', VendaPrincipal=0)
 
     def test_recebimentos_distintos_filtrados_pelo_cm_do_cr(self):
         grupos = self.previa('2,3,15')

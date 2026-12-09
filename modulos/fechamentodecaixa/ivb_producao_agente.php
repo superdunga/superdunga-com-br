@@ -49,7 +49,7 @@ try {
             // The former agent can still deliver an existing receipt, but cannot take new orders.
             $resposta = [200, ['pedido' => null]];
         } elseif ($acao === 'retirar_vendas_v2') {
-            $cap = json_decode((string)file_get_contents('php://input', false, null, 0, 128), true);
+            $cap = json_decode((string)file_get_contents('php://input', false, null, 0, 256), true);
             $resposta = ivbVendasFila(static function (&$estado) use ($cap): array {
                 if (is_array($cap) && (isset($cap['cancel_ack']) ||
                     (($cap['cancelar'] ?? false) === true && ($estado['pedidos'][$estado['ativo'] ?? '']['situacao'] ?? '') === 'cancelamento solicitado'))) {
@@ -66,7 +66,7 @@ try {
                     && ($estado['pedidos'][$role]['situacao'] ?? null) === 'conferencia') {
                     $estado['pedidos'][$role]['role_antes_insert'] = true;
                 }
-                return ivbVendasRetirar($estado, $suporta, $role);
+                return ivbVendasRetirar($estado, $suporta, $role, ($cap['por_numero'] ?? false) === true);
             }, $empresa);
         } else {
             $raw = file_get_contents('php://input', false, null, 0, IVB_PRODUCAO_CANAL_LIMITE + 1);

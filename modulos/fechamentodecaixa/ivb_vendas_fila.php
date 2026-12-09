@@ -82,10 +82,19 @@ function ivbVendasSugestoesNovas(array $resultado, array $trocas): array
 }
 
 function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio, string $fim, array $config,
-    array $revisao = [], string $modo = 'previa', $marcadas = []): array
+    array $revisao = [], string $modo = 'previa', $marcadas = [], $numero = null): array
 {
     $fuso = new DateTimeZone('America/Sao_Paulo');
     $minimo = $config['DataInicialVendas'] ?? null;
+    if ($numero !== null) {
+        if ($modo !== 'previa' || $revisao || !is_string($numero)
+            || !preg_match('/^[1-9][0-9]{0,9}$/D', $numero) || (int)$numero > 2147483647) {
+            return [422, ['erro' => 'Informe um número de venda válido do principal.']];
+        }
+        $inicio = (string)$minimo . 'T00:00';
+        $fim = (new DateTimeImmutable('today', $fuso))->format('Y-m-d') . 'T23:59';
+        $config['VendaPrincipal'] = (int)$numero;
+    }
     $aceitarTodas = ($revisao['aceitar_todas'] ?? null) === '1';
     if ($usuario < 1 || !in_array($modo, ['previa', 'gravar'], true)
         || ($aceitarTodas && $modo !== 'previa')
@@ -119,6 +128,12 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     $selecionadas = [];
     if ($revisao) {
         $anterior = end($estado['pedidos']);
+        if (isset($anterior['config']['VendaPrincipal'])) {
+            // Restore the server-side scope of the approved preview on every review or send.
+            unset($config['HoraInicialVendas']);
+            $config['VendaPrincipal'] = $anterior['config']['VendaPrincipal'];
+            if ($comHorario) { $config['HoraInicialVendas'] = substr($inicio, 11); }
+        }
         if (!$anterior || isset($estado['historico_oculto'][$anterior['id']]) || $anterior['operador'] !== $usuario || $anterior['situacao'] !== 'concluido'
             || $anterior['id'] !== ($revisao['lote'] ?? null) || $anterior['fim'] !== $fim
             || $anterior['config'] !== $config || ($anterior['modo'] ?? '') !== 'previa'
@@ -403,7 +418,7 @@ function ivbVendasRetomavelRole(array $p, int $usuario, string $perfil): bool
     return ivbVendasConferirReserva($p, $usuario, $perfil);
 }
 
-function ivbVendasRetirar(array &$estado, $confereReserva = false, $provaRole = null): array
+function ivbVendasRetirar(array &$estado, $confereReserva = false, $provaRole = null, $porNumero = false): array
 {
     $id = $estado['ativo_previa'] ?? $estado['ativo'] ?? null;
     if ($id === null || ($estado['pedidos'][$id]['situacao'] ?? '') !== 'pendente'
@@ -411,6 +426,7 @@ function ivbVendasRetirar(array &$estado, $confereReserva = false, $provaRole = 
         return [200, ['pedido' => null]];
     }
     $pedido = $estado['pedidos'][$id];
+    if (isset($pedido['config']['VendaPrincipal']) && !$porNumero) { return [200, ['pedido' => null]]; }
     if (isset($pedido['resultado_anterior_role']) && $provaRole !== $id) { return [200, ['pedido' => null]]; }
     if (isset($pedido['reserva_de']) && $confereReserva !== true) { return [200, ['pedido' => null]]; }
     $estado['pedidos'][$id]['situacao'] = 'executando';

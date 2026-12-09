@@ -75,7 +75,7 @@ def processar_pedido_vendas(postar, outbox, executar_pedido, *, suporta_retomada
                            cancelar=None):
     """A lost HTTPS response replays the receipt, never the sale writes."""
     if not outbox.is_file():
-        cap = {'retomar_reserva': True}
+        cap = {'retomar_reserva': True, 'por_numero': True}
         if reserva_local is not None:
             if isinstance(reserva_local, tuple):
                 cap['role_antes_insert'] = reserva_local[0]

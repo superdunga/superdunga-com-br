@@ -140,6 +140,19 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                 <?= !$manualVendaAtivo || !$filaVendaOk || !$configVendaOk || $previaEmAndamentoVenda
                     || ($ativoVenda !== null && !$ativoEmConferenciaVenda) ? 'disabled' : '' ?>>Gerar prévia</button>
     </form>
+    <details class="mb-3">
+        <summary>Por número da venda</summary>
+        <form method="post" action="?secao=vendas" class="d-flex flex-wrap align-items-end gap-2 mt-2">
+            <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
+            <input type="hidden" name="fim" value="<?= $hojeVenda ?>">
+            <div><label for="ivb-numero-venda">Número da venda no principal</label>
+                <input id="ivb-numero-venda" class="form-control" name="numero_venda" inputmode="numeric"
+                       pattern="[1-9][0-9]{0,9}" maxlength="10" required></div>
+            <button class="btn btn-primary" name="integrar_vendas_manual" value="<?= bin2hex(random_bytes(16)) ?>"
+                <?= !$manualVendaAtivo || !$filaVendaOk || !$configVendaOk || $previaEmAndamentoVenda
+                    || ($ativoVenda !== null && !$ativoEmConferenciaVenda) ? 'disabled' : '' ?>>Gerar prévia da venda</button>
+        </form>
+    </details>
     <?php if (!$ultimosVenda && $manualVendaAtivo && $filaVendaOk): ?>
         <p class="text-muted border-top pt-3" role="status">Nenhuma prévia ou envio neste histórico.</p>
     <?php endif; ?>
@@ -220,7 +233,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
             <details class="border-bottom py-2" <?= $acompanhaRevisaoVenda ? 'open' : '' ?>>
             <summary class="ivb-linha"><strong><?= $escVenda($tipoLinha) ?></strong>
         <?php endif; ?>
-                <span class="ivb-periodo ivb-num"><small>Período das vendas</small><?= $escVenda($periodoVenda) ?></span>
+                <span class="ivb-periodo ivb-num"><?php if (isset($pedidoVenda['config']['VendaPrincipal'])): ?><small>Venda no principal</small><?= (int)$pedidoVenda['config']['VendaPrincipal'] ?><?php else: ?><small>Período das vendas</small><?= $escVenda($periodoVenda) ?><?php endif; ?></span>
                 <span class="ivb-estado"><small>Situação</small>
                     <span role="status" aria-live="polite" class="ivb-situacao" data-tom="<?= $tomLinha ?>"
                         data-ivb-situacao="<?= $escVenda($empresaId . ':' . $pedidoVenda['id']) ?>"<?= $atributoSeloVenda ?>><?= $escVenda($statusVenda) ?></span>
@@ -388,7 +401,9 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                         <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
                         <input type="hidden" name="modo_vendas" value="gravar">
                         <button class="btn btn-primary btn-sm" name="integrar_vendas_manual" data-ivb-enviar
-                                value="<?= bin2hex(random_bytes(16)) ?>">Integrar vendas aptas selecionadas</button>
+                                value="<?= bin2hex(random_bytes(16)) ?>"><?= isset($pedidoVenda['config']['VendaPrincipal'])
+                                    ? 'Integrar somente a venda nº ' . (int)$pedidoVenda['config']['VendaPrincipal']
+                                    : 'Integrar vendas aptas selecionadas' ?></button>
                         <span class="small text-muted d-inline-block" data-ivb-marcadas role="status"></span>
                     </form>
                 <?php endif; ?>
@@ -542,7 +557,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                 <p data-ivb-vazio role="status" class="text-muted border-top py-3 mb-0" hidden></p>
               </div>
             <?php elseif ($principalVenda && $ePreviaVenda && isset($resultadoVenda['previa_vendas'])): ?>
-                <p class="text-muted mb-2" role="status">Nenhuma venda encontrada no período.</p>
+                <p class="text-muted mb-2" role="status"><?= isset($pedidoVenda['config']['VendaPrincipal']) ? 'Venda não selecionada pelas regras desta prévia.' : 'Nenhuma venda encontrada no período.' ?></p>
             <?php endif; ?>
             <?php if (isset($pedidoVenda['ajuste_solicitado'])): $ajusteVenda = $pedidoVenda['ajuste_solicitado']; ?>
                 <div>Ajuste informado:

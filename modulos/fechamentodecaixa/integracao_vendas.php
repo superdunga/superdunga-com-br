@@ -160,7 +160,7 @@ if ($postIvb && isset($_POST['integrar_vendas_manual'])) {
                 'produto' => $_POST['produto'] ?? null,
                 'substituto' => $_POST['substituto'] ?? null, 'quantidades_auxiliares' => $_POST['quantidades_auxiliares'] ?? []] : [];
             return ivbVendasPedir($estado, $usuarioIvb, $_POST['integrar_vendas_manual'], $inicio,
-                $_POST['fim'], $parametros, $revisao, $modoVendas, $_POST['vendas'] ?? []);
+                $_POST['fim'], $parametros, $revisao, $modoVendas, $_POST['vendas'] ?? [], $_POST['numero_venda'] ?? null);
         }, $empresaId);
         if ($resposta[0] === 202 && $modoVendas === 'previa' && isset($_POST['lote'])) {
             $destinoVendas .= '&revisao_venda=' . rawurlencode($resposta[1]['id']) . '#ivb-venda-revisada';
