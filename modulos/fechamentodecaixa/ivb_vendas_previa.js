@@ -7,19 +7,25 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
     const tabela = painel.querySelector('[data-ivb-tabela]');
     const vazio = painel.querySelector('[data-ivb-vazio]');
     const marcadas = painel.querySelectorAll('input[name="vendas[]"]');
+    const cm = painel.querySelector('[data-ivb-cm]');
+    let modoAtual;
 
     function atualizarSelecao() {
         if (!envio) return;
-        const quantidade = Array.from(marcadas).filter(function (campo) { return campo.checked; }).length;
+        const quantidade = Array.from(marcadas).filter(function (campo) { return campo.checked && !campo.disabled; }).length;
         envio.querySelector('[data-ivb-enviar]').disabled = quantidade < 1 || quantidade > 100;
         envio.querySelector('[data-ivb-marcadas]').textContent = quantidade + (quantidade === 1 ? ' venda selecionada' : ' vendas selecionadas') +
             (quantidade > 100 ? ' · limite: 100 por envio' : '');
     }
 
     function filtrar(modo) {
+        modoAtual = modo;
         let visiveis = 0;
         vendas.forEach(function (venda) {
-            venda.hidden = modo !== 'todas' && venda.dataset.ivbVenda !== modo;
+            const foraDoCm = cm && cm.value && !venda.dataset.cms.split(',').includes(cm.value);
+            const campo = venda.querySelector('input[name="vendas[]"]');
+            if (campo) campo.disabled = Boolean(foraDoCm);
+            venda.hidden = Boolean(foraDoCm) || (modo !== 'todas' && venda.dataset.ivbVenda !== modo);
             if (!venda.hidden) visiveis += 1;
         });
         botoes.forEach(function (botao) {
@@ -31,9 +37,20 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
         tabela.hidden = visiveis === 0;
         if (!vazio.hidden) vazio.textContent = modo === 'pendente' ? 'Nenhuma venda pendente nesta prévia.' : 'Nenhuma venda apta para envio.';
         if (envio) envio.hidden = modo === 'pendente';
-        if (sugestoes) sugestoes.hidden = modo === 'apta';
+        if (sugestoes) sugestoes.hidden = modo === 'apta' || Boolean(cm && cm.value);
+        if (!visiveis && cm && cm.value) vazio.textContent = 'Nenhuma venda nesta situação para o CM selecionado.';
+        atualizarSelecao();
     }
 
+    if (cm) cm.addEventListener('change', function () { filtrar(modoAtual); });
+    painel.querySelectorAll('[data-ivb-marcar]').forEach(function (botao) {
+        botao.addEventListener('click', function () {
+            marcadas.forEach(function (campo) {
+                if (!campo.disabled && !campo.closest('tbody').hidden) campo.checked = botao.dataset.ivbMarcar === '1';
+            });
+            atualizarSelecao();
+        });
+    });
     botoes.forEach(function (botao) {
         botao.addEventListener('click', function () { filtrar(botao.dataset.ivbFiltro); });
     });

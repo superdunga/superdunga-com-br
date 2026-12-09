@@ -179,8 +179,20 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
         $qtPendenciasVenda = $qtAptasVenda !== null ? (int)$relatorioVenda['selecionadas'] - $qtAptasVenda
             : ($concluidoVenda && !isset($resultadoVenda['revisar_previa']) ? count($resultadoVenda['pendencias'] ?? []) : '—');
         $recebimentosPrevia = $resultadoVenda['previa_recebimentos'] ?? null;
+        $totalCentavos = 0;
+        $totalCompleto = $recebimentosPrevia !== null;
+        $cmsPorVenda = [];
+        $cmsDisponiveis = [];
         $vendasBloqueadasPorCm = [];
         foreach ($recebimentosPrevia ?? [] as $grupoRecebimento) {
+            $cmFiltro = (int)$grupoRecebimento['cm'];
+            $cmsPorVenda[$grupoRecebimento['origem']][] = $cmFiltro;
+            $cmsDisponiveis[$cmFiltro] = $cmFiltro;
+            if (isset($grupoRecebimento['motivo']) || !is_numeric($grupoRecebimento['valor'])) {
+                $totalCompleto = false;
+            } else {
+                $totalCentavos += (int)round((float)$grupoRecebimento['valor'] * 100);
+            }
             if (($grupoRecebimento['motivo'] ?? null) !== null) {
                 $vendasBloqueadasPorCm[(int)$grupoRecebimento['origem']] = true;
             }
@@ -255,6 +267,10 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                         <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= $escVenda($qtAptasVenda ?? '—') ?></dd></div>
                     <div class="col-4 col-md-auto pe-md-4"><dt class="small fw-normal text-muted"><?= $recebimentosPrevia !== null ? 'Pendências de estoque' : 'Com pendências' ?></dt>
                         <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= $escVenda($qtPendenciasVenda) ?></dd></div>
+                    <?php if ($ePreviaVenda && $recebimentosPrevia !== null): ?>
+                    <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Valor total das vendas</dt>
+                        <dd class="fw-semibold mb-0"><?= $totalCompleto ? 'R$ ' . number_format($totalCentavos / 100, 2, ',', '.') : 'Indisponível (recebimentos divergentes)' ?></dd></div>
+                    <?php endif; ?>
                     <?php if ($vendasBloqueadasPorCm): ?>
                     <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Bloqueadas por CM ou valor</dt>
                         <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= count($vendasBloqueadasPorCm) ?></dd></div>
@@ -377,6 +393,14 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
             <?php if ($linhasPreviaVenda): ?>
               <?php $aptasNaListaVenda = count(array_filter(array_column($linhasPreviaVenda, 'hash'))); ?>
               <div data-ivb-revisao>
+                <?php if ($cmsDisponiveis): sort($cmsDisponiveis, SORT_NUMERIC); ?>
+                <label class="small mb-2 me-2">CM de envio
+                    <select class="form-select form-select-sm" data-ivb-cm>
+                        <option value="">Todos os CMs</option>
+                        <?php foreach ($cmsDisponiveis as $cmFiltro): ?><option value="<?= $cmFiltro ?>">CM <?= $cmFiltro ?></option><?php endforeach; ?>
+                    </select>
+                </label>
+                <?php endif; ?>
                 <div class="btn-group btn-group-sm mb-2" role="group" aria-label="Filtrar vendas da prévia" data-ivb-filtros hidden>
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="pendente" aria-pressed="false">Pendentes (<?= count($linhasPreviaVenda) - $aptasNaListaVenda ?>)</button>
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="apta" aria-pressed="false">Aptas (<?= $aptasNaListaVenda ?>)</button>
@@ -400,6 +424,8 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                         <input type="hidden" name="fim" value="<?= $escVenda($pedidoVenda['fim']) ?>">
                         <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
                         <input type="hidden" name="modo_vendas" value="gravar">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-ivb-marcar="1">Selecionar todas</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-ivb-marcar="0">Desmarcar todas</button>
                         <button class="btn btn-primary btn-sm" name="integrar_vendas_manual" data-ivb-enviar
                                 value="<?= bin2hex(random_bytes(16)) ?>"><?= isset($pedidoVenda['config']['VendaPrincipal'])
                                     ? 'Integrar somente a venda nº ' . (int)$pedidoVenda['config']['VendaPrincipal']
@@ -423,6 +449,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                                 && $vendaPrevia['origem'] === $revisaoVendaAtual['origem'];
                         ?>
                             <tbody data-ivb-venda="<?= $envioApto ? 'apta' : 'pendente' ?>"
+                                   data-cms="<?= implode(',', $cmsPorVenda[$vendaPrevia['origem']] ?? []) ?>"
                                    <?= $vendaEmRevisao ? 'id="ivb-venda-revisada" data-ivb-revisada style="scroll-margin-top: 9rem"' : '' ?>>
                             <?php foreach ($itensPrevia as $itemPrevia): ?>
                                 <?php
