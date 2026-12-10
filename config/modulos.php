@@ -9,6 +9,7 @@ define('SISTEMA_MODULOS_CONFIG_CARREGADO', true);
 function sistemaModulosPadrao(): array
 {
     $novos = [
+        ['codigo' => 'fechamento_ticket_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - Ticket Comercial', 'url' => 'modulos/fechamentodecaixa/importar_ticket_comercial.php', 'ordem' => 131],
         ['codigo' => 'fechamento_ivb_configuracao', 'grupo' => 'Fechamento', 'nome' => 'IVB - Configuração', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=configuracao', 'ordem' => 161, 'perfis' => ['MASTER'], 'piloto_ivb' => true],
         ['codigo' => 'fechamento_ivb_cadastros', 'grupo' => 'Fechamento', 'nome' => 'IVB - Cadastros', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=cadastros', 'ordem' => 162, 'perfis' => ['MASTER', 'OPERADOR'], 'piloto_ivb' => true],
         ['codigo' => 'fechamento_ivb_vendas', 'grupo' => 'Fechamento', 'nome' => 'IVB - Vendas', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=vendas', 'ordem' => 163, 'perfis' => ['MASTER', 'OPERADOR'], 'piloto_ivb' => true],
@@ -128,6 +129,7 @@ function moduloAceitaPerfil(string $codigo, string $perfil): bool
 
 function moduloDisponivelNaEmpresa(string $codigo, int $empresa): bool
 {
+    if ($codigo === 'fechamento_ticket_comercial') return $empresa === 1;
     if (empty(sistemaModuloDefinicao($codigo)['piloto_ivb'])) {
         return true;
     }

@@ -9,6 +9,7 @@ $regras = listarRegrasImportacaoRecebimentos($pdo_master, $empresa_id);
 
 $regrasPorGrupo = [];
 foreach ($regras as $regra) {
+    if ($regra['tipo'] === 'ticket_comercial' && ($empresa_id !== 1 || !moduloPermitido($pdo_master, 1, 'fechamento_ticket_comercial'))) continue;
     $grupo = trim($regra['grupo'] ?? '') ?: 'Recebimentos';
     $regrasPorGrupo[$grupo][] = $regra;
 }
@@ -50,7 +51,7 @@ foreach ($regras as $regra) {
                                     <div class="border p-3 rounded h-100">
                                         <h3 class="h6 fw-bold mb-1"><?= htmlspecialchars($item['nome']) ?></h3>
                                         <p class="text-muted small mb-3"><?= htmlspecialchars($item['descricao']) ?></p>
-                                        <a href="<?= htmlspecialchars(urlRegraImportacao($item)) ?>" class="btn <?= htmlspecialchars($item['botao']) ?> w-100">Abrir Importacao</a>
+                                        <a href="<?= htmlspecialchars(urlRegraImportacao($item)) ?>" class="btn <?= htmlspecialchars($item['botao']) ?> w-100"><?= $item['tipo'] === 'ticket_comercial' ? 'TICKET' : 'Abrir Importacao' ?></a>
                                     </div>
                                 </div>
                             <?php endforeach; ?>

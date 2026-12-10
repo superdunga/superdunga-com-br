@@ -177,6 +177,9 @@ function regrasImportacaoFallbackArmazem(): array
         ],
         regraImportacaoCieloComercialArmazem(),
         regraImportacaoAleloComercialArmazem(),
+        ['id' => 0, 'empresa_id' => 1, 'nome' => 'TICKET', 'grupo' => 'Comercial',
+         'tipo' => 'ticket_comercial', 'origem' => 'TICKET_COMERCIAL', 'estabelecimento' => '58742902000183',
+         'arquivo_php' => 'importar_ticket_comercial.php', 'cm_debito' => 15, 'cm_pix' => null, 'cm_credito' => null],
         regraImportacaoCieloOutrosArmazem(),
     ];
 }
@@ -410,6 +413,7 @@ function buscarRegraImportacao(PDO $pdo, int $empresaId, string $tipoEsperado, a
 function descricaoRegraImportacao(array $regra): string
 {
     $tipo = $regra['tipo'] ?? '';
+    if ($tipo === 'ticket_comercial') return 'Ticket Alimentação · XLSX · CM 15';
 
     if (in_array($tipo, ['sipag_pos', 'granito_pos_comercial'], true)) {
         return 'Debito CMCONTADOR ' . (int)$regra['cm_debito'] . ' | Credito CMCONTADOR ' . (int)$regra['cm_credito'];
