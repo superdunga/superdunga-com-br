@@ -258,8 +258,11 @@ def main():
                         executar = executor_cadastros(conectar,lado,usuario=usuario,caminho=caminho,
                             identidade_esperada=banco_id,contrato=contratos_config(mapa,cfg),empresa=empresa,
                             origem=int(cfg['EmpOrigem']),destino=int(cfg['EmpDestino']))
-                        r['prova'] = executar({'empresa':empresa,'lado':lado,'fase':'cadastros',
+                        resumo = dict(pendentes=0, ja_marcados=0) if etapa == 'marcar' else None
+                        r['prova'] = executar({'empresa':empresa,'lado':lado,'fase':'cadastros','resumo_marcacao':resumo,
                             'prova_auxiliar':p['assinatura'] if lado=='principal' else None},b)
+                        if resumo and any(resumo.values()):
+                            r['resumo_marcacao'] = resumo
                     r['ok'] = True
                 except Exception as exc:
                     r = {'id':p['id'],'etapa':etapa,'ok':False,'erro':type(exc).__name__}

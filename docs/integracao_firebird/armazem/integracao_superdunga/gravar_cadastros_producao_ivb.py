@@ -149,7 +149,7 @@ def valor_parametro(valor):
     raise ValueError('Tipo de campo nao homologado para este plano.')
 
 
-def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, origem=1, destino=1):
+def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, origem=1, destino=1, resumo=None):
     comprovante = hashlib.sha256(serializar(plano).encode()).hexdigest()
     if lado == 'principal' and comprovante != prova_auxiliar:
         raise ValueError('Comprovante do auxiliar nao corresponde a este plano.')
@@ -172,7 +172,20 @@ def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, or
                            "AND REGIMPORT = 'N' AND REGSTAMP = ? RETURNING REGIMPORT, REGDISAB",
                            (origem, *valores[1:], datetime.fromisoformat(operacao['regstamp_origem'])))
             # Firebird 4 returns a NULL row when DML RETURNING matched nothing.
-            if cursor.fetchall() != [('S', 'N')]:
+            retorno = cursor.fetchall()
+            if retorno != [('S', 'N')]:
+                if resumo is not None and retorno in ([], [(None, None)]):
+                    cursor.execute(f'SELECT REGIMPORT, REGSTAMP FROM {acesso} WHERE {filtros}',
+                                   (origem, *valores[1:]))
+                    linhas = cursor.fetchall()
+                    if len(linhas) == 1:
+                        marca, stamp = linhas[0]
+                        if marca == 'N' and isinstance(stamp, datetime) and stamp != datetime.fromisoformat(operacao['regstamp_origem']):
+                            resumo['pendentes'] += 1
+                            continue
+                        if marca == 'S':
+                            resumo['ja_marcados'] += 1
+                            continue
                 raise RuntimeError('Marcacao da origem nao confirmada.')
         else:
             registro = {**campos, **dict(zip(chaves, valores, strict=True))}
@@ -203,7 +216,7 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
                 if identidade(cursor, lado, caminho) != identidade_esperada:
                     raise ValueError('Identidade do Firebird nao corresponde ao plano.')
                 prova = aplicar(cursor, lado, contrato, plano, prova_auxiliar=pedido.get('prova_auxiliar'),
-                                empresa=empresa, origem=origem, destino=destino)
+                                empresa=empresa, origem=origem, destino=destino, resumo=pedido.get('resumo_marcacao'))
                 con.commit()
                 if lado == 'auxiliar':
                     # A new transaction must see every committed key before the origin can be marked.

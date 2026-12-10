@@ -11,6 +11,26 @@ import test_carga_ivb_esquema_armazem as fixture
 
 
 class GravacaoRestritaTest(unittest.TestCase):
+    def test_marcacao_preserva_versao_nova_sem_abandonar_proximo_item(self):
+        from datetime import datetime
+        from gravar_cadastros_producao_ivb import aplicar
+        cur = MagicMock()
+        chaves = ('EMPRESA', 'CODPRODUTO')
+        plano = [dict(tabela='EST004', chave=dict(EMPRESA=1, CODPRODUTO=c), acao='upsert',
+                      campos={}, regstamp_origem='2026-12-09 18:00:00') for c in ('000124','000287','000396')]
+        prova = hashlib.sha256(serializar(plano).encode()).hexdigest()
+        for estado in ([('N',datetime(2026,12,9,18,1))], [], [('N',datetime(2026,12,9,18))]):
+            resumo = dict(pendentes=0, ja_marcados=0)
+            cur.fetchall.side_effect = [[(None,None)], estado, [], [('S',None)], [('S','N')]]
+            def rodar():
+                return aplicar(cur,'principal',{'EST004':(chaves,chaves)},plano,prova_auxiliar=prova,resumo=resumo)
+            if estado and estado[0][1].minute == 1:
+                self.assertEqual(rodar(),prova)
+                self.assertEqual(resumo,dict(pendentes=1, ja_marcados=1))
+            else:
+                with self.assertRaises(RuntimeError):
+                    rodar()
+
     def test_nao_confirma_chave_ausente_apos_commit(self):
         con = MagicMock()
         cur = con.cursor.return_value

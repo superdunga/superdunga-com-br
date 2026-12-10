@@ -138,6 +138,15 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
             } else {
                 if (!is_string($req['prova']??null) || !hash_equals($hash,$req['prova'])) { throw new DomainException('Comprovante invalido.'); }
                 $etapa=$req['etapa']==='aplicar'?'marcar':'concluido';
+                if ($etapa === 'concluido' && isset($req['resumo_marcacao'])) {
+                    $s = $req['resumo_marcacao'];
+                    $p = $s['pendentes'] ?? null;
+                    $j = $s['ja_marcados'] ?? null;
+                    if (!is_int($p) || !is_int($j) || min($p,$j)<0 || $p+$j>$n) {
+                        throw new InvalidArgumentException('Resumo de marcacao invalido.');
+                    }
+                    $det = "Auxiliar confirmado. Alterados e mantidos em N para a proxima carga: $p. Ja marcados: $j.";
+                }
             }
             $ativo=in_array($etapa,['falhou','sem_pendencias','concluido'],true)?null:1;
             $db->prepare('UPDATE ivb_cadastros_execucoes SET etapa=?,ativo=?,plano=?,contexto=?,assinatura=?,quantidade=?,tabelas=?,detalhe=?,alterado=UTC_TIMESTAMP() WHERE id=?')
