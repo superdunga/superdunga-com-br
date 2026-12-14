@@ -1002,6 +1002,34 @@ function validarContaOfxConhecida(string $arquivo, int $empresaId, int $cbcontad
         ? trim($banco[1])
         : '';
 
+    $contasBB = [29 => '1497456', 30 => '1497472'];
+    $destinoBB = $empresaId === 1 && isset($contasBB[$cbcontador]);
+    if ($destinoBB || preg_match('/<BANKID>\s*0*1\s*(?=<|$)/im', $conteudo)) {
+        $blocos = [];
+        preg_match_all('/<BANKACCTFROM\s*>(.*?)<\/BANKACCTFROM\s*>/is', $conteudo, $blocos);
+        if (count($blocos[1]) !== 1 || substr_count(strtoupper($conteudo), '<BANKACCTFROM>') > 1) {
+            throw new RuntimeException('OFX sem uma unica conta de origem identificavel.');
+        }
+        $identidade = [];
+        foreach (['BANKID', 'BRANCHID', 'ACCTID'] as $tag) {
+            preg_match_all('/<' . $tag . '>([^<\r\n]+)/i', $blocos[1][0], $valores);
+            $valor = count($valores[1]) === 1 ? trim($valores[1][0]) : '';
+            if (!preg_match('/^[0-9]+(?:-[0-9Xx])?$/D', $valor)) {
+                throw new RuntimeException('Identificacao bancaria incompleta ou ambigua no OFX: ' . $tag);
+            }
+            $identidade[$tag] = strtoupper(str_replace('-', '', $valor));
+        }
+        $bancoBB = ltrim($identidade['BANKID'], '0') === '1';
+        $agenciaBB = ltrim($identidade['BRANCHID'], '0') === '3727';
+        $dona = array_search(ltrim($identidade['ACCTID'], '0'), $contasBB, true);
+        if ($destinoBB && (!$bancoBB || !$agenciaBB || $dona !== $cbcontador)) {
+            throw new RuntimeException('Banco, agencia ou numero da conta do OFX nao corresponde a conta selecionada.');
+        }
+        if (!$destinoBB && $bancoBB && $agenciaBB && $dona !== false) {
+            throw new RuntimeException('O arquivo pertence a outra conta. Confira a empresa e a conta selecionadas.');
+        }
+    }
+
     if ($empresaId === 1 && $cbcontador === 15) {
         if ($codigoBanco !== '290') {
             throw new RuntimeException('A conta 15 aceita somente o extrato OFX do PagSeguro (banco 290).');
