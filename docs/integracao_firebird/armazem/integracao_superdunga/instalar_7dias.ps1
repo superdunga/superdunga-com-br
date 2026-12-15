@@ -14,7 +14,7 @@ if ($emporio) {
     $fb = "$base\firebird_teste.py"
 }
 $script = Join-Path $base 'completa_7dias.py'
-foreach ($arquivo in @($python, $script, "$base\janela7.json", "$base\sincronizar_estoque_calculado.py",$fb)) {
+foreach ($arquivo in @($python, $script, "$base\janela7.json",$fb)) {
     if (!(Test-Path -LiteralPath $arquivo -PathType Leaf)) { throw "Arquivo ausente: $arquivo" }
 }
 if (Get-ScheduledTask -TaskName $nome -ErrorAction SilentlyContinue) { throw 'Tarefa ja existe.' }

@@ -195,14 +195,7 @@ def executar(aplicar, validar, origem, destino):
 def ciclo(aplicar, validar):
     for origem, destino in PARES:
         executar(aplicar, validar, origem, destino)
-    if aplicar:
-        for origem, destino in PARES:
-            verificar_concorrencia()
-            logging.info("Estoque calculado empresa %d", destino)
-            subprocess.run([sys.executable, str(BASE / "sincronizar_estoque_calculado.py"),
-                            "--empresa", str(destino), "--firebird-empresa", str(origem)], check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
+    # Os saldos sao recalculados pela incremental e pela completa diaria.
     logging.info("Concluido")
 
 
