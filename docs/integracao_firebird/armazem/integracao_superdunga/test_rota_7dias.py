@@ -1,10 +1,9 @@
 """Contrato HTTP local. Copia somente a rota e o mapa, sem conexao.php ou receptores."""
 import hashlib
-import hmac
+import base64
 import json
 import os
 from pathlib import Path
-import secrets
 import shutil
 import socket
 import subprocess
@@ -16,18 +15,28 @@ from urllib.error import HTTPError
 import completa_7dias as j
 
 
+def par_teste(temp):
+    exe = shutil.which('openssl') or 'C:/xampp/apache/bin/openssl.exe'
+    pem = Path(temp)/'teste.pem'
+    subprocess.run([exe,'genrsa','-out',str(pem),'2048'],check=True,stderr=subprocess.DEVNULL)
+    publica = subprocess.check_output([exe,'rsa','-in',str(pem),'-pubout'],stderr=subprocess.DEVNULL)
+    def sign(body):
+        return base64.b64encode(subprocess.check_output([exe,'dgst','-sha256','-sign',str(pem)],input=body)).decode()
+    return publica.decode(), sign
+
+
 class RotaLocal(unittest.TestCase):
     def test_contrato(self):
         origem = j.BASE.parents[3] / 'modulos/tesouraria'
-        chave = secrets.token_hex(32)
-        with tempfile.TemporaryDirectory() as local:
+        with tempfile.TemporaryDirectory() as local, tempfile.TemporaryDirectory() as keys:
+            publica,chave=par_teste(keys)
             for nome in ('janela7.json','receber_janela7.php'):
                 shutil.copyfile(origem/nome, Path(local)/nome)
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1',0))
                 addr = '127.0.0.1:%d' % sock.getsockname()[1]
             php = shutil.which('php') or 'C:/xampp/php/php.exe'
-            proc = subprocess.Popen([php,'-S',addr],cwd=local,env=dict(os.environ,SD_ARMAZEM_J7=chave),
+            proc = subprocess.Popen([php,'-S',addr],cwd=local,env=dict(os.environ,SD_J7_PUBLIC=publica),
                                     stderr=subprocess.DEVNULL)
             try:
                 for _ in range(50):
@@ -43,7 +52,7 @@ class RotaLocal(unittest.TestCase):
                                mapa=hashlib.sha256(j.serializar(mapa)).hexdigest())
                     req.update(overrides)
                     body = j.serializar(req)
-                    sign = hmac.new(key.encode(),body,'sha256').hexdigest()
+                    sign = key(body)
                     try:
                         with urlopen(Request('http://'+addr+'/receber_janela7.php',body,
                                    {'X-SD-J7':sign,'Content-Type':'application/json'}),timeout=3) as r:
@@ -53,7 +62,7 @@ class RotaLocal(unittest.TestCase):
                         e.close()
                         return e.code
                 self.assertEqual(status(),200)
-                self.assertEqual(status(key='invalida'),403)
+                self.assertEqual(status(key=lambda _:chave(b'invalida')),403)
                 self.assertEqual(status(empresa=2),409)
                 self.assertEqual(status(inicio='2000-01-01'),409)
                 self.assertEqual(status(mapa='outro'),409)

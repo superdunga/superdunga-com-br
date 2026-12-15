@@ -3,11 +3,9 @@ import argparse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import hashlib
-import hmac
 import json
 import logging
 from logging.handlers import RotatingFileHandler
-import os
 from pathlib import Path
 import socket
 import subprocess
@@ -79,12 +77,29 @@ def lotes(dados):
         yield lote
 
 
+def assinar(corpo):
+    cmd = r"""$ErrorActionPreference='Stop'
+    $p = New-Object Security.Cryptography.CspParameters(24)
+    $p.KeyContainerName = 'SuperDunga-J7-E1'
+    $p.Flags = [Security.Cryptography.CspProviderFlags]::UseExistingKey
+    $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new($p)
+    try {
+        $hash = [Convert]::FromBase64String([Console]::ReadLine())
+        [Convert]::ToBase64String($rsa.SignHash($hash,'2.16.840.1.101.3.4.2.1'))
+    } finally { $rsa.Dispose() }"""
+    import base64
+    digest = base64.b64encode(hashlib.sha256(corpo).digest())
+    return subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                                   input=digest+b"\n", creationflags=subprocess.CREATE_NO_WINDOW,
+                                   timeout=20).decode("ascii").strip()
+
+
 def enviar(sessao, chave, contexto, acao, nome="", dados=()):
     corpo = serializar(dict(contexto, ts=int(time.time()), acao=acao, tabela=nome,
                             total=len(dados), dados=dados))
     if len(corpo) > 900000:
         raise ValueError("Foto excedeu o limite; nenhuma exclusao enviada")
-    assinatura = hmac.new(chave, corpo, "sha256").hexdigest()
+    assinatura = chave(corpo)
     resp = sessao.post(URL, data=corpo, headers={"X-SD-J7": assinatura,
                         "Content-Type": "application/json"}, timeout=(8, 90), allow_redirects=False)
     if resp.status_code != 200:
@@ -143,15 +158,7 @@ def executar(aplicar, validar):
     with requests.Session() as s:
         postar = None
         if aplicar or validar:
-            if validar:
-                chave = os.environ.pop("SD_ARMAZEM_J7").encode()
-            else:
-                cmd = r"""$ErrorActionPreference='Stop'
-                $s=(Get-Content -LiteralPath "$env:LOCALAPPDATA\SuperDunga-J7.dpapi" -Raw).Trim() | ConvertTo-SecureString
-                try { [pscredential]::new('janela7',$s).GetNetworkCredential().Password } finally { $s.Dispose() }"""
-                chave = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive",
-                                                 "-Command", cmd], creationflags=subprocess.CREATE_NO_WINDOW,
-                                                timeout=20).strip()
+            chave = assinar
             retorno = enviar(s, chave, ctx, "validar")
             if (retorno.get("inicio"), retorno.get("fim")) != (inicio, fim):
                 raise RuntimeError("Janela nao confirmada")

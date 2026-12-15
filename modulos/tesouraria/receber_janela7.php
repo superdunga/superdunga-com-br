@@ -6,22 +6,12 @@ function negarJanela7($status) {
     echo json_encode(['erro' => 'Janela de sete dias recusada']);
     exit;
 }
-$secret = trim((string)getenv('SD_ARMAZEM_J7'));
-if ($secret === '') {
-    $parent = dirname(__DIR__, 3);
-    $home = basename($parent) === 'public_html' ? dirname($parent) : $parent;
-    $file = $home.'/.superdunga/secrets/armazem-janela7.key';
-    $root = realpath($_SERVER['DOCUMENT_ROOT'] ?? '');
-    if ($root && realpath($file) === $file && strpos($file, $root.'/') !== 0 && is_readable($file)) {
-        $secret = trim((string)file_get_contents($file));
-    }
-}
 $raw = file_get_contents('php://input');
-if (!preg_match('/^[a-f0-9]{64}$/D', $secret)) negarJanela7(503);
-if (empty($_SERVER['HTTP_X_SD_J7'])) negarJanela7(401);
-if (!hash_equals(hash_hmac('sha256', $raw, $secret), $_SERVER['HTTP_X_SD_J7'])) {
-    negarJanela7(403);
-}
+$public = getenv('SD_J7_PUBLIC') ?: @file_get_contents(__DIR__.'/janela7-publica.pem');
+if (!$public || !function_exists('openssl_verify')) negarJanela7(503);
+$signature = base64_decode($_SERVER['HTTP_X_SD_J7'] ?? '', true);
+if (!$signature) negarJanela7(401);
+if (openssl_verify($raw, $signature, $public, OPENSSL_ALGO_SHA256) !== 1) negarJanela7(403);
 $req = json_decode($raw, true);
 $manifest = json_decode(file_get_contents(__DIR__.'/janela7.json'), true);
 $today = new DateTimeImmutable('today', new DateTimeZone('-03:00'));

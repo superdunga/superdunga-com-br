@@ -1,5 +1,7 @@
 # SuperDunga deployment
 
+Before every publication, consult the project's saved deployment credentials through the configured publishing helper. Do not ask for them again when available, print them, or reuse them for application authentication.
+
 ## Define profile permissions before building a module
 
 For every new SuperDunga module or access card, first define which profiles are eligible to view it and execute each action. Ask if eligibility is unspecified. Register it in the current catalog in `sistemaModulosPadrao()` in `config/modulos.php`, never in the frozen legacy list. It must appear in the profile and individual user permission screens, initially denied to every profile and user except Master, including profiles/users without saved settings. Eligibility is not a grant: even an eligible operator needs an explicit profile or individual grant. Do not grant access during installation or reset existing grants when adding an item.

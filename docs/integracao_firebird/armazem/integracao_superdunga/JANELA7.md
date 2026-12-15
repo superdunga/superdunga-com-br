@@ -11,17 +11,16 @@ saldo atual geral da mesma rotina de fechamento, nao um saldo historico.
 
 1. Publicar em modulos/tesouraria os dois receptores atualizados
    (receber_firebird.php, receber_ids_bnc001.php), janela7.json e por ultimo
-   receber_janela7.php. Configurar SD_ARMAZEM_J7 no ambiente privado do PHP
-   ou .superdunga/secrets/armazem-janela7.key fora da pasta publica. Usar o mesmo segredo
-   aleatorio exclusivo de 32 bytes em hexadecimal minusculo; nao usar o token do IVB.
+   receber_janela7.php. A autenticacao usa RSA SHA256. Nunca transferir a chave privada.
 2. No SRVARM copiar completa_7dias.py, instalar_7dias.ps1 e janela7.json
    para C:\integracao_superdunga. Manter a API local, seus modulos e o
-   sincronizar_estoque_calculado.py ja instalados. O instalador pede a chave uma vez
-   e a protege com DPAPI no perfil do usuario apos validar a simulacao.
-3. Executar instalar_7dias.ps1 sem parametros para validar HTTPS, datas,
-   mapa, consultas ao Firebird em leitura e tamanho das fotos. Nao envia dados
-   nem cria tarefa. Conferir logs\janela7.log. Testar o receptor com banco
-   isolado antes de ativar na hospedagem oficial.
+   sincronizar_estoque_calculado.py ja instalados.
+3. Executar instalar_7dias.ps1 sem parametros. O instalador cria ou abre a chave
+   pessoal nao exportavel SuperDunga-J7-E1 e informa o modulo publico RSA de
+   2048 bits com expoente 65537. Validar as contagens em logs\janela7.log.
+   Converter a chave publica conferida em SubjectPublicKeyInfo PEM e provisionar
+   em SD_J7_PUBLIC ou modulos/tesouraria/janela7-publica.pem na hospedagem.
+   A simulacao sem parametros nao transmite dados nem agenda a rotina.
 4. Somente apos validacao executar instalar_7dias.ps1 -Ativar.
    Tarefa interativa (usuario logado), sem janela, a cada 5 minutos, minutos
    02/07/12/...; nao executa imediatamente. Nao substitui as tarefas existentes.

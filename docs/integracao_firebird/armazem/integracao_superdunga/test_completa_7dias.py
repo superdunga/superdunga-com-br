@@ -72,7 +72,7 @@ class Janela(unittest.TestCase):
         s.post.return_value.status_code=200
         s.post.return_value.json.return_value={'status':'ok','processados':0}
         with self.assertRaises(RuntimeError):
-            j.enviar(s,b'teste',{},'dados','cr001',[{}])
+            j.enviar(s,lambda _: 'teste',{},'dados','cr001',[{}])
         self.assertFalse(s.post.call_args.kwargs['allow_redirects'])
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 """Integracao local XAMPP. Instancia descartavel com porta aleatoria e sem dados reais."""
 import hashlib
-import hmac
+from test_rota_7dias import par_teste
 import json
 import os
 from pathlib import Path
@@ -72,10 +72,10 @@ def teste(base):
         (base/'config/conexao.php').write_text("<?php $pdo_master=new PDO('mysql:host=127.0.0.1;port=%d;dbname=isolado','root',getenv('TEST_DB'), [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);" % n)
         for file in ['janela7.json','receber_janela7.php','receber_firebird.php','receber_ids_bnc001.php']:
             shutil.copyfile(j.BASE.parents[3]/'modulos/tesouraria'/file,pasta/file)
-        key=secrets.token_hex(32)
+        publica,sign=par_teste(base)
         port=porta()
         php=subprocess.Popen(['C:/xampp/php/php.exe','-S',f'127.0.0.1:{port}'],cwd=pasta,
-                             env=dict(os.environ,TEST_DB=senha,SD_ARMAZEM_J7=key))
+                             env=dict(os.environ,TEST_DB=senha,SD_J7_PUBLIC=publica))
         aguardar(php,port)
         mapa=json.loads((pasta/'janela7.json').read_text())
         ini,fim=j.janela(j.datetime.now(j.BR).date())
@@ -83,7 +83,7 @@ def teste(base):
             body=j.serializar(dict(empresa=1,ts=int(time.time()),acao='ativos',tabela=tabela,
                 leitura=int(time.time()),inicio=ini,fim=fim,total=len(ids),dados=ids,
                 mapa=hashlib.sha256(j.serializar(mapa)).hexdigest()))
-            signature=hmac.new(key.encode(),body,'sha256').hexdigest()
+            signature=sign(body)
             with urlopen(Request(f'http://127.0.0.1:{port}/receber_janela7.php',body,
                 {'X-SD-J7':signature,'Content-Type':'application/json'}),timeout=10) as resp:
                 data=resp.read()

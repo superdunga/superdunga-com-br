@@ -10,24 +10,21 @@ foreach ($arquivo in @($python, $script, "$base\janela7.json", "$base\sincroniza
     if (!(Test-Path -LiteralPath $arquivo -PathType Leaf)) { throw "Arquivo ausente: $arquivo" }
 }
 if (Get-ScheduledTask -TaskName $nome -ErrorAction SilentlyContinue) { throw 'Tarefa ja existe.' }
-$credencial = "$env:LOCALAPPDATA\SuperDunga-J7.dpapi"
-if (Test-Path -LiteralPath $credencial) {
-    $seguro = (Get-Content -LiteralPath $credencial -Raw).Trim() | ConvertTo-SecureString
-} else {
-    $seguro = Read-Host 'Chave exclusiva da janela de sete dias' -AsSecureString
-}
-$env:SD_ARMAZEM_J7 = [pscredential]::new('janela7',$seguro).GetNetworkCredential().Password
-if ($env:SD_ARMAZEM_J7 -cnotmatch '^[a-f0-9]{64}$') { throw 'Chave da rotina nao configurada para o usuario.' }
+$p = New-Object Security.Cryptography.CspParameters(24)
+$p.KeyContainerName = 'SuperDunga-J7-E1'
+$p.Flags = [Security.Cryptography.CspProviderFlags]::UseNonExportableKey
+$rsa = [Security.Cryptography.RSACryptoServiceProvider]::new(2048,$p)
 try {
+    $publica = $rsa.ExportParameters($false)
+    if ($rsa.KeySize -ne 2048 -or [Convert]::ToBase64String($publica.Exponent) -ne 'AQAB') { throw 'Chave incorreta' }
+    Write-Output ('J7_PUBLICA=' + [Convert]::ToBase64String($publica.Modulus))
+} finally { $rsa.Dispose() }
+if (!$Ativar) {
+    & $python -B $script
+} else {
     & $python -B $script --validar
-    if ($LASTEXITCODE -ne 0) { throw 'Validacao falhou. Tarefa nao criada.' }
-    if (!(Test-Path -LiteralPath $credencial)) {
-        $seguro | ConvertFrom-SecureString | Set-Content -LiteralPath $credencial -Encoding ASCII
-    }
-} finally {
-    $seguro.Dispose()
-    Remove-Item Env:SD_ARMAZEM_J7
 }
+if ($LASTEXITCODE -ne 0) { throw 'Validacao falhou. Tarefa nao criada.' }
 if (!$Ativar) { Write-Output 'Simulacao finalizada. Tarefa nao criada.'; return }
 $inicio = (Get-Date).Date.AddMinutes([math]::Floor((Get-Date).TimeOfDay.TotalMinutes / 5) * 5 + 2)
 if ($inicio -le (Get-Date)) { $inicio = $inicio.AddMinutes(5) }
