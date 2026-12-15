@@ -1087,16 +1087,40 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
         exit;
     }
 
+    $joinAtivos = montarExpressaoChaveSql('m', $colunasChave) . ' = t.id';
+    if (defined('J7_ESCOPO')) {
+        // Preserva tipos, collation e zeros a esquerda, sem CAST nas chaves do espelho.
+        $campos = implode(',', $colunasChave);
+        $igualdades = [];
+        foreach ($colunasChave as $campo) $igualdades[] = "m.$campo = t.$campo";
+        $joinAtivos = implode(' AND ', $igualdades);
+        $pdo->exec("CREATE TEMPORARY TABLE tmp_firebird_ativos_sync (PRIMARY KEY ($campos))
+            ENGINE=InnoDB AS SELECT $campos, 1 AS id FROM `$nomeTabela` WHERE 1=0");
+        $tupla = '(' . implode(',', array_fill(0, count($colunasChave) + 1, '?')) . ')';
+        foreach (array_chunk($registros, 250) as $bloco) {
+            $valores = [];
+            foreach ($bloco as $linha) {
+                foreach ($colunasChave as $campo) $valores[] = $linha[$campo];
+                $valores[] = 1;
+            }
+            $sql = "INSERT INTO tmp_firebird_ativos_sync ($campos,id) VALUES " .
+                implode(',', array_fill(0, count($bloco), $tupla));
+            $pdo->prepare($sql)->execute($valores);
+        }
+        if ((int)$pdo->query("SELECT COUNT(*) FROM tmp_firebird_ativos_sync")->fetchColumn() !== count($ids)) {
+            negarJanela7(409);
+        }
+    }
     $pdo->beginTransaction();
 
     try {
-        $pdo->exec("
+        if (!defined('J7_ESCOPO')) $pdo->exec("
             CREATE TEMPORARY TABLE tmp_firebird_ativos_sync (
                 id VARCHAR(100) NOT NULL PRIMARY KEY
             ) ENGINE=InnoDB
         ");
 
-        if (!empty($ids)) {
+        if (!defined('J7_ESCOPO') && !empty($ids)) {
             $stmtTmp = $pdo->prepare("INSERT IGNORE INTO tmp_firebird_ativos_sync (id) VALUES (?)");
             foreach (array_keys($ids) as $id) {
                 $stmtTmp->execute([$id]);
@@ -1106,7 +1130,7 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
         $stmtReativar = $pdo->prepare("
             UPDATE `$nomeTabela` m
             INNER JOIN tmp_firebird_ativos_sync t
-                ON " . montarExpressaoChaveSql('m', $colunasChave) . " = t.id
+                ON $joinAtivos
             SET m.excluido_firebird = 'N',
                 m.data_exclusao_firebird = NULL,
                 m.motivo_sync = NULL,
@@ -1119,7 +1143,7 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
         $stmtExcluir = $pdo->prepare("
             UPDATE `$nomeTabela` m
             LEFT JOIN tmp_firebird_ativos_sync t
-                ON " . montarExpressaoChaveSql('m', $colunasChave) . " = t.id
+                ON $joinAtivos
             SET m.excluido_firebird = 'S',
                 m.data_exclusao_firebird = NOW(),
                 m.motivo_sync = ?
