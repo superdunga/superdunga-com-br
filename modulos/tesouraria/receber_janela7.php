@@ -7,17 +7,22 @@ function negarJanela7($status) {
     exit;
 }
 $raw = file_get_contents('php://input');
-$public = getenv('SD_J7_PUBLIC') ?: @file_get_contents(__DIR__.'/janela7-publica.pem');
+$req = json_decode($raw, true);
+$destino = $req['empresa'] ?? null;
+if (!in_array($destino, [1,4,5], true)) negarJanela7(409);
+$public = $destino === 1
+    ? (getenv('SD_J7_PUBLIC') ?: @file_get_contents(__DIR__.'/janela7-publica.pem'))
+    : (getenv('SD_J7_EMPORIO_PUBLIC') ?: @file_get_contents(__DIR__.'/janela7-emporio-publica.pem'));
 if (!$public || !function_exists('openssl_verify')) negarJanela7(503);
 $signature = base64_decode($_SERVER['HTTP_X_SD_J7'] ?? '', true);
 if (!$signature) negarJanela7(401);
 if (openssl_verify($raw, $signature, $public, OPENSSL_ALGO_SHA256) !== 1) negarJanela7(403);
-$req = json_decode($raw, true);
+$origem = $destino === 5 ? 6 : 1;
 $manifest = json_decode(file_get_contents(__DIR__.'/janela7.json'), true);
 $today = new DateTimeImmutable('today', new DateTimeZone('-03:00'));
 $start = $today->modify('-6 days')->format('Y-m-d');
 $end = $today->modify('+1 day')->format('Y-m-d');
-if (!is_array($req) || ($req['empresa'] ?? null) !== 1 ||
+if (($req['origem'] ?? ($destino === 1 ? 1 : null)) !== $origem ||
     abs(time() - (int)($req['ts'] ?? 0)) > 90 ||
     ($req['inicio'] ?? '') !== $start || ($req['fim'] ?? '') !== $end ||
     ($req['mapa'] ?? '') !== hash('sha256', json_encode($manifest))) {
@@ -36,12 +41,12 @@ $keys = $rules[1];
 $rows = $req['dados'] ?? null;
 if (!is_array($rows) || count($rows) !== ($req['total'] ?? null)) negarJanela7(422);
 // A rota antiga deve rejeitar o envelope caso os arquivos publicados estejam desencontrados.
-$_GET = ['empresa'=>1, 'tabela'=>'janela7'];
+$_GET = ['empresa'=>$destino, 'tabela'=>'janela7'];
 define('J7_TABELA', $name);
 if ($req['acao'] === 'dados') {
     if (!$rows) negarJanela7(422);
     foreach ($rows as $row) {
-        if (($row['EMPRESA'] ?? null) !== 1) negarJanela7(422);
+        if (($row['EMPRESA'] ?? null) !== $destino) negarJanela7(422);
     }
     define('J7_DADOS', $rows);
     require __DIR__.'/receber_firebird.php';
@@ -59,7 +64,7 @@ foreach ($rows as $values) {
     if (isset($seen[$key])) negarJanela7(422);
     $seen[$key] = true;
     $item = array_combine($keys, $values);
-    if (($item['EMPRESA'] ?? 1) !== 1) negarJanela7(422);
+    if (($item['EMPRESA'] ?? $destino) !== $destino) negarJanela7(422);
     $ids7[] = $name === 'bnc001' ? $item['MOVCONTADOR'] : $item;
 }
 // Only fixed manifest identifiers and server-generated calendar boundaries enter SQL.
@@ -74,7 +79,7 @@ if (isset($rules[2])) {
         AND p.$pk=m.$fk AND ".$range("p.$date").")";
 }
 $scope7 = ' AND ('.implode(' OR ', $parts).')';
-if ($name === 'est008') $scope7 .= ' AND m.ITEMVENDACONTADOR >= 55908';
+if ($name === 'est008') $scope7 .= ' AND m.ITEMVENDACONTADOR >= '.($origem === 1 ? 55908 : 1);
 define('J7_ESCOPO', $scope7);
 // Nunca declarar ausente uma linha vista por outra rotina durante a leitura.
 $cut = gmdate('Y-m-d H:i:s', $leitura - 10800 - 30);

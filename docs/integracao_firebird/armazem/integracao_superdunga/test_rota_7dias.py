@@ -30,6 +30,10 @@ class RotaLocal(unittest.TestCase):
         origem = j.BASE.parents[3] / 'modulos/tesouraria'
         with tempfile.TemporaryDirectory() as local, tempfile.TemporaryDirectory() as keys:
             publica,chave=par_teste(keys)
+            emp = Path(keys)/'emp'
+            emp.mkdir()
+            outra,assinar=par_teste(emp)
+            (Path(local)/'janela7-emporio-publica.pem').write_text(outra)
             for nome in ('janela7.json','receber_janela7.php'):
                 shutil.copyfile(origem/nome, Path(local)/nome)
             with socket.socket() as sock:
@@ -62,6 +66,13 @@ class RotaLocal(unittest.TestCase):
                         e.close()
                         return e.code
                 self.assertEqual(status(),200)
+                for origem,destino in ((1,4),(6,5)):
+                    self.assertEqual(status(assinar,empresa=destino,origem=origem),200)
+                    self.assertEqual(status(empresa=destino,origem=origem),403)
+                    self.assertEqual(status(assinar,empresa=destino,origem=7-origem),409)
+                    self.assertEqual(status(assinar,empresa=destino,origem=origem,acao='dados',
+                        tabela='est007',leitura=int(time.time()),dados=[{'EMPRESA':origem}],total=1),422)
+                self.assertEqual(status(assinar),403)
                 self.assertEqual(status(key=lambda _:chave(b'invalida')),403)
                 self.assertEqual(status(empresa=2),409)
                 self.assertEqual(status(inicio='2000-01-01'),409)

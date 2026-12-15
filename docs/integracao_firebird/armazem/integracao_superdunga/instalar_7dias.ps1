@@ -1,17 +1,25 @@
 [CmdletBinding()]
 param([switch]$Ativar)
 $ErrorActionPreference = 'Stop'
-if ($env:COMPUTERNAME -ne 'SRVARM') { throw 'Somente SRVARM.' }
+$emporio = $env:COMPUTERNAME -eq 'SRVEMPORIODUNGA'
+if (!$emporio -and $env:COMPUTERNAME -ne 'SRVARM') { throw 'Servidor incorreto.' }
 $base = 'C:\integracao_superdunga'
 $python = "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe"
 $nome = 'SuperDunga - Completa 7 dias Armazem E1'
+$fb = 'C:\xampp\htdocs\firebird_teste.py'
+if ($emporio) {
+    $base = 'C:\Integracao_Emporio'
+    $python = "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe"
+    $nome = 'SuperDunga - Completa 7 dias Emporio E4 E5'
+    $fb = "$base\firebird_teste.py"
+}
 $script = Join-Path $base 'completa_7dias.py'
-foreach ($arquivo in @($python, $script, "$base\janela7.json", "$base\sincronizar_estoque_calculado.py",'C:\xampp\htdocs\firebird_teste.py')) {
+foreach ($arquivo in @($python, $script, "$base\janela7.json", "$base\sincronizar_estoque_calculado.py",$fb)) {
     if (!(Test-Path -LiteralPath $arquivo -PathType Leaf)) { throw "Arquivo ausente: $arquivo" }
 }
 if (Get-ScheduledTask -TaskName $nome -ErrorAction SilentlyContinue) { throw 'Tarefa ja existe.' }
 $p = New-Object Security.Cryptography.CspParameters(24)
-$p.KeyContainerName = 'SuperDunga-J7-E1'
+$p.KeyContainerName = if ($emporio) { 'SuperDunga-J7-Emporio' } else { 'SuperDunga-J7-E1' }
 $p.Flags = [Security.Cryptography.CspProviderFlags]::UseNonExportableKey
 $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new(2048,$p)
 try {

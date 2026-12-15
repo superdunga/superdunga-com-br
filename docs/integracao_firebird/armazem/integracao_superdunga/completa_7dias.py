@@ -1,4 +1,4 @@
-"""SRVARM, empresa 1. Executar sem argumentos para simular; --aplicar para enviar."""
+"""Sem argumentos para simular; --aplicar para enviar."""
 import argparse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -13,6 +13,9 @@ import sys
 import time
 
 BASE = Path(__file__).resolve().parent
+HOST = socket.gethostname().upper()
+EMPORIO = HOST == "SRVEMPORIODUNGA"
+PARES = ((1, 4), (6, 5)) if EMPORIO else ((1, 1),)
 URL = "https://www.superdunga.com.br/modulos/tesouraria/receber_janela7.php"
 BR = timezone(timedelta(hours=-3))
 
@@ -21,7 +24,9 @@ def janela(hoje):
     return (hoje - timedelta(days=6)).isoformat(), (hoje + timedelta(days=1)).isoformat()
 
 
-def sql_tabela(nome, regra, periodo):
+def sql_tabela(nome, regra, periodo, origem=1):
+    if origem not in (1, 6):
+        raise ValueError("Origem invalida")
     args = []
 
     def faixa(campo):
@@ -36,23 +41,29 @@ def sql_tabela(nome, regra, periodo):
     colunas = "m.*"
     extra = ""
     if nome == "est008":
-        extra = " AND m.ITEMVENDACONTADOR >= 55908"
+        extra = " AND m.ITEMVENDACONTADOR >= 55908" if origem == 1 else " AND m.ITEMVENDACONTADOR >= 1"
     if nome == "zconfig005":
         colunas = "m.EMPRESA,m.CODUSER,m.NOMEUSER,m.DESATIVADO,m.CODCX,m.REGSTAMP"
         extra = " AND m.DESATIVADO='0'"
-    return f"SELECT {colunas} FROM {nome} m WHERE m.EMPRESA=1{extra} AND (" + " OR ".join(filtros) + ")", args
+    return f"SELECT {colunas} FROM {nome} m WHERE m.EMPRESA={origem}{extra} AND (" + " OR ".join(filtros) + ")", args
 
 
-def ler(con, nome, regra, periodo, converter):
+def ler(con, nome, regra, periodo, converter, origem=1, destino=1):
     from fdb.ibase import isc_tpb_version3, isc_tpb_read, isc_tpb_concurrency, isc_tpb_nowait
     con.begin(tpb=bytes((isc_tpb_version3, isc_tpb_read, isc_tpb_concurrency, isc_tpb_nowait)))
     try:
         cur = con.cursor()
-        cur.execute(*sql_tabela(nome, regra, periodo))
+        cur.execute(*sql_tabela(nome, regra, periodo, origem))
         campos = [c[0].strip() for c in cur.description]
         dados = [dict(zip(campos, map(converter, linha))) for linha in cur]
-        if any(d["EMPRESA"] != 1 for d in dados):
+        if any(d["EMPRESA"] != origem for d in dados):
             raise ValueError("Empresa inesperada")
+        if destino != origem:
+            for d in dados:
+                d["EMPRESA"] = destino
+                for k, v in d.items():
+                    if isinstance(v, float) and v.is_integer():
+                        d[k] = int(v)
         return dados
     finally:
         con.rollback()
@@ -87,6 +98,8 @@ def assinar(corpo):
         $hash = [Convert]::FromBase64String([Console]::ReadLine())
         [Convert]::ToBase64String($rsa.SignHash($hash,'2.16.840.1.101.3.4.2.1'))
     } finally { $rsa.Dispose() }"""
+    if EMPORIO:
+        cmd = cmd.replace("SuperDunga-J7-E1", "SuperDunga-J7-Emporio")
     import base64
     digest = base64.b64encode(hashlib.sha256(corpo).digest())
     return subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd],
@@ -144,16 +157,18 @@ def verificar_concorrencia():
     result.check_returncode()
 
 
-def executar(aplicar, validar):
+def executar(aplicar, validar, origem, destino):
     import requests
-    sys.path.insert(0, r"C:\xampp\htdocs")
+    sys.path.insert(0, str(BASE) if EMPORIO else r"C:\xampp\htdocs")
     from firebird_teste import conectar, tratar_valor
     arquivo = BASE / "janela7.json"
     if not arquivo.exists():
         arquivo = BASE.parents[3] / "modulos/tesouraria/janela7.json"
     mapa = json.loads(arquivo.read_text(encoding="utf-8"))
     inicio, fim = janela(datetime.now(BR).date())
-    ctx = dict(empresa=1, inicio=inicio, fim=fim, mapa=hashlib.sha256(serializar(mapa)).hexdigest())
+    ctx = dict(empresa=destino, origem=origem, inicio=inicio, fim=fim,
+               mapa=hashlib.sha256(serializar(mapa)).hexdigest())
+    logging.info("Firebird %d -> SuperDunga %d", origem, destino)
     logging.info("Inicio %s ate %s (exclusivo) aplicar=%s", inicio, fim, aplicar)
     with requests.Session() as s:
         postar = None
@@ -173,13 +188,19 @@ def executar(aplicar, validar):
                     verificar_concorrencia()
                 logging.info("Lendo %s", nome)
                 ctx["leitura"] = int(time.time())
-                registros = ler(con, nome, regra, (inicio, fim), tratar_valor)
+                registros = ler(con, nome, regra, (inicio, fim), tratar_valor, origem, destino)
                 processar(nome, regra, registros, postar)
-        if aplicar:
+
+
+def ciclo(aplicar, validar):
+    for origem, destino in PARES:
+        executar(aplicar, validar, origem, destino)
+    if aplicar:
+        for origem, destino in PARES:
             verificar_concorrencia()
-            logging.info("Estoque calculado")
+            logging.info("Estoque calculado empresa %d", destino)
             subprocess.run([sys.executable, str(BASE / "sincronizar_estoque_calculado.py"),
-                            "--empresa", "1", "--firebird-empresa", "1"], check=True,
+                            "--empresa", str(destino), "--firebird-empresa", str(origem)], check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600,
                            creationflags=subprocess.CREATE_NO_WINDOW)
     logging.info("Concluido")
@@ -192,8 +213,8 @@ def main():
     grupo.add_argument("--aplicar", action="store_true")
     grupo.add_argument("--validar", action="store_true")
     args = parser.parse_args()
-    if socket.gethostname().upper() != "SRVARM":
-        raise SystemExit("Exclusivo do SRVARM")
+    if HOST != "SRVARM" and not EMPORIO:
+        raise SystemExit("Servidor nao autorizado")
     logs = BASE / "logs"
     logs.mkdir(exist_ok=True)
     with (logs / "janela7.lock").open("a+b") as lock:
@@ -205,7 +226,7 @@ def main():
             handlers.append(logging.StreamHandler())
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=handlers)
         try:
-            executar(args.aplicar, args.validar)
+            ciclo(args.aplicar, args.validar)
         except Exception as exc:
             logging.error("Falha %s %s", type(exc).__name__, str(exc) if type(exc) is RuntimeError else "")
             return 1
