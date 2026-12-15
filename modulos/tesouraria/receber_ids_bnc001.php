@@ -9,7 +9,7 @@ header('Content-Type: application/json');
 $token = $_GET['token'] ?? '';
 $empresaSync = isset($_GET['empresa']) ? (int)$_GET['empresa'] : null;
 
-if ($token !== '123456') {
+if (!defined('J7_ESCOPO') && $token !== '123456') {
     echo json_encode(['erro' => 'Acesso negado']);
     exit;
 }
@@ -28,7 +28,7 @@ if (!$input) {
     exit;
 }
 
-$ids = json_decode($input, true);
+$ids = defined('J7_ESCOPO') ? J7_DADOS : json_decode($input, true);
 
 if (!is_array($ids)) {
     echo json_encode(['erro' => 'JSON invalido']);
@@ -79,6 +79,7 @@ function garantirControleDelecaoBNC001(PDO $pdo): void
 }
 
 $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+if (defined('J7_ESCOPO') && count($ids) !== count(J7_DADOS)) negarJanela7(422);
 
 if (empty($ids) && ($_GET['confirmar_vazio'] ?? '') !== '1') {
     echo json_encode([
@@ -88,11 +89,17 @@ if (empty($ids) && ($_GET['confirmar_vazio'] ?? '') !== '1') {
 }
 
 garantirControleDelecaoBNC001($pdo_master);
+$janela = defined('J7_ESCOPO') ? J7_ESCOPO : '';
+$ausencia = defined('J7_AUSENCIA') ? J7_AUSENCIA : '';
+if ($janela !== '') {
+    // Tabela privada da conexao, sem truncar a foto da madrugada.
+    $pdo_master->exec("CREATE TEMPORARY TABLE armazem_bnc001_ids_temp (MOVCONTADOR INT NOT NULL PRIMARY KEY) ENGINE=InnoDB");
+}
 
 $pdo_master->beginTransaction();
 
 try {
-    $pdo_master->exec("TRUNCATE armazem_bnc001_ids_temp");
+    if ($janela === '') $pdo_master->exec("TRUNCATE armazem_bnc001_ids_temp");
 
     $stmt = $pdo_master->prepare("
         INSERT IGNORE INTO armazem_bnc001_ids_temp (MOVCONTADOR)
@@ -103,7 +110,7 @@ try {
         $stmt->execute([$id]);
     }
 
-    $filtroEmpresa = " AND m.EMPRESA = ?";
+    $filtroEmpresa = " AND m.EMPRESA = ? $janela";
     $paramsEmpresa = [$empresaSync];
 
     $stmtAtivos = $pdo_master->prepare("
@@ -135,7 +142,7 @@ try {
            AND m.MOVCONTADOR = e.bnc001_movcontador
         LEFT JOIN armazem_bnc001_ids_temp t
             ON t.MOVCONTADOR = m.MOVCONTADOR
-        WHERE m.EMPRESA = ?
+        WHERE m.EMPRESA = ? $janela $ausencia
           AND t.MOVCONTADOR IS NULL
           AND e.conciliado = 'S'
     ");
@@ -151,7 +158,7 @@ try {
         SET e.conciliado = 'N',
             e.bnc001_empresa = NULL,
             e.bnc001_movcontador = NULL
-        WHERE m.EMPRESA = ?
+        WHERE m.EMPRESA = ? $janela $ausencia
           AND t.MOVCONTADOR IS NULL
           AND e.conciliado = 'S'
     ");
@@ -167,7 +174,7 @@ try {
             m.motivo_sync = 'Nao encontrado na foto BNC001 do Firebird'
         WHERE t.MOVCONTADOR IS NULL
           AND COALESCE(m.deletado, 'N') <> 'S'
-          $filtroEmpresa
+          $filtroEmpresa $ausencia
     ");
     $stmtDeletados->execute($paramsEmpresa);
     $marcadosDeletados = $stmtDeletados->rowCount();

@@ -9,6 +9,11 @@ header('Content-Type: application/json');
 /* =========================
    PARÂMETRO TABELA
 ========================= */
+if (defined('J7_TABELA')) {
+    $_GET['tabela'] = J7_TABELA . (defined('J7_ESCOPO') ? '_ativos' : '');
+    $_GET['confirmar_snapshot'] = '1';
+    ini_set('display_errors', 0);
+}
 $tabela = $_GET['tabela'] ?? 'bnc001';
 
 $tabelas_permitidas = [
@@ -58,7 +63,7 @@ if (!$input) {
     exit;
 }
 
-$dados = json_decode($input, true);
+$dados = defined('J7_DADOS') ? J7_DADOS : json_decode($input, true);
 
 if (!is_array($dados)) {
     echo json_encode(["erro" => "JSON invalido"]);
@@ -368,6 +373,11 @@ function processarAtivosEst008(PDO $pdo, array $dados): void
     }
 
     garantirTabelasSnapshotEst008($pdo);
+    $janela = defined('J7_ESCOPO') ? J7_ESCOPO : '';
+    $ausencia = defined('J7_AUSENCIA') ? J7_AUSENCIA : '';
+    if ($janela !== '') {
+        inserirSnapshotEst008EmLotes($pdo, $syncId, $dados);
+    }
 
     if (!$finalizar) {
         if ($iniciar) {
@@ -472,7 +482,7 @@ function processarAtivosEst008(PDO $pdo, array $dados): void
     $correspondentes = (int)$stmtCorrespondentes->fetchColumn();
     $ausentesMysql = $recebido - $correspondentes;
 
-    $stmtAtivos = $pdo->prepare("SELECT COUNT(*) FROM armazem_est008 WHERE EMPRESA = ? AND COALESCE(excluido_firebird, 'N') <> 'S'");
+    $stmtAtivos = $pdo->prepare("SELECT COUNT(*) FROM armazem_est008 m WHERE EMPRESA = ? AND COALESCE(excluido_firebird, 'N') <> 'S' $janela");
     $stmtAtivos->execute([$empresa]);
     $ativosMysql = (int)$stmtAtivos->fetchColumn();
 
@@ -480,7 +490,7 @@ function processarAtivosEst008(PDO $pdo, array $dados): void
         SELECT COUNT(*)
         FROM armazem_est008 m
         LEFT JOIN sync_firebird_est008_temp t $join
-        WHERE m.EMPRESA = ?
+        WHERE m.EMPRESA = ? $janela
           AND COALESCE(m.excluido_firebird, 'N') <> 'S'
           AND t.sync_id IS NULL
     ");
@@ -516,7 +526,7 @@ function processarAtivosEst008(PDO $pdo, array $dados): void
                 m.motivo_sync
             FROM armazem_est008 m
             LEFT JOIN sync_firebird_est008_temp t $join
-            WHERE m.EMPRESA = ?
+            WHERE m.EMPRESA = ? $janela
               AND COALESCE(m.excluido_firebird, 'N') <> 'S'
               AND t.sync_id IS NULL
             ORDER BY m.ITEMVENDACONTADOR, m.VENDACONTA, m.PRODUTO
@@ -551,7 +561,7 @@ function processarAtivosEst008(PDO $pdo, array $dados): void
                 m.ultima_presenca_firebird = NOW(),
                 m.ausente_est008_desde = NULL,
                 m.ausente_est008_contagem = 0
-            WHERE m.EMPRESA = ?
+            WHERE m.EMPRESA = ? $janela
         ");
         $stmtReativar->execute($params);
         $reativados = $stmtReativar->rowCount();
@@ -561,7 +571,7 @@ function processarAtivosEst008(PDO $pdo, array $dados): void
             LEFT JOIN sync_firebird_est008_temp t $join
             SET m.ausente_est008_desde = COALESCE(m.ausente_est008_desde, NOW()),
                 m.ausente_est008_contagem = LEAST(m.ausente_est008_contagem + 1, 255)
-            WHERE m.EMPRESA = ?
+            WHERE m.EMPRESA = ? $janela $ausencia
               AND COALESCE(m.excluido_firebird, 'N') <> 'S'
               AND t.sync_id IS NULL
         ");
@@ -569,11 +579,11 @@ function processarAtivosEst008(PDO $pdo, array $dados): void
         $pendentesConfirmacao = $stmtMarcarAusentes->rowCount();
 
         $stmtExcluir = $pdo->prepare("
-            UPDATE armazem_est008
+            UPDATE armazem_est008 m
             SET excluido_firebird = 'S',
                 data_exclusao_firebird = NOW(),
                 motivo_sync = 'Ausente em duas fotos completas consecutivas do EST008'
-            WHERE EMPRESA = ?
+            WHERE EMPRESA = ? $janela $ausencia
               AND COALESCE(excluido_firebird, 'N') <> 'S'
               AND ausente_est008_contagem >= 2
               AND ausente_est008_desde <= DATE_SUB(NOW(), INTERVAL 10 MINUTE)
@@ -905,10 +915,11 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
     $syncId = $_GET['sync_id'] ?? ($dados['sync_id'] ?? null);
     $iniciar = ($_GET['iniciar'] ?? '') === '1';
     $finalizar = ($_GET['finalizar'] ?? '') === '1';
-    $filtroSql = '';
+    $filtroSql = defined('J7_ESCOPO') ? J7_ESCOPO : '';
     $filtroParams = [];
     $empresaSync = isset($_GET['empresa']) ? (int)$_GET['empresa'] : null;
     $filtroExclusaoSql = $config['filtro_exclusao_sql'] ?? '';
+    if (defined('J7_AUSENCIA')) $filtroExclusaoSql .= J7_AUSENCIA;
 
     if (!empty($config['coluna_data'])) {
         $inicio = $_GET['inicio'] ?? ($dados['inicio'] ?? null);
@@ -962,6 +973,9 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
         exit;
     }
 
+    if (defined('J7_ESCOPO') && count($ids) !== count($registros)) {
+        negarJanela7(422);
+    }
     if (empty($ids) && !$finalizar && ($_GET['confirmar_vazio'] ?? '') !== '1') {
         if ($syncId) {
             garantirTabelaSnapshotAtivos($pdo);
@@ -1300,6 +1314,11 @@ $configAtivosFirebird = [
     'est007_ativos' => ['tabela_mysql' => 'armazem_est007', 'coluna_chave' => 'VENDACONTADOR', 'nome_firebird' => 'EST007', 'coluna_data' => 'DTEMISSAO'],
 ];
 
+if (defined('J7_ESCOPO')) {
+    unset($configAtivosFirebird['est007_ativos']['coluna_data']);
+    $configAtivosFirebird['cr001_ativos'] = ['tabela_mysql'=>'armazem_cr001', 'coluna_chave'=>'CRCONTADOR', 'nome_firebird'=>'CR001'];
+    if (!isset($configAtivosFirebird[$tabela])) negarJanela7(422);
+}
 if (isset($configAtivosFirebird[$tabela])) {
     if ($tabela === 'bnc002_ativos') {
         garantirTabelaBnc002($pdo_master);
