@@ -17,8 +17,9 @@ if ($secret === '') {
     }
 }
 $raw = file_get_contents('php://input');
-if (!preg_match('/^[a-f0-9]{64}$/D', $secret) ||
-    !hash_equals(hash_hmac('sha256', $raw, $secret), $_SERVER['HTTP_X_SD_J7'] ?? '')) {
+if (!preg_match('/^[a-f0-9]{64}$/D', $secret)) negarJanela7(503);
+if (empty($_SERVER['HTTP_X_SD_J7'])) negarJanela7(401);
+if (!hash_equals(hash_hmac('sha256', $raw, $secret), $_SERVER['HTTP_X_SD_J7'])) {
     negarJanela7(403);
 }
 $req = json_decode($raw, true);
