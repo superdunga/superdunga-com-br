@@ -63,7 +63,7 @@ def teste(base):
         (1,3,'2020-01-01',NULL,NULL),(2,4,NOW(),NULL,NULL);
         INSERT INTO financeiro_extrato_bancario SELECT MOVCONTADOR,1,EMPRESA,MOVCONTADOR,'S' FROM armazem_bnc001;
         INSERT INTO armazem_cr001 SELECT EMPRESA,MOVCONTADOR,DTLANC,NULL FROM armazem_bnc001;
-        INSERT INTO armazem_est007 SELECT EMPRESA,MOVCONTADOR,DTLANC FROM armazem_bnc001;
+        INSERT INTO armazem_est007 SELECT EMPRESA,55908+MOVCONTADOR,DTLANC FROM armazem_bnc001;
         INSERT INTO armazem_est008 SELECT EMPRESA,55908+MOVCONTADOR,MOVCONTADOR,100,NULL,'N',NULL,NULL,NULL FROM armazem_bnc001;
         """)
         pasta = base/'modulos/tesouraria'

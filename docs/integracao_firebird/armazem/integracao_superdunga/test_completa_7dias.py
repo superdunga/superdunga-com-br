@@ -24,16 +24,16 @@ class Janela(unittest.TestCase):
                 if len(regra) == 3:
                     pai, pk, fk, dt = regra[2]
                     db.execute(f'CREATE TABLE {pai}(EMPRESA,{pk},{dt})')
-                    db.execute(f"INSERT INTO {pai} VALUES(1,42,'2026-12-12')")
+                    db.execute(f"INSERT INTO {pai} VALUES(1,127687,'2026-12-12')")
                 db.execute(f"CREATE TABLE {nome}({','.join(sorted(fields))})")
                 def inserir(empresa, data, vinculo=1):
                     row = {k:1 for k in fields}
                     row.update({k:data for k in regra[0]})
                     row['EMPRESA'] = empresa
-                    if len(regra)==3:
-                        row[fk] = vinculo
                     if nome=='est008':
-                        row['ITEMVENDACONTADOR'] = 55908
+                        row['ITEMVENDACONTADOR'] = vinculo if vinculo!=1 else 55908
+                    if nome=='est006':
+                        row['ITEMCOMPRACONTADOR'] = vinculo
                     if nome=='zconfig005':
                         row['DESATIVADO'] = '0'
                     db.execute(f"INSERT INTO {nome} VALUES({','.join('?' for k in fields)})",
@@ -46,7 +46,7 @@ class Janela(unittest.TestCase):
                 sql = j.sql_tabela(nome, regra, PERIODO)
                 self.assertEqual(len(db.execute(*sql).fetchall()),2)
                 if len(regra)==3:
-                    inserir(1,'2026-11-01',42)
+                    inserir(1,'2026-11-01',127687)
                     self.assertEqual(len(db.execute(*sql).fetchall()),3)
                 if nome=='cr001':
                     db.execute("UPDATE cr001 SET REGSTAMP='2026-12-15' WHERE DTLANC < '2026-12-09'")
