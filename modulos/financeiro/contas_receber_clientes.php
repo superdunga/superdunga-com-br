@@ -76,6 +76,7 @@ $pagFim = trim($_GET['pag_fim'] ?? '');
 $status = trim($_GET['status'] ?? '');
 $verificado = trim($_GET['verificado'] ?? '');
 $whatsappFiltro = trim($_GET['whatsapp'] ?? '');
+$rotinaFiltro = $isRecebiveis ? '' : ($_GET['rotina'] ?? '');
 $visaoPadrao = 'analitico';
 $visao = ($_GET['visao'] ?? $visaoPadrao) === 'sintetico' ? 'sintetico' : 'analitico';
 $exportar = $_GET['exportar'] ?? '';
@@ -237,6 +238,17 @@ if ($whatsappFiltro === 'ativos') {
     $where[] = "COALESCE(wc.ativo_whatsapp, 'N') <> 'S'";
 } elseif ($whatsappFiltro === 'sem_telefone') {
     $where[] = "COALESCE(NULLIF(cli.CELULAR, ''), '') = ''";
+}
+
+if ($rotinaFiltro === 'fechamento_mensal_clientes') {
+    $where[] = "wc.ativo_whatsapp = 'S'";
+} elseif ($rotinaFiltro === 'cobranca_semanal_clientes') {
+    $where[] = "EXISTS (
+        SELECT 1 FROM financeiro_clientes_cobranca_automatica ca
+        WHERE ca.empresa_id = c.EMPRESA
+          AND ca.clicontador = c.CLICONTADOR
+          AND ca.ativo = 'S'
+    )";
 }
 
 $whereSql = implode("\n      AND ", $where);
@@ -1241,6 +1253,16 @@ require '../../layout/header.php';
                     <option value="sem_telefone" <?= $whatsappFiltro === 'sem_telefone' ? 'selected' : '' ?>>Sem telefone</option>
                 </select>
             </div>
+            <?php if (!$isRecebiveis): ?>
+            <div class="col-md-4">
+                <label class="form-label" for="rotina">Rotina de WhatsApp</label>
+                <select id="rotina" name="rotina" class="form-select">
+                    <option value="">Todos</option>
+                    <option value="fechamento_mensal_clientes" <?= $rotinaFiltro === 'fechamento_mensal_clientes' ? 'selected' : '' ?>>Fechamento mensal de clientes</option>
+                    <option value="cobranca_semanal_clientes" <?= $rotinaFiltro === 'cobranca_semanal_clientes' ? 'selected' : '' ?>>Cobrança semanal de clientes</option>
+                </select>
+            </div>
+            <?php endif; ?>
             <div class="col-12 d-flex gap-2 justify-content-end">
                 <a href="contas_receber_clientes.php<?= $isRecebiveis ? '?carteira=recebiveis' : '' ?>" class="btn btn-outline-secondary">Limpar</a>
                 <a href="contas_receber_clientes.php?<?= htmlspecialchars(queryFinanceiroClientes(['exportar' => 'excel'])) ?>" class="btn btn-success">Excel</a>
