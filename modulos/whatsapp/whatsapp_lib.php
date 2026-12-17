@@ -596,6 +596,50 @@ function whatsappEnsureTables(PDO $pdo): void
     } catch (Throwable $e) {
         // A rotina pode ser cadastrada manualmente em instalacoes sem os indices atuais.
     }
+
+    try {
+        whatsappInstalarPendenciasFechamento($pdo);
+    } catch (Throwable $e) {
+        error_log('WhatsApp Gerencial: falha ao configurar pendencias de fechamento: ' . $e->getCode());
+    }
+}
+
+function whatsappInstalarPendenciasFechamento(PDO $pdo): void
+{
+    // Apenas a primeira instalacao define o grupo e o horario da empresa 1.
+    if ($pdo->query("SELECT id FROM whatsapp_rotinas WHERE empresa_id=1 AND codigo='pendencias_fechamento_mensal'")->fetchColumn()) {
+        return;
+    }
+    if ($pdo->inTransaction()) {
+        return;
+    }
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec("INSERT INTO whatsapp_rotinas
+            (empresa_id,codigo,nome,descricao,origem_mensagem,gerador_sistema,ativo,evitar_duplicidade_diaria,periodicidade,horario,dias_semana)
+            VALUES (1,'pendencias_fechamento_mensal','Pendências de fechamento mensal',
+            'Saldos em aberto de compras anteriores ao mês atual, por compra mais antiga.',
+            'SISTEMA','pendencias_fechamento_mensal','S','S','SEMANAL','07:45:00','1')");
+        $rotina = (int)$pdo->lastInsertId();
+        $grupo = (int)$pdo->query("SELECT id FROM whatsapp_destinatarios
+            WHERE empresa_id=1 AND tipo='GRUPO' AND numero IN ('120363429917820026','120363429917820026@g.us')
+            ORDER BY ativo='S' DESC,id LIMIT 1")->fetchColumn();
+        if (!$grupo) {
+            $pdo->exec("INSERT INTO whatsapp_destinatarios (empresa_id,nome,tipo,numero,ativo)
+                VALUES (1,'CLIENTES - RECEBIMENTOS','GRUPO','120363429917820026','S')");
+            $grupo = (int)$pdo->lastInsertId();
+        }
+        $pdo->prepare("INSERT INTO whatsapp_rotina_destinatarios (rotina_id,destinatario_id) VALUES (?,?)")
+            ->execute([$rotina,$grupo]);
+        $pdo->prepare("INSERT INTO whatsapp_rotina_agendamentos (rotina_id,periodicidade,horario,dias_semana,ativo)
+            VALUES (?,'SEMANAL','07:45:00','1','S')")->execute([$rotina]);
+        whatsappAtualizarProximaAgendamento($pdo, (int)$pdo->lastInsertId());
+        whatsappAtualizarProximaExecucao($pdo, $rotina);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
 }
 
 function whatsappEnsureColumn(PDO $pdo, string $table, string $column, string $alterSql): void
@@ -684,6 +728,12 @@ function whatsappGeradoresSistema(): array
             'arquivo' => 'modulos/whatsapp/whatsapp_lib.php',
             'funcao' => 'whatsappMensagemConciliacaoTesouraria',
         ],
+        'pendencias_fechamento_mensal' => [
+            'nome' => 'Pendências de fechamento mensal',
+            'descricao' => 'Clientes do fechamento mensal com compras em aberto até o mês anterior.',
+            'arquivo' => 'modulos/whatsapp/whatsapp_lib.php',
+            'funcao' => 'whatsappMensagemPendenciasFechamento',
+        ],
         'clientes_vencidos' => [
             'nome' => 'Clientes vencidos',
             'descricao' => 'Lista clientes com valores vencidos por faixa de atraso.',
@@ -770,6 +820,7 @@ function whatsappRotinaGerenciada(string $codigo): bool
         'reposicao_tesouraria',
         'inventario_tesouraria',
         'alerta_cupons_fiscais',
+        'pendencias_fechamento_mensal',
     ], true);
 }
 
@@ -1223,6 +1274,9 @@ function whatsappDestinatariosRotina(PDO $pdo, int $rotinaId): array
 
 function whatsappEnviarRotina(PDO $pdo, array $rotina, string $mensagem, ?int $mensagemId, ?int $usuarioId): array
 {
+    if (($rotina['gerador_sistema'] ?? '') === 'pendencias_fechamento_mensal' && trim($mensagem) === '') {
+        return ['ok'=>0, 'falha'=>0, 'ignorado'=>1, 'motivo'=>'Sem pendências de fechamento mensal'];
+    }
     $empresaId = (int)($rotina['empresa_id'] ?? 1);
     $config = whatsappConfig($pdo, $empresaId);
     if (!$config || $config['ativo'] !== 'S') {
@@ -1507,6 +1561,10 @@ function whatsappMensagemRotina(PDO $pdo, array $rotina): array
 
         if ($gerador === 'conciliacao_tesouraria') {
             return [whatsappMensagemConciliacaoTesouraria($pdo, $empresaId), null];
+        }
+
+        if ($gerador === 'pendencias_fechamento_mensal') {
+            return [whatsappMensagemPendenciasFechamento($pdo, $empresaId), null];
         }
 
         if ($gerador === 'clientes_vencidos') {
@@ -3544,6 +3602,47 @@ function whatsappMensagemConferenciaCaixaDetalhada(PDO $pdo, ?DateTime $base = n
         : "Caixa com pendencias para conferencia/finalizacao";
 
     return trim($msg);
+}
+
+function whatsappMensagemPendenciasFechamento(PDO $pdo, int $empresaId, ?DateTimeImmutable $base = null): string
+{
+    $fuso = new DateTimeZone('America/Sao_Paulo');
+    $hoje = $base ? $base->setTimezone($fuso) : new DateTimeImmutable('now', $fuso);
+    $fim = $hoje->modify('last day of previous month');
+    $stmt = $pdo->prepare("
+        SELECT c.CLICONTADOR, COALESCE(NULLIF(c.NOME,''),NULLIF(c.APELIDO,''),CONCAT('Cliente ',c.CLICONTADOR)) AS nome_cliente,
+               MIN(DATE(COALESCE(v.DTVENDA,cr.DTEMISSAO))) AS primeira_compra,
+               SUM(cr.VLRRESTANTE) AS saldo
+        FROM armazem_cr002 c
+        INNER JOIN financeiro_clientes_whatsapp w ON w.empresa_id=c.EMPRESA AND w.clicontador=c.CLICONTADOR AND w.ativo_whatsapp='S'
+        INNER JOIN armazem_cr001 cr ON cr.EMPRESA=c.EMPRESA AND cr.CLICONTADOR=c.CLICONTADOR
+        LEFT JOIN armazem_est007 v ON v.EMPRESA=cr.EMPRESA AND v.VENDACONTADOR=cr.NUMDOCORIGEM
+        WHERE c.EMPRESA=? AND cr.CMCONTADOR=9
+          AND DATE(COALESCE(v.DTVENDA,cr.DTEMISSAO))<=?
+          AND (cr.STATUS IS NULL OR cr.STATUS<>'QT') AND cr.VLRRESTANTE>0
+          AND COALESCE(cr.excluido_firebird,'N')<>'S'
+        GROUP BY c.CLICONTADOR,nome_cliente
+        ORDER BY primeira_compra,nome_cliente,c.CLICONTADOR
+    ");
+    $stmt->execute([$empresaId, $fim->format('Y-m-d')]);
+    $clientes = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if (!$clientes) {
+        return '';
+    }
+    $stmt = $pdo->prepare("SELECT COALESCE(NULLIF(nome_fantasia,''),razao_social) FROM empresas WHERE id=?");
+    $stmt->execute([$empresaId]);
+    $linhas = ['*Pendências de fechamento mensal*', $stmt->fetchColumn() ?: 'Empresa '.$empresaId,
+        'Posição em '.$hoje->format('d/m/Y').' | Compras até '.$fim->format('d/m/Y'), '', 'Compra mais antiga | Cliente | Saldo'];
+    $total = 0;
+    foreach ($clientes as $cliente) {
+        $centavos = (int)round((float)$cliente['saldo'] * 100);
+        $total += $centavos;
+        $data = (new DateTimeImmutable($cliente['primeira_compra']))->format('d/m/Y');
+        $linhas[] = $data.' | '.$cliente['nome_cliente'].' | R$ '.number_format($centavos / 100, 2, ',', '.');
+    }
+    $linhas[] = '';
+    $linhas[] = 'Clientes: '.count($clientes).' | *Total pendente: R$ '.number_format($total / 100, 2, ',', '.').'*';
+    return implode("\n", $linhas);
 }
 
 function whatsappMensagemClientesVencidos(PDO $pdo, ?DateTime $base = null, int $empresaId = 1): string
