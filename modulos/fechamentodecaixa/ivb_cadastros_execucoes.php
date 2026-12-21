@@ -64,6 +64,21 @@ function ivbCadExecAbrir(PDO $db, int $empresa, string $pedido, int $operador): 
     }
 }
 
+// Negative indices store complete blocks; non-negative ones are HTTP fragments.
+// The locked execution owns both. Do not release any writes until the full selection arrives.
+function ivbCadProximoBloco(PDO $db, array $r, int $indice): array
+{
+    $args = [$r['empresa'], $r['id'], -$indice];
+    $q = $db->prepare('SELECT assinatura,trecho FROM ivb_cadastros_partes WHERE empresa=? AND lote=? AND indice=?');
+    $q->execute($args);
+    $b = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$b || !hash_equals($b['assinatura'],hash('sha256',$b['trecho']))) {
+        throw new DomainException('Bloco de cadastros ausente ou divergente.');
+    }
+    $db->prepare('DELETE FROM ivb_cadastros_partes WHERE empresa=? AND lote=? AND indice=?')->execute($args);
+    return [$b['trecho'], $b['assinatura']];
+}
+
 function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
 {
     $retirar = ($req['acao'] ?? '') === 'retirar';
@@ -85,6 +100,7 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
         if ($retirar && $r && in_array($r['etapa'],$lado==='principal'?['preparar','marcar']:['aplicar'],true)) {
             $out['pedido'] = ['id'=>$r['id'],'etapa'=>$r['etapa'],'empresa'=>$empresa,
                 'contexto'=>json_decode($r['contexto'],true),'plano'=>$r['plano'],'assinatura'=>$r['assinatura']];
+            if ($r['etapa']==='preparar') { $out['pedido']['blocos_v1']=true; }
             $db->prepare("UPDATE ivb_cadastros_execucoes SET etapa=?,alterado=UTC_TIMESTAMP() WHERE id=?")
                 ->execute([$r['etapa'].'_retirado',$r['id']]);
             $evento=$r['etapa'].'_retirado';
@@ -105,6 +121,19 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
                 $db->commit(); return ['ok'=>true];
             }
             $reunido=null;
+            $ctx=json_decode($r['contexto']??'{}',true);
+            $serie=$ctx['serie']??null;
+            $bloco=$req['bloco']??null;
+            if ($req['etapa']==='preparar' && ($req['ok']??false) && ($serie || $bloco!==null)) {
+                $qtd=$req['blocos']??null;
+                $total=$req['total']??null;
+                if (!is_int($bloco) || !is_int($qtd) || !is_int($total) || $qtd<2 || $qtd>$total
+                    || $total>200*$qtd || $total>2147483647 || $bloco>$qtd
+                    || $bloco!==1+($serie['recebidos']??0)
+                    || ($serie && ($serie['blocos']!==$qtd || $serie['total']!==$total))) {
+                    throw new DomainException('Sequencia de blocos invalida.');
+                }
+            }
             if (array_key_exists('envio',$req)) {
                 if ($lado!=='principal' || $req['etapa']!=='preparar') { throw new DomainException('Etapa incorreta.'); }
                 $reunido=ivbCadReceberParte($db,$empresa,$r['id'],$req);
@@ -120,13 +149,13 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
             elseif ($req['etapa']==='preparar') {
                 $plano=$reunido??($req['plano']??null);
                 if ($reunido===null) {
-                    $q=$db->prepare('SELECT 1 FROM ivb_cadastros_partes WHERE empresa=? AND lote=? LIMIT 1');
+                    $q=$db->prepare('SELECT 1 FROM ivb_cadastros_partes WHERE empresa=? AND lote=? AND indice>=0 LIMIT 1');
                     $q->execute([$empresa,$r['id']]);
                     if ($q->fetchColumn()) { throw new DomainException('Envio em partes em andamento.'); }
                 }
                 $ops=is_string($plano)?json_decode($plano,true):null;
                 if (!is_array($ops) || count($ops)>1000 || substr(ltrim($plano),0,1)!=='[') { throw new InvalidArgumentException('Plano invalido.'); }
-                $totais=[];
+                $totais=$serie ? json_decode($tabelas,true) : [];
                 foreach ($ops as $op) {
                     $t=$op['tabela']??'';
                     if (!in_array($t,['EST002','EST003','EST004','EST017','EST021','EST038','EST018','CR002','REP003','REP004','CP003','EST001','CR004','CP002','REP001','BNC003','BNC004','BNC002','BNC005','BNC008','BNC014'],true)
@@ -135,6 +164,25 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
                 }
                 $tabelas=json_encode($totais);
                 $n=count($ops); $hash=hash('sha256',$plano); $etapa=$n?'aplicar':'sem_pendencias';
+                if ($bloco!==null) {
+                    if (!$n || $n>200 || strlen($plano)>6291456) { throw new DomainException('Bloco invalido.'); }
+                    $n+=(int)$r['quantidade'];
+                    if (($bloco===$qtd && $n!==$total) || ($bloco<$qtd && $n>=$total)) {
+                        throw new DomainException('Total de cadastros divergente.');
+                    }
+                    $serie=['blocos'=>$qtd,'total'=>$total,'recebidos'=>$bloco,'atual'=>1,
+                            'confirmados'=>0,'pendentes'=>0,'ja'=>0];
+                    $db->prepare('INSERT INTO ivb_cadastros_partes (empresa,lote,indice,assinatura,tamanho,partes,trecho) VALUES(?,?,?,?,?,?,?)')
+                        ->execute([$empresa,$r['id'],-$bloco,$hash,strlen($plano),$qtd,$plano]);
+                    if ($bloco<$qtd) {
+                        $etapa='preparar_retirado';
+                        $det="Recebidos $n de $total cadastros. Bloco $bloco de $qtd.";
+                        $plano=$hash=null;
+                    } else {
+                        list($plano,$hash)=ivbCadProximoBloco($db,$r,1);
+                        $det="Bloco 1 de $qtd. Total: $total.";
+                    }
+                }
             } else {
                 if (!is_string($req['prova']??null) || !hash_equals($hash,$req['prova'])) { throw new DomainException('Comprovante invalido.'); }
                 $etapa=$req['etapa']==='aplicar'?'marcar':'concluido';
@@ -142,18 +190,37 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
                     $s = $req['resumo_marcacao'];
                     $p = $s['pendentes'] ?? null;
                     $j = $s['ja_marcados'] ?? null;
-                    if (!is_int($p) || !is_int($j) || min($p,$j)<0 || $p+$j>$n) {
+                    if (!is_int($p) || !is_int($j) || min($p,$j)<0 || $p+$j>($serie?count(json_decode($plano,true)):$n)) {
                         throw new InvalidArgumentException('Resumo de marcacao invalido.');
                     }
                     $det = "Auxiliar confirmado. Alterados e mantidos em N para a proxima carga: $p. Ja marcados: $j.";
+                }
+                if ($serie) {
+                    if ($etapa==='concluido') {
+                        $serie['confirmados']+=count(json_decode($plano,true));
+                        $serie['pendentes']+=$p??0;
+                        $serie['ja']+=$j??0;
+                        if ($serie['atual']<$serie['blocos']) {
+                            list($plano,$hash)=ivbCadProximoBloco($db,$r,++$serie['atual']);
+                            $etapa='aplicar';
+                        }
+                    }
+                    $det="Bloco {$serie['atual']} de {$serie['blocos']}. Processados {$serie['confirmados']} de $n. Mantidos em N: {$serie['pendentes']}. Ja marcados: {$serie['ja']}.";
+                }
+            }
+            if ($serie) {
+                $ctx['serie']=$serie;
+                $r['contexto']=json_encode($ctx);
+                if ($etapa==='conferencia') {
+                    $det=substr("Bloco {$serie['atual']}/{$serie['blocos']}. Processados {$serie['confirmados']}. ".$det,0,160);
                 }
             }
             $ativo=in_array($etapa,['falhou','sem_pendencias','concluido'],true)?null:1;
             $db->prepare('UPDATE ivb_cadastros_execucoes SET etapa=?,ativo=?,plano=?,contexto=?,assinatura=?,quantidade=?,tabelas=?,detalhe=?,alterado=UTC_TIMESTAMP() WHERE id=?')
                 ->execute([$etapa,$ativo,$ativo?$plano:null,$ativo?$r['contexto']:null,$hash,$n,$tabelas,$det,$r['id']]);
-            $evento=$etapa;
+            $evento=$etapa==='preparar_retirado'?'bloco_recebido':$etapa;
             if ($req['etapa']==='preparar') {
-                $db->prepare('DELETE FROM ivb_cadastros_partes WHERE empresa=? AND lote=?')->execute([$empresa,$r['id']]);
+                $db->prepare('DELETE FROM ivb_cadastros_partes WHERE empresa=? AND lote=?'.($ativo?' AND indice>=0':''))->execute([$empresa,$r['id']]);
             }
             $out=['ok'=>true];
         }

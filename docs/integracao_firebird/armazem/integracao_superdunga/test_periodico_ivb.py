@@ -20,6 +20,21 @@ class PreviaExecutavel(unittest.TestCase):
 
 
 class Confirmacoes(unittest.TestCase):
+    def test_blocos_mesmo_pedido(self):
+        from agente_cadastros_periodico import planos_cadastros, assinatura
+        ops = [dict(tabela='EST004', acao='upsert', chave={'CODPRODUTO':str(i)},
+                    campos={'texto':'a'*6200}) for i in range(1352)]
+        plano = dict(operacoes=ops, hash_operacoes=assinatura(ops), empresa=1, automatico=False, fase='cadastros')
+        paginas = planos_cadastros(plano, 1)
+        self.assertEqual([len(json.loads(p)) for p in paginas], [200]*6+[152])
+        recibo = dict(id='grande', etapa='preparar', ok=True, paginas=paginas, total=len(ops))
+        msgs = list(mensagens_confirmacao(recibo))
+        self.assertTrue(all(len(serializar(m).encode())<=MAX_POST for m in msgs))
+        teste = Path(__file__).resolve().parents[4] / 'tests' / 'ivb_cadastros_execucoes_test.php'
+        proc = subprocess.run(['php', str(teste), '--blocos'], input=serializar(msgs).encode(), capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors='replace')[:2000])
+        self.assertIn(b'1352 OK', proc.stdout)
+
     def test_539_ficticios_python_php(self):
         plano = json.dumps([dict(acao='upsert', tabela='EST004', chave=i,
                                  texto=('A"\\\u00e7\U0001f600' * 450)) for i in range(539)], ensure_ascii=False)

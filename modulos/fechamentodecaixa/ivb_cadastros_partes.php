@@ -7,7 +7,7 @@ function ivbCadReceberParte(PDO $db, int $empresa, string $id, array $req)
         !is_int($bytes) || $bytes<1 || $bytes>6*1024*1024 ||
         !is_int($partes) || $partes<1 || $partes>128 || ($req['ok']??null)!==true ||
         array_key_exists('plano',$req)) { throw new InvalidArgumentException('Manifesto invalido.'); }
-    $q=$db->prepare('SELECT assinatura,tamanho,partes FROM ivb_cadastros_partes WHERE empresa=? AND lote=? LIMIT 1');
+    $q=$db->prepare('SELECT assinatura,tamanho,partes FROM ivb_cadastros_partes WHERE empresa=? AND lote=? AND indice>=0 LIMIT 1');
     $q->execute([$empresa,$id]); $m=$q->fetch(PDO::FETCH_ASSOC);
     if ($m && ($m['assinatura']!==$hash || (int)$m['tamanho']!==$bytes || (int)$m['partes']!==$partes)) {
         throw new DomainException('Manifesto conflitante.');
@@ -22,7 +22,7 @@ function ivbCadReceberParte(PDO $db, int $empresa, string $id, array $req)
         if ($anterior!==false) {
             if ($anterior!==$s) { throw new DomainException('Parte conflitante.'); }
         } else {
-            $q=$db->prepare('SELECT SUM(LENGTH(trecho)) FROM ivb_cadastros_partes WHERE empresa=? AND lote=?');
+            $q=$db->prepare('SELECT SUM(LENGTH(trecho)) FROM ivb_cadastros_partes WHERE empresa=? AND lote=? AND indice>=0');
             $q->execute([$empresa,$id]);
             if ((int)$q->fetchColumn()+strlen($s)>$bytes) { throw new DomainException('Tamanho conflitante.'); }
             $db->prepare('INSERT INTO ivb_cadastros_partes (empresa,lote,indice,assinatura,tamanho,partes,trecho) VALUES(?,?,?,?,?,?,?)')
@@ -31,7 +31,7 @@ function ivbCadReceberParte(PDO $db, int $empresa, string $id, array $req)
         return null;
     }
     if ($req['envio']!=='concluir_v1') { throw new InvalidArgumentException('Envio invalido.'); }
-    $q=$db->prepare('SELECT indice,trecho FROM ivb_cadastros_partes WHERE empresa=? AND lote=? ORDER BY indice');
+    $q=$db->prepare('SELECT indice,trecho FROM ivb_cadastros_partes WHERE empresa=? AND lote=? AND indice>=0 ORDER BY indice');
     $q->execute([$empresa,$id]); $plano=''; $i=0;
     while ($p=$q->fetch(PDO::FETCH_ASSOC)) {
         if ((int)$p['indice']!==$i++) { throw new DomainException('Plano incompleto.'); }

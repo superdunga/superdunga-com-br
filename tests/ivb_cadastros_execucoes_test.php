@@ -64,6 +64,36 @@ checkCad($db->query("SELECT etapa FROM ivb_cadastros_execucoes WHERE id='legado'
 echo "OK: fila exclusivamente manual, sem previa, entrega unica, recibos repetidos e historico preservado.\n";
 
 // Optional fixture from the actual Python serializer; never use a real plan here.
+if (($argv[1]??null)==='--blocos') {
+    $db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,modo,etapa,contexto,quantidade)
+        VALUES('grande',2,1,'manual','preparar','{}',0)");
+    $passo=static function($lado,$msg)use($db){return ivbCadExecPasso($db,2,$lado,$msg);};
+    checkCad($passo('principal',$claim)['pedido']['blocos_v1']);
+    foreach(json_decode(stream_get_contents(STDIN),true) as $m) {
+        checkCad($passo('auxiliar',$claim)['pedido']===null);
+        $confirmar=['acao'=>'confirmar']+$m;
+        checkCad($passo('principal',$confirmar)['ok']);
+        checkCad($passo('principal',$confirmar)['ok']);
+    }
+    $codigos=[];
+    for ($i=1;$i<=7;$i++) {
+        $p=$passo('auxiliar',$claim)['pedido'];
+        checkCad($p['contexto']['serie']['atual']===$i && $p['id']==='grande');
+        checkCad($passo('auxiliar',$claim)['pedido']===null);
+        foreach(json_decode($p['plano'],true) as $op) $codigos[]=(int)$op['chave']['CODPRODUTO'];
+        $msg=['acao'=>'confirmar','id'=>'grande','etapa'=>'aplicar','ok'=>true,'prova'=>hash('sha256',$p['plano'])];
+        checkCad($passo('auxiliar',$msg)['ok']);
+        checkCad($passo('principal',$claim)['pedido']['plano']===$p['plano']);
+        $msg['etapa']='marcar';
+        if ($i===2) $msg['resumo_marcacao']=['pendentes'=>1,'ja_marcados'=>0];
+        checkCad($passo('principal',$msg)['ok'] && $passo('principal',$msg)['ok']);
+    }
+    $fim=ivbCadExecHistorico($db,2,true)[0];
+    checkCad($codigos===range(0,1351) && (int)$fim['quantidade']===1352 && $fim['etapa']==='concluido');
+    checkCad(strpos($fim['detalhe'],'Mantidos em N: 1')!==false);
+    checkCad((int)$db->query("SELECT COUNT(*) FROM ivb_cadastros_partes WHERE empresa=2")->fetchColumn()===0);
+    echo "1352 OK\n";
+}
 if (($argv[1]??null)==='--partes-sinteticas') {
     $msgs=json_decode(stream_get_contents(STDIN),true);
     $fim=array_pop($msgs);
