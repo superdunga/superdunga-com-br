@@ -59,8 +59,16 @@ function ivbVendasOpcoesRevisao(array $pendencias): Generator
     }
 }
 
-function ivbVendasSugestoesNovas(array $resultado, array $trocas): array
+function ivbVendasSugestoesNovas(array $resultado, array $trocas, string $cm = ''): array
 {
+    $origens = [];
+    if ($cm !== '') {
+        foreach ($resultado['previa_recebimentos'] ?? [] as $grupo) {
+            if ((string)(int)$grupo['cm'] === $cm) {
+                $origens[$grupo['origem']] = true;
+            }
+        }
+    }
     $existentes = [];
     foreach ($trocas as $troca) {
         $existentes[$troca['origem']][$troca['produto']] = true;
@@ -75,6 +83,7 @@ function ivbVendasSugestoesNovas(array $resultado, array $trocas): array
             || !ivbVendasMotivoPermiteSubstituto($p['motivo'] ?? null) || isset($existentes[$origem][$produto])) {
             continue;
         }
+        if ($cm !== '' && !isset($origens[$origem])) continue;
         $novas[] = ['origem' => $origem, 'produto' => $produto, 'codigo' => $codigo];
         $existentes[$origem][$produto] = true;
     }
@@ -125,6 +134,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     $trocas = [];
     $ajuste = null;
     $revisaoSolicitada = null;
+    $excluidas = [];
     $selecionadas = [];
     if ($revisao) {
         $anterior = end($estado['pedidos']);
@@ -141,6 +151,21 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
             return [422, ['erro' => 'A prévia mudou. Consulte as vendas novamente.']];
         }
         $trocas = $anterior['trocas'];
+        $visiveis = array_flip(array_column($anterior['resultado']['previa_vendas'], 'origem'));
+        $ids = array_intersect($anterior['excluidas'] ?? [], array_keys($visiveis));
+        if (isset($revisao['excluidas'])) {
+            $json = $revisao['excluidas'];
+            $ids = is_string($json) ? json_decode($json) : null;
+            if (!is_array($ids) || count($ids) > count($visiveis)) {
+                return [422, ['erro' => 'Lista de exclusões inválida.']];
+            }
+        }
+        foreach ($ids as $origem) {
+            if (!is_int($origem) || !isset($visiveis[$origem])) {
+                return [422, ['erro' => 'Venda fora da prévia.']];
+            }
+            $excluidas[$origem] = true;
+        }
     }
     if ($modo === 'gravar') {
         if (!$revisao || !is_array($marcadas) || count($marcadas) < 1 || count($marcadas) > 100) {
@@ -150,7 +175,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
         $vistas = [];
         foreach ($marcadas as $venda) {
             if (!is_string($venda) || !preg_match('/^[1-9][0-9]{0,9}$/D', $venda) || isset($vistas[$venda])
-                || !ivbProducaoCanalHex($aptas[$venda] ?? null, 64)) {
+                || isset($excluidas[$venda]) || !ivbProducaoCanalHex($aptas[$venda] ?? null, 64)) {
                 return [422, ['erro' => 'A seleção contém vendas fora da lista de aptas.']];
             }
             $vistas[$venda] = true;
@@ -160,7 +185,12 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
             return isset($vistas[$troca['origem']]);
         }));
     } elseif ($aceitarTodas) {
-        $novas = ivbVendasSugestoesNovas($anterior['resultado'], $trocas);
+        $cm = $revisao['cm_sugestoes'] ?? '';
+        if (!is_string($cm)) return [422, ['erro' => 'CM inválido.']];
+        $novas = ivbVendasSugestoesNovas($anterior['resultado'], $trocas, $cm);
+        $novas = array_values(array_filter($novas, static function ($nova) use ($excluidas) {
+            return !isset($excluidas[$nova['origem']]);
+        }));
         if (!$novas || count($trocas) + count($novas) > 100) {
             return [422, ['erro' => !$novas ? 'Não há novas sugestões nesta prévia.'
                 : 'O limite é de 100 substituições por prévia. Consulte um intervalo menor.']];
@@ -173,6 +203,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
         }
         $encontrou = false;
         foreach (ivbVendasOpcoesRevisao($anterior['resultado']['pendencias'] ?? []) as $p) {
+            if (isset($excluidas[$p['origem']])) continue;
             if (is_int($p['origem'] ?? null) && (string)$p['origem'] === ($revisao['origem'] ?? null)
                 && isset($p['produto']) && $p['produto'] !== $revisao['substituto']
                 && (!isset($revisao['produto']) || $p['produto'] === $revisao['produto'])
@@ -214,6 +245,7 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     }
     if ($ajuste !== null) { $estado['pedidos'][$id]['ajuste_solicitado'] = $ajuste; }
     if ($revisaoSolicitada !== null) { $estado['pedidos'][$id]['revisao_solicitada'] = $revisaoSolicitada; }
+    if ($modo === 'previa' && $excluidas) { $estado['pedidos'][$id]['excluidas'] = array_keys($excluidas); }
     $estado['ativo'] = $ativo;
     $estado[$modo === 'previa' ? 'ativo_previa' : 'ativo'] = $id;
     return [202, ['id' => $id]];

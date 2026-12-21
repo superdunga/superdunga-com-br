@@ -221,7 +221,10 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
         $periodoVenda = ($inicioPedidoVenda === '' ? '' : $formatarHoraVenda($inicioPedidoVenda) . ' a ')
             . $formatarHoraVenda($pedidoVenda['fim']);
         $pendenciasPorVenda = array_column($resultadoVenda['pendencias'] ?? [], null, 'origem');
-        $totalSugestoesVenda = $podeUsarPrevia ? count(ivbVendasSugestoesNovas($resultadoVenda, $pedidoVenda['trocas'])) : 0;
+        $novasSugestoes = $podeUsarPrevia ? ivbVendasSugestoesNovas($resultadoVenda, $pedidoVenda['trocas']) : [];
+        $totalSugestoesVenda = count($novasSugestoes);
+        $sugestoesPorVenda = array_count_values(array_column($novasSugestoes, 'origem'));
+        $excluidasVenda = array_flip($pedidoVenda['excluidas'] ?? []);
         $avisosPreviaVenda = [
             'intervalo_extenso' => 'O relatório excede o limite. Consulte um intervalo menor.',
             'dados_alterados' => 'Os dados das vendas selecionadas mudaram. Nenhuma venda deste envio foi gravada. Consulte novamente.',
@@ -398,7 +401,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
               <div data-ivb-revisao>
                 <?php if ($cmsDisponiveis): sort($cmsDisponiveis, SORT_NUMERIC); ?>
                 <label class="small mb-2 me-2">CM de envio
-                    <select class="form-select form-select-sm" data-ivb-cm>
+                    <select class="form-select form-select-sm" data-ivb-cm name="cm_sugestoes" form="ivb-aceite-cm">
                         <option value="">Todos os CMs</option>
                         <?php foreach ($cmsDisponiveis as $cmFiltro): ?><option value="<?= $cmFiltro ?>">CM <?= $cmFiltro ?></option><?php endforeach; ?>
                     </select>
@@ -410,7 +413,8 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="todas" aria-pressed="false">Todas (<?= count($linhasPreviaVenda) ?>)</button>
                 </div>
                 <?php if ($totalSugestoesVenda > 0): ?>
-                    <form method="post" action="?secao=vendas" class="mb-2" data-ivb-sugestoes>
+                    <form method="post" action="?secao=vendas" class="mb-2" id="ivb-aceite-cm" data-ivb-sugestoes
+                          data-contagens="<?= $escVenda(json_encode($sugestoesPorVenda)) ?>">
                         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
                         <input type="hidden" name="inicio" value="<?= $escVenda($inicioPedidoVenda) ?>">
                         <input type="hidden" name="fim" value="<?= $escVenda($pedidoVenda['fim']) ?>">
@@ -452,6 +456,8 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                                 && $vendaPrevia['origem'] === $revisaoVendaAtual['origem'];
                         ?>
                             <tbody data-ivb-venda="<?= $envioApto ? 'apta' : 'pendente' ?>"
+                                   data-origem="<?= (int)$vendaPrevia['origem'] ?>"
+                                   data-excluida="<?= isset($excluidasVenda[$vendaPrevia['origem']]) ? '1' : '0' ?>"
                                    data-cms="<?= implode(',', $cmsPorVenda[$vendaPrevia['origem']] ?? []) ?>"
                                    <?= $vendaEmRevisao ? 'id="ivb-venda-revisada" data-ivb-revisada style="scroll-margin-top: 9rem"' : '' ?>>
                             <?php foreach ($itensPrevia as $itemPrevia): ?>
@@ -478,6 +484,10 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                                         <?php endif; ?>
                                         <th scope="rowgroup" rowspan="<?= count($itensPrevia) ?>">
                                             <?= (int)$vendaPrevia['origem'] ?>
+                                            <?php if ($podeUsarPrevia): ?>
+                                                <button type="button" hidden class="btn btn-link btn-sm text-nowrap p-0" data-ivb-excluir>Excluir da prévia</button>
+                                                <small hidden class="text-danger" data-ivb-excluida>Excluída da prévia</small>
+                                            <?php endif; ?>
                                             <?php if (ivbVendasMinutoValido($vendaPrevia['data_venda'] ?? null, $fusoVenda)): ?>
                                                 <small class="d-block text-nowrap fw-normal"><?= $escVenda($formatarHoraVenda($vendaPrevia['data_venda'])) ?></small>
                                             <?php endif; ?>

@@ -237,6 +237,25 @@ PHP
         'sugestao' => ['codigo' => '000010']];
     unset($previaAceite);
     $aceite = ['lote' => $codigo, 'aceitar_todas' => '1', 'substituto' => '999999'];
+    $porCm = $estadoAceite;
+    $comExclusao = $estadoAceite;
+    $comExclusao['pedidos'][$codigo]['resultado']['previa_recebimentos'] = [
+        ['origem' => 42, 'cm' => 2], ['origem' => 44, 'cm' => 2]
+    ];
+    $filtro = $aceite + ['cm_sugestoes' => '2'];
+    conferirVendasManual(422, ivbVendasPedir($comExclusao, 7, $novo, $inicio, $fim, $config, $filtro + ['excluidas' => '[99999]'])[0]);
+    conferirVendasManual(202, ivbVendasPedir($comExclusao, 7, $novo, $inicio, $fim, $config, $filtro + ['excluidas' => '[42]'])[0]);
+    conferirVendasManual([42], $comExclusao['pedidos'][$novo]['excluidas']);
+    conferirVendasManual([$trocaManual, ['origem' => 44, 'produto' => '000008', 'codigo' => '000010']],
+        $comExclusao['pedidos'][$novo]['trocas']);
+    conferirVendasManual(null, $comExclusao['ativo']);
+    $porCm['pedidos'][$codigo]['resultado']['previa_recebimentos'] = [
+        ['origem' => 42, 'cm' => 1], ['origem' => 44, 'cm' => 2, 'cms_somados' => [1, 2]]
+    ];
+    conferirVendasManual(422, ivbVendasPedir($porCm, 7, $novo, $inicio, $fim, $config, $aceite + ['cm_sugestoes' => '99'])[0]);
+    conferirVendasManual(202, ivbVendasPedir($porCm, 7, $novo, $inicio, $fim, $config, $aceite + ['cm_sugestoes' => '2'])[0]);
+    conferirVendasManual([$trocaManual, ['origem' => 44, 'produto' => '000008', 'codigo' => '000010']],
+        $porCm['pedidos'][$novo]['trocas']);
     conferirVendasManual(422, ivbVendasPedir($estadoAceite, 8, $novo, $inicio, $fim, $config, $aceite)[0]);
     conferirVendasManual(422, ivbVendasPedir($estadoAceite, 7, $novo, $inicio, $fim, $config, $aceite, 'gravar', ['41'])[0]);
     $estadoSemSugestao = $estadoAceite;

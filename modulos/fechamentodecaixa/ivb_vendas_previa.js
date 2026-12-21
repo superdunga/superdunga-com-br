@@ -4,6 +4,8 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
     const vendas = painel.querySelectorAll('[data-ivb-venda]');
     const envio = painel.querySelector('[data-ivb-envio]');
     const sugestoes = painel.querySelector('[data-ivb-sugestoes]');
+    const aceitar = sugestoes && sugestoes.querySelector('button');
+    const contagens = sugestoes && JSON.parse(sugestoes.dataset.contagens || '{}');
     const tabela = painel.querySelector('[data-ivb-tabela]');
     const vazio = painel.querySelector('[data-ivb-vazio]');
     const marcadas = painel.querySelectorAll('input[name="vendas[]"]');
@@ -26,10 +28,13 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
     function filtrar(modo) {
         modoAtual = modo;
         let visiveis = 0;
+        let total = 0;
         vendas.forEach(function (venda) {
             const foraDoCm = cm && cm.value && !venda.dataset.cms.split(',').includes(cm.value);
+            const excluida = venda.dataset.excluida === '1';
+            if (!foraDoCm && !excluida && contagens) total += contagens[venda.dataset.origem] || 0;
             const campo = venda.querySelector('input[name="vendas[]"]');
-            if (campo) campo.disabled = Boolean(foraDoCm);
+            if (campo) campo.disabled = Boolean(foraDoCm || excluida);
             venda.hidden = Boolean(foraDoCm) || (modo !== 'todas' && venda.dataset.ivbVenda !== modo);
             if (!venda.hidden) visiveis += 1;
         });
@@ -42,11 +47,46 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
         tabela.hidden = visiveis === 0;
         if (!vazio.hidden) vazio.textContent = modo === 'pendente' ? 'Nenhuma venda pendente nesta prévia.' : 'Nenhuma venda apta para envio.';
         if (envio) envio.hidden = modo === 'pendente';
-        if (sugestoes) sugestoes.hidden = modo === 'apta' || Boolean(cm && cm.value);
+        if (sugestoes) {
+            const filtro = cm && cm.value;
+            sugestoes.hidden = modo === 'apta' || !total;
+            aceitar.disabled = sugestoes.hidden;
+            aceitar.textContent = filtro ? 'Aceitar ' + total +
+                (total === 1 ? ' sugestão' : ' sugestões') + ' do CM ' + filtro :
+                'Aceitar todas as sugestões (' + total + ')';
+        }
         if (!visiveis && cm && cm.value) vazio.textContent = 'Nenhuma venda nesta situação para o CM selecionado.';
         atualizarSelecao();
     }
 
+    vendas.forEach(function (venda) {
+        const botao = venda.querySelector('[data-ivb-excluir]');
+        if (!botao) return;
+        function definirExclusao(excluida) {
+            venda.dataset.excluida = excluida ? '1' : '0';
+            venda.classList.toggle('table-secondary', excluida);
+            venda.querySelector('[data-ivb-excluida]').hidden = !excluida;
+            venda.querySelectorAll('form').forEach(form => {
+                if (excluida) form.style.setProperty('display', 'none', 'important');
+                else form.style.removeProperty('display');
+            });
+            botao.textContent = excluida ? 'Reincluir' : 'Excluir da prévia';
+            botao.hidden = false;
+        }
+        definirExclusao(venda.dataset.excluida === '1');
+        botao.addEventListener('click', function () {
+            definirExclusao(venda.dataset.excluida !== '1');
+            filtrar(modoAtual);
+        });
+    });
+    painel.addEventListener('submit', function (evento) {
+        const ids = Array.from(vendas).filter(v => v.dataset.excluida === '1').map(v => Number(v.dataset.origem));
+        const campo = evento.target.querySelector('[name="excluidas"]') || document.createElement('input');
+        campo.type = 'hidden';
+        campo.name = 'excluidas';
+        campo.value = JSON.stringify(ids);
+        evento.target.appendChild(campo);
+    });
     if (cm) cm.addEventListener('change', function () { filtrar(modoAtual); });
     painel.querySelectorAll('[data-ivb-marcar]').forEach(function (botao) {
         botao.addEventListener('click', function () {
