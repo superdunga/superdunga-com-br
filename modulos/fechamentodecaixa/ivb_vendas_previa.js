@@ -15,7 +15,24 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
     const excluir = painel.querySelector('[data-ivb-excluir-marcadas]');
     const caixas = Array.from(painel.querySelectorAll('[data-ivb-selecionar]'));
     const exclusoes = new Map();
+    const resumo = painel.closest('article');
+    const filtrado = resumo && resumo.querySelector('[data-ivb-total-filtrado]');
+    const selecionado = resumo && resumo.querySelector('[data-ivb-total-selecionado]');
+    const moeda = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
     let modoAtual;
+
+    function totalVendas(linhas) {
+        const somadas = new Set();
+        let soma = 0;
+        for (const linha of linhas) {
+            const {origem, centavos} = linha.dataset;
+            if (somadas.has(origem)) continue;
+            if (!/^-?\d+$/.test(centavos)) return 'Não informado nesta prévia';
+            soma += Number(centavos);
+            somadas.add(origem);
+        }
+        return moeda.format(soma / 100);
+    }
 
     function atualizarSelecao() {
         const disponiveis = caixas.filter(c => !c.disabled);
@@ -38,10 +55,8 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
         if (!envio) return;
         const selecionadas = Array.from(marcadas).filter(function (campo) { return campo.checked && !campo.disabled; });
         const quantidade = selecionadas.length;
-        const valor = selecionadas.every(campo => /^-?\d+$/.test(campo.dataset.centavos))
-            ? (selecionadas.reduce((soma, campo) => soma + Number(campo.dataset.centavos), 0) / 100)
-                .toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})
-            : 'não informado nesta prévia';
+        const valor = totalVendas(selecionadas.map(campo => campo.closest('tbody')));
+        if (selecionado) selecionado.textContent = valor;
         envio.querySelector('[data-ivb-enviar]').disabled = quantidade < 1 || quantidade > 100;
         envio.querySelector('[data-ivb-marcadas]').textContent = quantidade + (quantidade === 1 ? ' apta selecionada' : ' aptas selecionadas') +
             ' · Total selecionado: ' + valor + (quantidade > 100 ? ' · limite: 100 por envio' : '');
@@ -76,6 +91,7 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
             botao.classList.toggle('active', ativo);
             botao.setAttribute('aria-pressed', String(ativo));
         });
+        if (filtrado) filtrado.textContent = totalVendas(Array.from(vendas).filter(venda => !venda.hidden));
         vazio.hidden = visiveis !== 0;
         tabela.hidden = visiveis === 0;
         if (!visiveis) vazio.textContent = 'Nenhuma venda corresponde aos filtros selecionados.';

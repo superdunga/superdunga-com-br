@@ -274,8 +274,14 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                     <div class="col-4 col-md-auto pe-md-4"><dt class="small fw-normal text-muted"><?= $recebimentosPrevia !== null ? 'Pendências de estoque' : 'Com pendências' ?></dt>
                         <dd class="fw-semibold mb-0 <?= $principalVenda ? 'fs-5' : '' ?>"><?= $escVenda($qtPendenciasVenda) ?></dd></div>
                     <?php if ($ePreviaVenda && $recebimentosPrevia !== null): ?>
-                    <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Valor total das vendas</dt>
+                    <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Total da prévia</dt>
                         <dd class="fw-semibold mb-0"><?= $totalCompleto ? 'R$ ' . number_format(array_sum($centavosPorVenda) / 100, 2, ',', '.') : 'Total original não informado nesta prévia' ?></dd></div>
+                    <?php if ($principalVenda && $concluidoVenda && isset($resultadoVenda['previa_vendas'])): ?>
+                    <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Total filtrado</dt>
+                        <dd class="fw-semibold mb-0" data-ivb-total-filtrado><?= $linhasPreviaVenda ? '—' : 'R$ 0,00' ?></dd></div>
+                    <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Total selecionado</dt>
+                        <dd class="fw-semibold mb-0" data-ivb-total-selecionado aria-live="polite">R$ 0,00</dd></div>
+                    <?php endif; ?>
                     <?php endif; ?>
                     <?php if ($vendasBloqueadasPorCm): ?>
                     <div class="col-6 col-md-auto pe-md-4"><dt class="small fw-normal text-muted">Bloqueadas por CM ou valor</dt>
@@ -469,6 +475,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                         ?>
                             <tbody data-ivb-venda="<?= $envioApto ? 'apta' : 'pendente' ?>"
                                    data-origem="<?= (int)$vendaPrevia['origem'] ?>"
+                                   data-centavos="<?= $centavosPorVenda[$vendaPrevia['origem']] ?? '' ?>"
                                    data-excluida="<?= isset($excluidasVenda[$vendaPrevia['origem']]) ? '1' : '0' ?>"
                                    data-cms="<?= implode(',', $cmsPorVenda[$vendaPrevia['origem']] ?? []) ?>"
                                    <?= $vendaEmRevisao ? 'id="ivb-venda-revisada" data-ivb-revisada style="scroll-margin-top: 9rem"' : '' ?>>
@@ -490,7 +497,6 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                                                     form="<?= $escVenda($formPreviaVenda) ?>" name="vendas[]"
                                                 <?php endif; ?>
                                                 value="<?= (int)$vendaPrevia['origem'] ?>"
-                                                data-centavos="<?= $centavosPorVenda[$vendaPrevia['origem']] ?? '' ?>"
                                                 aria-label="Selecionar venda <?= (int)$vendaPrevia['origem'] ?>">
                                         </td>
                                         <?php endif; ?>
