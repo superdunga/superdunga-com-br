@@ -407,6 +407,13 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                     </select>
                 </label>
                 <?php endif; ?>
+                <label class="small mb-2 me-2">Exclusão
+                    <select class="form-select form-select-sm" data-ivb-exclusao>
+                        <option value="">Todas</option>
+                        <option value="0">Não excluídas</option>
+                        <option value="1">Excluídas</option>
+                    </select>
+                </label>
                 <div class="btn-group btn-group-sm mb-2" role="group" aria-label="Filtrar vendas da prévia" data-ivb-filtros hidden>
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="pendente" aria-pressed="false">Pendentes (<?= count($linhasPreviaVenda) - $aptasNaListaVenda ?>)</button>
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="apta" aria-pressed="false">Aptas (<?= $aptasNaListaVenda ?>)</button>

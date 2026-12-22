@@ -10,6 +10,7 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
     const vazio = painel.querySelector('[data-ivb-vazio]');
     const marcadas = painel.querySelectorAll('input[name="vendas[]"]');
     const cm = painel.querySelector('[data-ivb-cm]');
+    const exclusao = painel.querySelector('[data-ivb-exclusao]');
     const todas = painel.querySelector('[data-ivb-todas]');
     const excluir = painel.querySelector('[data-ivb-excluir-marcadas]');
     const caixas = Array.from(painel.querySelectorAll('[data-ivb-selecionar]'));
@@ -50,12 +51,19 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
         modoAtual = modo;
         let visiveis = 0;
         let total = 0;
+        const filtro = exclusao ? exclusao.value : '';
+        const contadores = { pendente: 0, apta: 0, todas: 0 };
         vendas.forEach(function (venda) {
             const foraDoCm = cm && cm.value && !venda.dataset.cms.split(',').includes(cm.value);
             const excluida = venda.dataset.excluida === '1';
-            if (!foraDoCm && !excluida && contagens) total += contagens[venda.dataset.origem] || 0;
+            const corresponde = !foraDoCm && (!filtro || venda.dataset.excluida === filtro);
+            if (corresponde) {
+                contadores.todas++;
+                contadores[venda.dataset.ivbVenda]++;
+            }
             const campo = venda.querySelector('[data-ivb-selecionar]');
-            venda.hidden = Boolean(foraDoCm) || (modo !== 'todas' && venda.dataset.ivbVenda !== modo);
+            venda.hidden = !corresponde || (modo !== 'todas' && venda.dataset.ivbVenda !== modo);
+            if (!venda.hidden && !excluida && contagens) total += contagens[venda.dataset.origem] || 0;
             if (campo) {
                 campo.disabled = venda.hidden || excluida;
                 if (campo.disabled) campo.checked = false;
@@ -64,17 +72,18 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
         });
         botoes.forEach(function (botao) {
             const ativo = botao.dataset.ivbFiltro === modo;
+            botao.textContent = botao.textContent.replace(/\(\d+\)$/, '(' + contadores[botao.dataset.ivbFiltro] + ')');
             botao.classList.toggle('active', ativo);
             botao.setAttribute('aria-pressed', String(ativo));
         });
         vazio.hidden = visiveis !== 0;
         tabela.hidden = visiveis === 0;
-        if (!vazio.hidden) vazio.textContent = modo === 'pendente' ? 'Nenhuma venda pendente nesta prévia.' : 'Nenhuma venda apta para envio.';
-        if (envio) envio.hidden = modo === 'pendente';
+        if (!visiveis) vazio.textContent = 'Nenhuma venda corresponde aos filtros selecionados.';
+        if (envio) envio.hidden = modo === 'pendente' || filtro === '1' || !visiveis;
+        if (todas) painel.querySelector('[data-ivb-acoes]').hidden = filtro === '1' || !visiveis;
         if (sugestoes) {
             sugestoes.hidden = modo === 'apta' || !total;
         }
-        if (!visiveis && cm && cm.value) vazio.textContent = 'Nenhuma venda nesta situação para o CM selecionado.';
         atualizarSelecao();
     }
 
@@ -108,6 +117,7 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
         evento.target.appendChild(campo);
     });
     if (cm) cm.addEventListener('change', function () { filtrar(modoAtual); });
+    if (exclusao) exclusao.addEventListener('change', function () { filtrar(modoAtual); });
     if (todas) {
         painel.querySelector('[data-ivb-acoes]').hidden = false;
         todas.addEventListener('change', function () {
