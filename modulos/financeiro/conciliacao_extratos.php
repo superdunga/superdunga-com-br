@@ -831,7 +831,8 @@ function analisarCsvMercadoPago(string $arquivo): ?array
             'documento' => $referencia,
             'valor' => $valorAssinado,
             'tipo' => $valorAssinado >= 0 ? 'C' : 'D',
-            'identificador' => 'mercado_pago:' . $referencia,
+            'identificador' => 'mercado_pago:' . $referencia . ($valorAssinado >= 0 ? ':c' : ':d'),
+            'referencia_mp_legada' => 'mercado_pago:' . $referencia,
         ];
     }
 
@@ -850,6 +851,29 @@ function analisarCsvMercadoPago(string $arquivo): ?array
     }
 
     return ['linhas' => $linhas, 'resumo' => $resumo];
+}
+
+// O Pix e sua devolucao compartilham a referencia. O hash antigo so vale para o mesmo sentido.
+function preservarIdentificadoresMercadoPago(PDO $pdo, int $empresa, int $conta, array $linhas): array
+{
+    $indices = [];
+    foreach ($linhas as $i => $linha) {
+        if (isset($linha['referencia_mp_legada'])) {
+            $indices[sha1($linha['referencia_mp_legada'])][$linha['tipo']][] = $i;
+        }
+    }
+    foreach (array_chunk(array_keys($indices), 500) as $hashes) {
+        $marcas = implode(',', array_fill(0, count($hashes), '?'));
+        $stmt = $pdo->prepare("SELECT identificador_banco, tipo FROM financeiro_extrato_bancario
+            WHERE empresa_id = ? AND cbcontador = ? AND identificador_banco IN ($marcas)");
+        $stmt->execute(array_merge([$empresa, $conta], $hashes));
+        while ($r = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            foreach ($indices[$r['identificador_banco']][$r['tipo']] ?? [] as $i) {
+                $linhas[$i]['identificador'] = $linhas[$i]['referencia_mp_legada'];
+            }
+        }
+    }
+    return $linhas;
 }
 
 function lerCsvExtrato(string $arquivo): array
@@ -1203,6 +1227,7 @@ function importarLinhasExtratoBanco(PDO $pdo, int $empresaId, int $usuarioId, in
     $stmtImp->execute([$empresaId, $cbcontador, $origem, $arquivoSalvo, $origem, count($linhas), $usuarioId]);
     $importacaoId = (int)$pdo->lastInsertId();
 
+    $linhas = preservarIdentificadoresMercadoPago($pdo, $empresaId, $cbcontador, $linhas);
     $registrosImportacao = [];
     $identificadoresConsulta = [];
     $identificadoresExternosConsulta = [];
@@ -2820,6 +2845,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'importa
                 $stmtImp->execute([$empresaId, $cbcontadorPost, $nomeOriginal, 'uploads/extratos_bancarios/' . $nomeSalvo, strtoupper($extensao), count($linhas), $usuarioId]);
                 $importacaoId = (int)$pdo_master->lastInsertId();
 
+                $linhas = preservarIdentificadoresMercadoPago($pdo_master, $empresaId, $cbcontadorPost, $linhas);
                 $registrosImportacao = [];
                 $identificadoresConsulta = [];
                 $identificadoresExternosConsulta = [];
