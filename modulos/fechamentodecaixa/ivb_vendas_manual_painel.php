@@ -412,6 +412,12 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="apta" aria-pressed="false">Aptas (<?= $aptasNaListaVenda ?>)</button>
                     <button type="button" class="btn btn-outline-secondary" data-ivb-filtro="todas" aria-pressed="false">Todas (<?= count($linhasPreviaVenda) ?>)</button>
                 </div>
+                <?php if ($podeUsarPrevia): ?>
+                    <div class="mb-2" data-ivb-acoes hidden>
+                        <label class="me-2"><input type="checkbox" class="form-check-input" data-ivb-todas> Selecionar todas as visíveis</label>
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-ivb-excluir-marcadas disabled>Excluir da prévia</button>
+                    </div>
+                <?php endif; ?>
                 <?php if ($totalSugestoesVenda > 0): ?>
                     <form method="post" action="?secao=vendas" class="mb-2" id="ivb-aceite-cm" data-ivb-sugestoes
                           data-contagens="<?= $escVenda(json_encode($sugestoesPorVenda)) ?>">
@@ -419,9 +425,10 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                         <input type="hidden" name="inicio" value="<?= $escVenda($inicioPedidoVenda) ?>">
                         <input type="hidden" name="fim" value="<?= $escVenda($pedidoVenda['fim']) ?>">
                         <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
-                        <input type="hidden" name="aceitar_todas" value="1">
-                        <button class="btn btn-outline-primary btn-sm" name="integrar_vendas_manual"
-                                value="<?= bin2hex(random_bytes(16)) ?>">Aceitar todas as sugestões (<?= $totalSugestoesVenda ?>)</button>
+                        <input type="hidden" name="aceitar_todas" value="selecionadas">
+                        <input type="hidden" name="vendas_sugestoes" value="[]">
+                        <button disabled class="btn btn-outline-primary btn-sm" name="integrar_vendas_manual"
+                                value="<?= bin2hex(random_bytes(16)) ?>">Aceitar sugestões das selecionadas</button>
                     </form>
                 <?php endif; ?>
                 <?php if ($podeEnviarPrevia && $qtAptasVenda > 0): ?>
@@ -431,8 +438,6 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                         <input type="hidden" name="fim" value="<?= $escVenda($pedidoVenda['fim']) ?>">
                         <input type="hidden" name="lote" value="<?= $escVenda($pedidoVenda['id']) ?>">
                         <input type="hidden" name="modo_vendas" value="gravar">
-                        <button type="button" class="btn btn-outline-secondary btn-sm" data-ivb-marcar="1">Selecionar todas</button>
-                        <button type="button" class="btn btn-outline-secondary btn-sm" data-ivb-marcar="0">Desmarcar todas</button>
                         <button class="btn btn-primary btn-sm" name="integrar_vendas_manual" data-ivb-enviar
                                 value="<?= bin2hex(random_bytes(16)) ?>"><?= isset($pedidoVenda['config']['VendaPrincipal'])
                                     ? 'Integrar somente a venda nº ' . (int)$pedidoVenda['config']['VendaPrincipal']
@@ -442,7 +447,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                 <?php endif; ?>
                 <div class="table-responsive mb-2" data-ivb-tabela>
                     <table class="table table-sm align-middle mb-0" style="min-width: 760px">
-                        <thead><tr><?php if ($podeEnviarPrevia): ?><th>Enviar</th><?php endif; ?><th>Venda</th><th>Item</th>
+                        <thead><tr><?php if ($podeUsarPrevia): ?><th>Selecionar</th><?php endif; ?><th>Venda</th><th>Item</th>
                             <th>Produto no principal</th><th>Qtd. original</th><th>Produto e saldo no auxiliar</th>
                             <th>Qtd. no auxiliar</th><th>Situação</th></tr></thead>
                         <?php foreach ($linhasPreviaVenda as $vendaPrevia):
@@ -471,15 +476,15 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                                 ?>
                                 <tr>
                                     <?php if ($primeiroItem): ?>
-                                        <?php if ($podeEnviarPrevia): ?>
+                                        <?php if ($podeUsarPrevia): ?>
                                         <td rowspan="<?= count($itensPrevia) ?>">
-                                            <?php if ($podeEnviarPrevia && $envioApto): ?>
-                                                <input class="form-check-input" type="checkbox" form="<?= $escVenda($formPreviaVenda) ?>"
-                                                       name="vendas[]" value="<?= (int)$vendaPrevia['origem'] ?>"
-                                                       data-centavos="<?= $centavosPorVenda[$vendaPrevia['origem']] ?? '' ?>"
-                                                       aria-label="Enviar venda <?= (int)$vendaPrevia['origem'] ?>"
-                                                       <?= $qtAptasVenda <= 100 ? 'checked' : '' ?>>
-                                            <?php else: ?>—<?php endif; ?>
+                                            <input class="form-check-input" type="checkbox" data-ivb-selecionar autocomplete="off"
+                                                <?php if ($podeEnviarPrevia && $envioApto): ?>
+                                                    form="<?= $escVenda($formPreviaVenda) ?>" name="vendas[]"
+                                                <?php endif; ?>
+                                                value="<?= (int)$vendaPrevia['origem'] ?>"
+                                                data-centavos="<?= $centavosPorVenda[$vendaPrevia['origem']] ?? '' ?>"
+                                                aria-label="Selecionar venda <?= (int)$vendaPrevia['origem'] ?>">
                                         </td>
                                         <?php endif; ?>
                                         <th scope="rowgroup" rowspan="<?= count($itensPrevia) ?>">

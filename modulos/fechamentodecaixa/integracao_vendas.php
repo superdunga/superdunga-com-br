@@ -157,6 +157,7 @@ if ($postIvb && isset($_POST['integrar_vendas_manual'])) {
             }
             $revisao = isset($_POST['lote']) ? ['lote' => $_POST['lote'], 'origem' => $_POST['origem'] ?? null,
                 'aceitar_todas' => $_POST['aceitar_todas'] ?? null,
+                'vendas_sugestoes' => $_POST['vendas_sugestoes'] ?? null,
                 'cm_sugestoes' => $_POST['cm_sugestoes'] ?? '',
                 'excluidas' => $_POST['excluidas'] ?? null,
                 'produto' => $_POST['produto'] ?? null,

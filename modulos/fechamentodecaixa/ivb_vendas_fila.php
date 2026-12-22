@@ -104,7 +104,8 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
         $fim = (new DateTimeImmutable('today', $fuso))->format('Y-m-d') . 'T23:59';
         $config['VendaPrincipal'] = (int)$numero;
     }
-    $aceitarTodas = ($revisao['aceitar_todas'] ?? null) === '1';
+    $porSelecao = ($revisao['aceitar_todas'] ?? null) === 'selecionadas';
+    $aceitarTodas = $porSelecao || ($revisao['aceitar_todas'] ?? null) === '1';
     if ($usuario < 1 || !in_array($modo, ['previa', 'gravar'], true)
         || ($aceitarTodas && $modo !== 'previa')
         || !ivbProducaoCanalHex($id, 32) || !ivbVendasDataValida($minimo, $fuso)
@@ -188,8 +189,25 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
         $cm = $revisao['cm_sugestoes'] ?? '';
         if (!is_string($cm)) return [422, ['erro' => 'CM inválido.']];
         $novas = ivbVendasSugestoesNovas($anterior['resultado'], $trocas, $cm);
-        $novas = array_values(array_filter($novas, static function ($nova) use ($excluidas) {
-            return !isset($excluidas[$nova['origem']]);
+        $aceitas = null;
+        if ($porSelecao) {
+            $json = $revisao['vendas_sugestoes'] ?? null;
+            $ids = is_string($json) ? json_decode($json) : null;
+            $permitidas = array_flip(array_column($novas, 'origem'));
+            if (!is_array($ids) || !$ids || count($ids) > count($permitidas)) {
+                return [422, ['erro' => 'Selecione vendas com sugestões.']];
+            }
+            $aceitas = [];
+            foreach ($ids as $origem) {
+                if (!is_int($origem) || !isset($permitidas[$origem], $visiveis[$origem])
+                    || isset($excluidas[$origem]) || isset($aceitas[$origem])) {
+                    return [422, ['erro' => 'Seleção de sugestões inválida para esta prévia e CM.']];
+                }
+                $aceitas[$origem] = true;
+            }
+        }
+        $novas = array_values(array_filter($novas, static function ($nova) use ($excluidas, $aceitas) {
+            return !isset($excluidas[$nova['origem']]) && ($aceitas === null || isset($aceitas[$nova['origem']]));
         }));
         if (!$novas || count($trocas) + count($novas) > 100) {
             return [422, ['erro' => !$novas ? 'Não há novas sugestões nesta prévia.'

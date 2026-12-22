@@ -243,6 +243,16 @@ PHP
         ['origem' => 42, 'cm' => 2], ['origem' => 44, 'cm' => 2]
     ];
     $filtro = $aceite + ['cm_sugestoes' => '2'];
+    $selecao = $comExclusao;
+    $marcar = ['lote' => $codigo, 'aceitar_todas' => 'selecionadas', 'cm_sugestoes' => '2'];
+    foreach (['[]', '[999]', '[42,42]'] as $ids) {
+        conferirVendasManual(422, ivbVendasPedir($selecao, 7, $novo, $inicio, $fim, $config, $marcar + ['vendas_sugestoes' => $ids])[0]);
+    }
+    $marcar['vendas_sugestoes'] = '[42]';
+    conferirVendasManual(422, ivbVendasPedir($selecao, 7, $novo, $inicio, $fim, $config, $marcar + ['excluidas' => '[42]'])[0]);
+    conferirVendasManual(202, ivbVendasPedir($selecao, 7, $novo, $inicio, $fim, $config, $marcar)[0]);
+    conferirVendasManual([$trocaManual, ['origem' => 42, 'produto' => '000008', 'codigo' => '000009']], $selecao['pedidos'][$novo]['trocas']);
+    conferirVendasManual(null, $selecao['ativo']);
     conferirVendasManual(422, ivbVendasPedir($comExclusao, 7, $novo, $inicio, $fim, $config, $filtro + ['excluidas' => '[99999]'])[0]);
     conferirVendasManual(202, ivbVendasPedir($comExclusao, 7, $novo, $inicio, $fim, $config, $filtro + ['excluidas' => '[42]'])[0]);
     conferirVendasManual([42], $comExclusao['pedidos'][$novo]['excluidas']);
