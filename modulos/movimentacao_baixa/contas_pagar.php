@@ -100,6 +100,29 @@ function cpbVencimentoParcela($primeiroVencimento, $indice, $modo, $diaFixo)
     return $data->format('Y-m-d');
 }
 
+function cpbConferirParcelas($linhas, $quantidade, $valor)
+{
+    if (!is_array($linhas) || count($linhas) !== $quantidade || $quantidade < 1 || $quantidade > 120) {
+        throw new RuntimeException('Confira a quantidade de parcelas.');
+    }
+    $soma = 0;
+    for ($i = 1; $i <= $quantidade; $i++) {
+        $data = $linhas[$i]['data'] ?? '';
+        $texto = $linhas[$i]['valor'] ?? '';
+        if (!is_string($data) || !preg_match('/^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})$/D', $data, $m)
+            || !checkdate($m[2], $m[3], $m[1])) {
+            throw new RuntimeException("Confira o vencimento da parcela $i.");
+        }
+        if (!is_string($texto) || !preg_match('/^[0-9]{1,12}([,.][0-9]{1,2})?$/D', $texto) || cpbFloat($texto) <= 0) {
+            throw new RuntimeException("Confira o valor da parcela $i.");
+        }
+        $soma += (int)round(cpbFloat($texto) * 100);
+    }
+    if ($soma !== (int)round($valor * 100) || $valor != round($valor, 2)) {
+        throw new RuntimeException('A soma das parcelas deve ser igual ao valor da compra.');
+    }
+}
+
 function cpbBuscarFornecedor(PDO $pdo, $empresaId, $fcontador)
 {
     $stmt = $pdo->prepare("
@@ -263,6 +286,10 @@ function cpbSalvar(PDO $pdo, $empresaId, $usuarioId, array $dados, $cpcontadorEd
     $diferenca = round($valor - array_sum($totalParcelas), 2);
     $totalParcelas[$qtdParcelas] = round($totalParcelas[$qtdParcelas] + $diferenca, 2);
 
+    $previa = $dados['previa_cp'] ?? null;
+    if ($previa !== null) {
+        cpbConferirParcelas($previa, $qtdParcelas, $valor);
+    }
     $cpcontadores = [];
     $modoVencimento = $dados['vencimento_modo'] ?? '30dias';
     $diaFixo = (int)($dados['dia_fixo'] ?? 0);
@@ -287,6 +314,10 @@ function cpbSalvar(PDO $pdo, $empresaId, $usuarioId, array $dados, $cpcontadorEd
         $parcelaAtual = $qtdParcelas === 1 ? '1/1' : $i . '/' . $qtdParcelas;
         $vencimentoParcela = cpbVencimentoParcela($dados['dtvenc'], $i, $modoVencimento, $diaFixo);
         $valorAtual = $totalParcelas[$i];
+        if ($previa !== null) {
+            $valorAtual = cpbFloat($previa[$i]['valor']);
+            $vencimentoParcela = $previa[$i]['data'];
+        }
 
         $stmt->execute([
             $empresaId,
@@ -1007,7 +1038,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->beginTransaction();
                 try{$resultado=cpbSalvar($pdo,$empresaId,$usuarioId,$dadosPareados,null,true);$crCriados=mbaCriarCrDosCp($pdo,$empresaId,$usuarioId,$resultado,$cliente);$pdo->commit();}
                 catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
-            }else{$resultado=cpbSalvar($pdo, $empresaId, $usuarioId, $_POST, $cpcontadorEdicao);}
+            }elseif ($cpcontadorEdicao) {
+                $resultado=cpbSalvar($pdo, $empresaId, $usuarioId, $_POST, $cpcontadorEdicao);
+            } else {
+                $pdo->beginTransaction();
+                try {
+                    $resultado = cpbSalvar($pdo, $empresaId, $usuarioId, $_POST);
+                    $pdo->commit();
+                } catch (Throwable $e) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
+                    throw $e;
+                }
+            }
             $mensagem = $cpcontadorEdicao
                 ? 'Titulo CP #' . (int)$resultado . ' atualizado com sucesso.'
                 : count($resultado) . ' CP(s) gravado(s): #' . implode(', #', array_map('intval', $resultado)) . '.' . ($gerarCr?' CR(s) vinculados: #'.implode(', #',$crCriados).'.':'');
@@ -1661,6 +1703,18 @@ require '../../layout/header.php';
                 <?php endif; ?>
             </div>
 
+            <?php if (!$tituloEdicao): ?>
+            <section id="previa-cp" hidden style="margin-top:16px;max-width:620px">
+                <h3>Prévia das parcelas</h3>
+                <div class="cpb-table-wrap" style="max-height:320px">
+                    <table class="cpb-table" style="min-width:300px">
+                        <thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor (R$)</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <strong aria-live="polite"></strong>
+            </section>
+            <?php endif; ?>
             <div class="cpb-actions">
                 <button type="submit" class="cpb-btn"><?= $tituloEdicao ? 'Salvar edicao' : 'Salvar titulo' ?></button>
                 <?php if ($tituloEdicao): ?>
@@ -2028,6 +2082,104 @@ require '../../layout/header.php';
     qtd.addEventListener('input', atualizarParcelas);
     modo.addEventListener('change', atualizarParcelas);
     atualizarParcelas();
+
+    const painel = document.getElementById('previa-cp');
+    const corpo = painel.querySelector('tbody');
+    const resumo = painel.querySelector('strong');
+    const compra = document.getElementById('valor');
+    const inicio = document.getElementById('dtvenc');
+    const salvar = compra.form.querySelector('button[type="submit"]');
+    const moeda = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
+    const texto = n => (n / 100).toFixed(2).replace('.', ',');
+    let linhas = [];
+    let total = 0;
+
+    function conferir() {
+        const soma = linhas.reduce((s, l) => s + Math.round(Number(l.valor.value.replace(',', '.')) * 100), 0);
+        const ok = soma === total && linhas.every(l => l.data.value && Number(l.valor.value.replace(',', '.')) > 0);
+        salvar.disabled = !ok;
+        resumo.style.color = ok ? '#12336b' : '#a12424';
+        resumo.textContent = ok ? 'Total das parcelas: ' + moeda.format(soma / 100)
+            : 'Confira os vencimentos e valores. Todas as parcelas devem ser positivas e somar ' + moeda.format(total / 100) + '.';
+    }
+
+    function distribuir(de) {
+        const saldo = total - linhas.slice(0, de).reduce((s, l) => s + Math.round(Number(l.valor.value.replace(',', '.')) * 100), 0);
+        const n = linhas.length - de;
+        const base = Math.round(saldo / n);
+        const resto = saldo - base * (n - 1);
+        for (let i = de; i < linhas.length; i++) {
+            const pos = i - de;
+            // Evita parcela final zerada em compras de poucos centavos.
+            const v = resto > 0 ? (pos === n - 1 ? resto : base)
+                : Math.floor(saldo / n) + (pos >= n - saldo % n ? 1 : 0);
+            linhas[i].valor.value = v > 0 ? texto(v) : '';
+        }
+        conferir();
+    }
+
+    function datas() {
+        linhas.forEach((l, i) => {
+            const d = new Date(inicio.value + 'T00:00:00Z');
+            if (i && modo.value === 'fixo') {
+                d.setUTCMonth(d.getUTCMonth() + i + 1, 0);
+                d.setUTCDate(Math.min(Number(dia.value), d.getUTCDate()));
+            } else if (i) {
+                d.setUTCDate(d.getUTCDate() + i * parseInt(modo.value, 10));
+            }
+            l.data.value = isNaN(d.getTime()) || (i && modo.value === 'fixo' && (!dia.value || !dia.validity.valid))
+                ? '' : d.toISOString().slice(0, 10);
+        });
+        conferir();
+    }
+
+    function montar() {
+        let v = compra.value.replace(/R\$| /g, '');
+        if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
+        total = /^\d{1,12}(\.\d{1,2})?$/.test(v) ? Math.round(Number(v) * 100) : 0;
+        const n = Number(qtd.value);
+        painel.hidden = !total || !Number.isInteger(n) || n < 1 || n > 120;
+        salvar.disabled = painel.hidden;
+        if (painel.hidden) return;
+        if (linhas.length !== n) {
+            corpo.textContent = '';
+            linhas = Array.from({length:n}, (_, i) => {
+                const tr = corpo.insertRow();
+                tr.insertCell().textContent = (i + 1) + '/' + n;
+                function campo(nome, tipo, label) {
+                    const td = tr.insertCell();
+                    td.className = 'cpb-field';
+                    const el = document.createElement('input');
+                    el.type = tipo;
+                    el.name = 'previa_cp[' + (i + 1) + '][' + nome + ']';
+                    el.required = true;
+                    el.setAttribute('aria-label', label + ' da parcela ' + (i + 1));
+                    td.appendChild(el);
+                    return el;
+                }
+                const data = campo('data', 'date', 'Vencimento');
+                const valor = campo('valor', 'text', 'Valor');
+                valor.inputMode = 'decimal';
+                valor.pattern = '[0-9]{1,12}([,.][0-9]{1,2})?';
+                valor.readOnly = i === n - 1;
+                valor.style.textAlign = 'right';
+                data.addEventListener('input', () => {
+                    if (!i) inicio.value = data.value;
+                    conferir();
+                });
+                valor.addEventListener('input', () => distribuir(i + 1));
+                valor.addEventListener('blur', () => {
+                    if (valor.validity.valid) valor.value = texto(Math.round(Number(valor.value.replace(',', '.')) * 100));
+                });
+                return {data, valor};
+            });
+            datas();
+        }
+        distribuir(0);
+    }
+    [inicio, dia, modo].forEach(el => el.addEventListener('input', datas));
+    [compra, qtd].forEach(el => el.addEventListener('input', montar));
+    montar();
 })();
 
 (function () {
