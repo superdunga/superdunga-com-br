@@ -254,12 +254,12 @@ $where = [
 $params = [$empresaId];
 
 if ($dataIni !== '') {
-    $where[] = 'DATE(r.data_venda) >= ?';
+    $where[] = 'r.data_venda >= CAST(? AS DATE)';
     $params[] = $dataIni;
 }
 
 if ($dataFim !== '') {
-    $where[] = 'DATE(r.data_venda) <= ?';
+    $where[] = 'r.data_venda < DATE_ADD(CAST(? AS DATE), INTERVAL 1 DAY)';
     $params[] = $dataFim;
 }
 
@@ -290,7 +290,7 @@ if ($valorMaxDecimal !== null) {
 
 $whereSql = implode("\n      AND ", $where);
 
-$stmt = $pdo_master->prepare("
+$selectVinculos = "
     SELECT
         r.id AS recebimento_id,
         r.data_venda,
@@ -308,17 +308,30 @@ $stmt = $pdo_master->prepare("
         c.recebimento_id AS recebimento_id_cr001,
         c.excluido_firebird
     FROM armazem_conciliacao_recebimentos r
+";
+
+// Cada caminho usa seu indice. So exibe um vinculo orfao se nenhum caminho encontrou parcela.
+$stmt = $pdo_master->prepare("
+    {$selectVinculos}
     LEFT JOIN armazem_cr001 c
         ON c.EMPRESA = r.empresa_id
-       AND (
-            c.CRCONTADOR = r.CRCONTADOR
-            OR c.recebimento_id = r.id
-       )
+       AND c.CRCONTADOR = r.CRCONTADOR
     WHERE {$whereSql}
-    ORDER BY r.data_venda DESC, r.id DESC, c.CRCONTADOR DESC
+      AND (c.CRCONTADOR IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM armazem_cr001 inverso
+          WHERE inverso.EMPRESA = r.empresa_id AND inverso.recebimento_id = r.id
+      ))
+    UNION ALL
+    {$selectVinculos}
+    INNER JOIN armazem_cr001 c
+        ON c.EMPRESA = r.empresa_id
+       AND c.recebimento_id = r.id
+    WHERE {$whereSql}
+      AND NOT (c.CRCONTADOR <=> r.CRCONTADOR)
+    ORDER BY data_venda DESC, recebimento_id DESC, CRCONTADOR DESC
     LIMIT 300
 ");
-$stmt->execute($params);
+$stmt->execute(array_merge($params, $params));
 $vinculos = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 foreach ($vinculos as &$vinculo) {
