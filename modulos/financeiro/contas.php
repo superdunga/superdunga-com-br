@@ -1038,8 +1038,6 @@ require '../../layout/header.php';
         align-items: center;
     }
     .contas-selector {
-        max-height: 190px;
-        overflow-y: auto;
         border: 1px solid #d7dee8;
         border-radius: .5rem;
         padding: .35rem .45rem;
@@ -1047,8 +1045,8 @@ require '../../layout/header.php';
     }
     .contas-selector-grid {
         display: grid;
-        grid-template-columns: 1fr;
-        gap: .12rem;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+        gap: .12rem .75rem;
     }
     .conta-check {
         display: flex;
