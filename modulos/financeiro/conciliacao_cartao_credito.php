@@ -1,11 +1,19 @@
 <?php
 require_once __DIR__.'/_estorno_agrupado.php';
+require_once __DIR__.'/_cartao_baixa_cr.php';
 require '../../config/auth.php';require '../../config/conexao.php';require_once '../../config/modulos.php';require_once __DIR__.'/_conciliacao_cartao_lib.php';require_once __DIR__.'/_conciliacao_cartao_fechamento.php';require_once __DIR__.'/_conciliacao_cartao_creditos.php';
 $empresa=(int)($_SESSION['empresa_id']??0);$usuario=(int)($_SESSION['usuario_id']??0);if(strtoupper((string)($_SESSION['nivel']??''))!=='MASTER'){renderizarAcessoNegadoModulo();exit;}cccGarantirTabelas($pdo_master);cccGarantirFechamentos($pdo_master);cccGarantirCreditos($pdo_master);$erro='';$msg='';$faturaId=(int)($_REQUEST['fatura_id']??0);
+cccEstruturaCr($pdo_master);
 if(empty($_SESSION['cc_fechamento_token']))$_SESSION['cc_fechamento_token']=bin2hex(random_bytes(32));
 function cccUrl(int $id=0,string $ok=''):string{return 'conciliacao_cartao_credito.php'.($id||$ok?'?'.http_build_query(array_filter(['fatura_id'=>$id,'ok'=>$ok])):'');}
 try{if($_SERVER['REQUEST_METHOD']==='POST'){$a=$_POST['acao']??'';
 if(in_array($a,['baixar_cps_fatura','ajustar_credito','marcar_estorno','marcar_credito_esperado','cancelar_credito_esperado','aplicar_credito_posterior','aplicar_credito_avulso','desfazer_credito','desfazer_match'],true) && !hash_equals($_SESSION['cc_fechamento_token'],(string)($_POST['token']??'')))throw new RuntimeException('Sessao expirada. Atualize a pagina antes de continuar.');
+if (in_array($a,['baixar_cr','desfazer_cr'],true)) {
+    if (!hash_equals($_SESSION['cc_fechamento_token'],(string)($_POST['token']??''))) throw new RuntimeException('Sessão expirada.');
+    cccCrExecutar($pdo_master,$empresa,$faturaId,$usuario,$_POST,$a==='desfazer_cr');
+    header('Location: '.cccUrl($faturaId,$a).'#baixa-cr');
+    exit;
+}
 if($a==='marcar_credito_esperado'){cccMarcarCreditoEsperado($pdo_master,$empresa,$faturaId,(int)($_POST['debito_id']??0),$usuario,(string)($_POST['aplicacao']??'FUTURA'),(int)($_POST['tipoes_credito']??0));header('Location: '.cccUrl($faturaId,'credito_esperado'));exit;}
 if($a==='cancelar_credito_esperado'){cccCancelarCreditoEsperado($pdo_master,$empresa,$faturaId,(int)($_POST['esperado_id']??0));header('Location: '.cccUrl($faturaId,'credito_cancelado'));exit;}
 if($a==='aplicar_credito_posterior'){cccAplicarCreditoPosterior($pdo_master,$empresa,$faturaId,(int)($_POST['esperado_id']??0),(int)($_POST['credito_id']??0),(int)($_POST['tipoes_credito']??0),(int)($_POST['tipoes_reversao']??0),$usuario);header('Location: '.cccUrl($faturaId,'credito_aplicado'));exit;}

@@ -387,6 +387,20 @@ function crbBuscarContaBaixa(PDO $pdo, $empresaId, $cbcontador)
     return $stmt->fetch(PDO::FETCH_ASSOC);
 }
 
+function crbProtegerBaixaCartao(PDO $pdo, $empresaId, array $titulos)
+{
+    $lock = $pdo->prepare("SELECT STATUS FROM armazem_cr001 WHERE EMPRESA=? AND CRCONTADOR=? FOR UPDATE");
+    $baixa = $pdo->prepare("SELECT MOVCONTADOR FROM armazem_bnc001 WHERE EMPRESA=? AND NUMDOCORIGEM=?
+        AND TIPODOCORIGEM='CR_CARTAO' AND deletado='N' LIMIT 1 FOR UPDATE");
+    foreach ($titulos as $titulo) {
+        $params = [$empresaId, $titulo['CRCONTADOR']];
+        $lock->execute($params);
+        if ($lock->fetchColumn() === 'QT') throw new RuntimeException('CR já quitado. Atualize a página.');
+        $baixa->execute($params);
+        if ($baixa->fetchColumn()) throw new RuntimeException('O CR #'.$titulo['CRCONTADOR'].' tem baixa na fatura. Complete ou desfaça a baixa na conciliação de cartão.');
+    }
+}
+
 function crbBaixarTitulos(PDO $pdo, $empresaId, $usuarioId, array $dados)
 {
     $crcontadores = array_values(array_unique(array_filter(array_map('intval', (array)($dados['crcontadores'] ?? [])))));
@@ -414,6 +428,7 @@ function crbBaixarTitulos(PDO $pdo, $empresaId, $usuarioId, array $dados)
     $pdo->beginTransaction();
 
     try {
+        crbProtegerBaixaCartao($pdo, $empresaId, $titulos);
         $baixados = [];
 
         foreach ($titulos as $titulo) {
@@ -639,6 +654,7 @@ function crbAgruparTitulos(PDO $pdo, $empresaId, $usuarioId, array $dados)
 
     $pdo->beginTransaction();
     try {
+        crbProtegerBaixaCartao($pdo, $empresaId, $titulos);
         $novoCrcontador = crbProximoCrcontador($pdo, $empresaId);
         $chave = 'MOVBAIXA-CR-AGRUP-' . $empresaId . '-' . $novoCrcontador;
         $obsNovo = trim(($observacao !== '' ? $observacao . ' | ' : '') . 'Agrupa CR ' . implode(', CR ', $origens));

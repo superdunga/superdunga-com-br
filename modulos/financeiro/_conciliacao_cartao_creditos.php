@@ -52,6 +52,9 @@ function cccDesfazerClassificacaoCredito(PDO $pdo,int $empresa,int $faturaId,int
     $pdo->beginTransaction();
     try {
         $s=$pdo->prepare("SELECT f.status FROM financeiro_cc_itens i JOIN financeiro_cc_faturas f ON f.id=i.fatura_id AND f.empresa_id=i.empresa_id WHERE i.id=? AND i.fatura_id=? AND i.empresa_id=? AND i.natureza='C' FOR UPDATE");
+        if (cccCrRows($pdo,"SELECT id FROM financeiro_cc_baixas_cr WHERE empresa_id=? AND credito_id=? AND desfeito_em IS NULL FOR UPDATE",[$empresa,$creditoId])) {
+            throw new RuntimeException('Desfaça a baixa do CR pelo grupo de créditos da fatura.');
+        }
         $s->execute([$creditoId,$faturaId,$empresa]);if($s->fetchColumn()!=='IMPORTADA')throw new RuntimeException('Somente creditos de faturas abertas podem ser reclassificados.');
         $s=$pdo->prepare("SELECT a.id,a.esperado_id,a.mov_credito_39,a.mov_reversao,e.aplicacao FROM financeiro_cc_creditos_aplicados a JOIN financeiro_cc_creditos_esperados e ON e.id=a.esperado_id WHERE a.credito_id=? AND a.empresa_id=? FOR UPDATE");$s->execute([$creditoId,$empresa]);$aplicado=$s->fetch(PDO::FETCH_ASSOC);
         $s=$pdo->prepare("SELECT credito_id,mov_credito_39 FROM financeiro_cc_creditos_avulsos WHERE credito_id=? AND empresa_id=? FOR UPDATE");$s->execute([$creditoId,$empresa]);$avulso=$s->fetch(PDO::FETCH_ASSOC);
@@ -112,6 +115,9 @@ function cccMarcarCreditoEsperado(PDO $pdo, int $empresa, int $faturaId, int $de
         $s->execute([$faturaId,$empresa,$debitoId]);$i=$s->fetch(PDO::FETCH_ASSOC);
         if(!$i || !in_array($i['status'],['IMPORTADA','ENCERRADA'],true) || $i['natureza']!=='D' || $i['item_status']==='ESTORNADO' || !$i['cpcontador'])throw new RuntimeException('Selecione uma compra conciliada com CP nesta fatura.');
         $s=$pdo->prepare("SELECT 1 FROM financeiro_cc_estornos WHERE debito_id=?");$s->execute([$debitoId]);if($s->fetchColumn())throw new RuntimeException('Esta compra ja foi estornada na propria fatura.');
+        if (cccCrRows($pdo,"SELECT id FROM financeiro_cc_baixas_cr WHERE empresa_id=? AND cpcontador=? AND desfeito_em IS NULL LIMIT 1 FOR UPDATE",[$empresa,$i['cpcontador']])) {
+            throw new RuntimeException('O reembolso desta compra já possui baixa de CR na fatura.');
+        }
         if($aplicacao==='ATUAL')cccValidarTipoCredito($pdo,$empresa,$tipoesCredito);
         $s=$pdo->prepare("INSERT INTO financeiro_cc_creditos_esperados (empresa_id,cartao_id,debito_id,valor,aplicacao,tipoes_credito,usuario_id) VALUES (?,?,?,?,?,?,?)");
         $s->execute([$empresa,(int)$i['cartao_id'],$debitoId,$i['valor'],$aplicacao,$aplicacao==='ATUAL'?$tipoesCredito:null,$usuario?:null]);
