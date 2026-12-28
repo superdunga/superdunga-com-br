@@ -186,6 +186,22 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
             } else {
                 if (!is_string($req['prova']??null) || !hash_equals($hash,$req['prova'])) { throw new DomainException('Comprovante invalido.'); }
                 $etapa=$req['etapa']==='aplicar'?'marcar':'concluido';
+                if ($etapa==='marcar' && array_key_exists('conferencia',$req)) {
+                    $ops=json_decode($plano,true);
+                    $campos=0;
+                    foreach ($ops as $op) {
+                        $campos+=count($op['chave']??[])+count($op['campos']??[]);
+                    }
+                    $c=$req['conferencia'];
+                    if (!$campos || ($c['registros']??null)!==count($ops) || ($c['campos']??null)!==$campos) {
+                        $etapa='conferencia';
+                        $det='Conferencia do auxiliar divergente. Marcacao bloqueada.';
+                    } else {
+                        $ctx['verificados']=($ctx['verificados']??0)+count($ops);
+                        $ctx['campos_verificados']=($ctx['campos_verificados']??0)+$campos;
+                        $r['contexto']=json_encode($ctx);
+                    }
+                }
                 if ($etapa === 'concluido' && isset($req['resumo_marcacao'])) {
                     $s = $req['resumo_marcacao'];
                     $p = $s['pendentes'] ?? null;
@@ -195,7 +211,7 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
                     }
                     $det = "Auxiliar confirmado. Alterados e mantidos em N para a proxima carga: $p. Ja marcados: $j.";
                 }
-                if ($serie) {
+                if ($serie && $etapa!=='conferencia') {
                     if ($etapa==='concluido') {
                         $serie['confirmados']+=count(json_decode($plano,true));
                         $serie['pendentes']+=$p??0;
@@ -206,6 +222,16 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
                         }
                     }
                     $det="Bloco {$serie['atual']} de {$serie['blocos']}. Processados {$serie['confirmados']} de $n. Mantidos em N: {$serie['pendentes']}. Ja marcados: {$serie['ja']}.";
+                }
+                if ($etapa==='concluido' || $etapa==='marcar') {
+                    $v=$ctx['verificados']??0;
+                    $f=$ctx['campos_verificados']??0;
+                    $det=$v ? "Auxiliar: $v/$n registros conferidos, $f campos." : "Sem comprovante de conferencia dos campos.";
+                    if ($etapa==='concluido') {
+                        $pend=$serie['pendentes']??$p??0;
+                        $jaS=$serie['ja']??$j??0;
+                        $det.=" Principal: ".($n-$pend)." em S (ja marcados: $jaS). Mantidos em N: $pend.";
+                    }
                 }
             }
             if ($serie) {

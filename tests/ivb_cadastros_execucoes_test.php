@@ -33,6 +33,7 @@ checkCad($db->query("SELECT etapa FROM ivb_cadastros_execucoes")->fetchColumn()=
 $estadoConcluido = ivbCadExecEstadoHistorico(ivbCadExecHistorico($db,1,true)[0]);
 checkCad(!$estadoConcluido['em_andamento'] && $estadoConcluido['versao'] !== $estadoPreparar['versao']);
 checkCad((int)$db->query('SELECT COUNT(*) FROM ivb_cadastros_eventos')->fetchColumn()===6);
+checkCad(strpos(ivbCadExecHistorico($db,1,true)[0]['detalhe'],'Sem comprovante')!==false);
 $db->exec('CREATE TABLE fechamento_ivb_config (empresa_id INT,parametros TEXT)');
 putenv('IVB_E1_CADASTROS_EXECUCAO=S');
 putenv('IVB_E1_CADASTROS_AUTO=S'); // A configuracao antiga nao pode iniciar um lote.
@@ -63,6 +64,29 @@ $filaOciosa(3,8);
 checkCad($db->query("SELECT etapa FROM ivb_cadastros_execucoes WHERE id='legado'")->fetchColumn()==='aplicar');
 echo "OK: fila exclusivamente manual, sem previa, entrega unica, recibos repetidos e historico preservado.\n";
 
+foreach ([3,2] as $campos) {
+    $idTeste="teste$campos";
+    $db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,modo,etapa,contexto,quantidade)
+        VALUES('$idTeste',9,1,'manual','preparar','{}',0)");
+    $teste=static function($lado,$msg)use($db){return ivbCadExecPasso($db,9,$lado,$msg);};
+    $teste('principal',$claim);
+    $dados='[{"tabela":"EST004","acao":"upsert","chave":{"EMPRESA":1,"CODPRODUTO":"004434"},"campos":{"NCM":"02071423"}}]';
+    $base=['acao'=>'confirmar','id'=>$idTeste,'ok'=>true];
+    $teste('principal',$base+['etapa'=>'preparar','plano'=>$dados]);
+    $teste('auxiliar',$claim);
+    $base['prova']=hash('sha256',$dados);
+    $msgTeste=$base+['etapa'=>'aplicar','conferencia'=>['registros'=>1,'campos'=>$campos]];
+    checkCad($teste('auxiliar',$msgTeste)['ok'] && $teste('auxiliar',$msgTeste)['ok']);
+    $marcar=$teste('principal',$claim)['pedido'];
+    if ($campos===3) {
+        checkCad($marcar['etapa']==='marcar');
+        $teste('principal',$base+['etapa'=>'marcar']);
+        checkCad(strpos(ivbCadExecHistorico($db,9,true)[0]['detalhe'],'1/1 registros conferidos, 3 campos')!==false);
+    } else {
+        checkCad($marcar===null && ivbCadExecHistorico($db,9)[1]['etapa']==='conferencia');
+    }
+}
+
 // Optional fixture from the actual Python serializer; never use a real plan here.
 if (($argv[1]??null)==='--blocos') {
     $db->exec("INSERT INTO ivb_cadastros_execucoes(id,empresa,ativo,modo,etapa,contexto,quantidade)
@@ -82,7 +106,11 @@ if (($argv[1]??null)==='--blocos') {
         checkCad($passo('auxiliar',$claim)['pedido']===null);
         foreach(json_decode($p['plano'],true) as $op) $codigos[]=(int)$op['chave']['CODPRODUTO'];
         $msg=['acao'=>'confirmar','id'=>'grande','etapa'=>'aplicar','ok'=>true,'prova'=>hash('sha256',$p['plano'])];
-        checkCad($passo('auxiliar',$msg)['ok']);
+        $itens=json_decode($p['plano'],true);
+        $conf=['registros'=>count($itens),'campos'=>array_sum(array_map(static function($item){
+            return count($item['chave'])+count($item['campos']??[]);
+        },$itens))];
+        checkCad($passo('auxiliar',$msg+['conferencia'=>$conf])['ok']);
         checkCad($passo('principal',$claim)['pedido']['plano']===$p['plano']);
         $msg['etapa']='marcar';
         if ($i===2) $msg['resumo_marcacao']=['pendentes'=>1,'ja_marcados'=>0];
@@ -91,6 +119,7 @@ if (($argv[1]??null)==='--blocos') {
     $fim=ivbCadExecHistorico($db,2,true)[0];
     checkCad($codigos===range(0,1351) && (int)$fim['quantidade']===1352 && $fim['etapa']==='concluido');
     checkCad(strpos($fim['detalhe'],'Mantidos em N: 1')!==false);
+    checkCad(strpos($fim['detalhe'],'1352/1352 registros conferidos')!==false);
     checkCad((int)$db->query("SELECT COUNT(*) FROM ivb_cadastros_partes WHERE empresa=2")->fetchColumn()===0);
     echo "1352 OK\n";
 }

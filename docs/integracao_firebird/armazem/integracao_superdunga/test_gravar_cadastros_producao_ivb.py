@@ -11,6 +11,54 @@ import test_carga_ivb_esquema_armazem as fixture
 
 
 class GravacaoRestritaTest(unittest.TestCase):
+    def test_ncm_exige_valor_na_view_antes_e_depois_do_commit(self):
+        chaves = ('EMPRESA', 'CODPRODUTO')
+        contrato = {'EST004': (chaves, (*chaves, 'NCM'))}
+        plano = [dict(tabela='EST004', chave=dict(EMPRESA=1, CODPRODUTO='004434'),
+                      campos={'NCM': '02071423'}, acao='upsert', regstamp_origem='2026-12-28 14:00:00')]
+        ok, antigo = [(1,'004434','02071423 ')], [(1,'004434','02071400')]
+        for antes, depois, erro in [(antigo, ok, 'antes'), (ok, antigo, 'apos'), (ok, ok, None)]:
+            con = MagicMock()
+            cur = con.cursor.return_value
+            cur.execute.return_value.fetchone.return_value = ('SD_TESTE', role_cadastro('auxiliar', 1))
+            cur.fetchall.side_effect = [[(1,)], [(1,)], antes, depois]
+            agente = executor_cadastros(lambda: con, 'auxiliar', usuario='SD_TESTE', caminho='copia',
+                                        identidade_esperada='id', contrato=contrato)
+            with patch('gravar_cadastros_producao_ivb.identidade', return_value='id'):
+                pedido = dict(empresa=1, lado='auxiliar', fase='cadastros', conferencia={})
+                if erro:
+                    with self.assertRaisesRegex(RuntimeError, 'NCM divergente ' + erro):
+                        agente(pedido, serializar(plano))
+                    self.assertEqual(pedido['conferencia'], {})
+                else:
+                    self.assertEqual(agente(pedido, serializar(plano)), hashlib.sha256(serializar(plano).encode()).hexdigest())
+                    self.assertEqual(pedido['conferencia'], dict(registros=1, campos=3))
+            self.assertEqual(con.commit.call_count, int(erro != 'antes'))
+
+    def test_campos_de_outros_cadastros(self):
+        from gravar_cadastros_producao_ivb import _conferir, DivergenciaCadastro
+        from agente_cadastros_periodico import diagnostico_cadastro
+        op = dict(tabela='CR002', chave={'EMPRESA':1,'CLCONTADOR':42},
+                  campos={'OBS':{'base64':'YWJj'},'VALOR':{'decimal':'1.20'},'NOME':None})
+        cur = MagicMock()
+        def conferir():
+            _conferir(cur,'V','EMPRESA=? AND CLCONTADOR=?',(1,42),
+                      (*op['chave'],*op['campos']),op,'apos commit')
+        cur.fetchall.return_value = [(1,42,b'abc',1.2,None)]
+        conferir()
+        for i,valor in enumerate([2,43,b'xyz',1.21,'']):
+            row = [1,42,b'abc',1.2,None]
+            row[i] = valor
+            cur.fetchall.return_value = [row]
+            try:
+                conferir()
+            except DivergenciaCadastro as exc:
+                msg = diagnostico_cadastro('aplicar',exc)
+                self.assertIn('CR002 ' + list({**op['chave'],**op['campos']})[i], msg)
+                self.assertNotIn('xyz',msg)
+            else:
+                self.fail('Divergencia ignorada')
+
     def test_marcacao_preserva_versao_nova_sem_abandonar_proximo_item(self):
         from datetime import datetime
         from gravar_cadastros_producao_ivb import aplicar

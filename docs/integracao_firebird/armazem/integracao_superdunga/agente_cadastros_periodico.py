@@ -14,6 +14,7 @@ from urllib.error import HTTPError, URLError
 
 from agente_producao_ivb import transporte
 from controle_producao_ivb import serializar
+from gravar_cadastros_producao_ivb import DivergenciaCadastro
 from gravar_cadastros_producao_ivb import contratos_config, executor_cadastros, identidade, nome, role_cadastro, view
 from plano_cadastros_manual_ivb import preparar, dados_para_agente, assinatura
 
@@ -46,6 +47,8 @@ def diagnostico_cadastro(etapa, exc):
     # Never pass raw SQL, credentials or field contents to the dashboard.
     import re
     motivo = type(exc).__name__
+    if isinstance(exc, DivergenciaCadastro):
+        motivo = 'Divergencia ' + exc.fase
     if isinstance(exc, ValueError):
         texto = str(exc)
         if texto in ('Cadastro individual excede 6 MiB.', 'Assinatura divergente.',
@@ -327,8 +330,12 @@ def main():
                             identidade_esperada=banco_id,contrato=contratos_config(mapa,cfg),empresa=empresa,
                             origem=int(cfg['EmpOrigem']),destino=int(cfg['EmpDestino']))
                         resumo = dict(pendentes=0, ja_marcados=0) if etapa == 'marcar' else None
+                        conferencia = {}
                         r['prova'] = executar({'empresa':empresa,'lado':lado,'fase':'cadastros','resumo_marcacao':resumo,
+                            'conferencia':conferencia,
                             'prova_auxiliar':p['assinatura'] if lado=='principal' else None},b)
+                        if conferencia:
+                            r['conferencia'] = conferencia
                         if resumo and any(resumo.values()):
                             r['resumo_marcacao'] = resumo
                     r['ok'] = True

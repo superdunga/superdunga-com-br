@@ -149,6 +149,33 @@ def valor_parametro(valor):
     raise ValueError('Tipo de campo nao homologado para este plano.')
 
 
+class DivergenciaCadastro(RuntimeError):
+    def __init__(self, tabela, campo, fase):
+        self.fase = fase
+        super().__init__(f'{tabela}: {campo} divergente {fase} do cadastro.')
+
+
+def _normalizar(valor):
+    if isinstance(valor, str):
+        return valor.rstrip(' ')
+    if isinstance(valor, float):
+        return Decimal(str(valor))
+    return valor
+
+
+def _conferir(cursor, acesso, filtros, valores, colunas, op, fase):
+    tabela, chave = op['tabela'], op['chave']
+    cursor.execute(f'SELECT {", ".join(colunas)} FROM {acesso} WHERE {filtros}', valores)
+    linhas = cursor.fetchall()
+    if len(linhas) != 1 or len(linhas[0]) != len(colunas):
+        campo = 'CHAVE'
+        raise DivergenciaCadastro(tabela, campo, fase)
+    for campo, lido in zip(colunas, linhas[0], strict=True):
+        esperado = chave[campo] if campo in chave else valor_parametro(op['campos'][campo])
+        if _normalizar(lido) != _normalizar(esperado):
+            raise DivergenciaCadastro(tabela, campo, fase)
+
+
 def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, origem=1, destino=1, resumo=None):
     comprovante = hashlib.sha256(serializar(plano).encode()).hexdigest()
     if lado == 'principal' and comprovante != prova_auxiliar:
@@ -189,11 +216,26 @@ def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, or
                 raise RuntimeError('Marcacao da origem nao confirmada.')
         else:
             registro = {**campos, **dict(zip(chaves, valores, strict=True))}
-            cursor.execute(f'UPDATE OR INSERT INTO {acesso} ({", ".join(colunas)}) VALUES '
-                           f'({", ".join("?" for _ in colunas)}) MATCHING ({", ".join(chaves)}) RETURNING EMPRESA',
-                           tuple(registro[c] for c in colunas))
+            produto = tabela == 'EST004' and 'NCM' in campos
+            existente = False
+            if produto:
+                cursor.execute(f'SELECT EMPRESA FROM {acesso} WHERE {filtros}', valores)
+                linhas = cursor.fetchall()
+                if linhas and linhas != [(destino,)]:
+                    raise RuntimeError('Chave de produto ambigua no auxiliar.')
+                existente = bool(linhas)
+            if existente:
+                atualizar = [c for c in colunas if c not in chaves]
+                atribuicoes = ', '.join(f'{c} = ?' for c in atualizar)
+                cursor.execute(f'UPDATE {acesso} SET {atribuicoes} WHERE {filtros} RETURNING EMPRESA',
+                               tuple(campos[c] for c in atualizar) + valores)
+            else:
+                cursor.execute(f'UPDATE OR INSERT INTO {acesso} ({", ".join(colunas)}) VALUES '
+                               f'({", ".join("?" for _ in colunas)}) MATCHING ({", ".join(chaves)}) RETURNING EMPRESA',
+                               tuple(registro[c] for c in colunas))
             if cursor.fetchall() != [(destino,)]:
                 raise RuntimeError('Gravacao do cadastro no auxiliar nao confirmada.')
+            _conferir(cursor, acesso, filtros, valores, colunas, operacao, 'antes do commit')
     return comprovante
 
 
@@ -219,16 +261,18 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
                                 empresa=empresa, origem=origem, destino=destino, resumo=pedido.get('resumo_marcacao'))
                 con.commit()
                 if lado == 'auxiliar':
-                    # A new transaction must see every committed key before the origin can be marked.
+                    # Verify persisted values in a fresh transaction before releasing the proof.
+                    total_campos = 0
                     for op in plano:
                         tabela = op['tabela']
-                        chaves = contrato[tabela][0]
+                        chaves, colunas = contrato[tabela]
                         filtros = ' AND '.join(f'{c} = ?' for c in chaves)
-                        cursor.execute(f'SELECT EMPRESA FROM {view(lado, tabela, empresa)} WHERE {filtros}',
-                                       tuple(op['chave'][c] for c in chaves))
-                        if cursor.fetchall() != [(destino,)]:
-                            raise RuntimeError('Chave ausente ou duplicada no auxiliar apos commit.')
+                        _conferir(cursor, view(lado, tabela, empresa), filtros,
+                                  tuple(op['chave'][c] for c in chaves), colunas, op, 'apos commit')
+                        total_campos += len(colunas)
                     con.rollback()
+                    if 'conferencia' in pedido:
+                        pedido['conferencia'].update(registros=len(plano), campos=total_campos)
                 return prova
             except BaseException:
                 con.rollback()
