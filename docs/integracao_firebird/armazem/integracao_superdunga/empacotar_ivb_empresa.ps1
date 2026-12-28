@@ -13,6 +13,7 @@ $tmp = Join-Path $env:TEMP ('sd-ivb-pacote-' + [guid]::NewGuid())
 $payload = Join-Path $tmp 'arquivos'
 $null = New-Item -ItemType Directory -Path $payload
 $arquivos = @(
+    'conferencia_instalacao_ivb',
     'agente_cadastros_periodico','agente_producao_ivb','coletar_carga_ivb','compilar_carga_ivb',
     'consultar_estoque_ivb_auxiliar','consultar_substitutos_ivb','controle_lote_vendas_ivb','controle_producao_ivb',
     'executar_vendas_producao_ivb','gerar_previa_cadastros_ivb','gravar_cadastros_producao_ivb',

@@ -94,6 +94,25 @@ try {
     $sha.Dispose()
 }
 
+if ($Componente -eq 'Principal') {
+    if ($manifesto.Name -notcontains 'conferencia_instalacao_ivb.py') { throw 'Conferencia ausente no pacote.' }
+    $conf = "$estado-Secrets"
+    if (!(Test-Path -LiteralPath $conf)) {
+        $null = New-Item -ItemType Directory -Path $conf
+    }
+    $pasta = Get-Item -LiteralPath $conf
+    if (($pasta.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-Acl -LiteralPath $conf).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @(
+            'S-1-5-32-544','S-1-5-18',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) {
+        throw 'Pasta de conferencia nao confiavel.'
+    }
+    & icacls.exe $conf /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+    if ($LASTEXITCODE) { throw 'Falha ao proteger a conferencia.' }
+    & "$pacote\runtime\python.exe" -E -s -B "$pacote\conferencia_instalacao_ivb.py" $Empresa $pre $FbClient
+    if ($LASTEXITCODE) { throw 'Falha na conferencia dos bancos. Servico nao registrado.' }
+    $perfil['CONF_V1'] = 'S'
+}
+
 # Program Files code is read-only to the service. Only its own private queue is writable.
 $null = New-Item -ItemType Directory -Path $raiz,$estado
 & icacls.exe $estado /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
@@ -112,6 +131,10 @@ if ($LASTEXITCODE) { throw 'Falha no registro. Nao inicie o servico.' }
 & sc.exe sidtype $nome unrestricted
 if ($LASTEXITCODE) { throw 'Falha no isolamento do servico.' }
 $sid = [Security.Principal.NTAccount]::new('NT SERVICE',$nome).Translate([Security.Principal.SecurityIdentifier]).Value
+if ($Componente -eq 'Principal') {
+    & icacls.exe $conf /grant:r ('*' + $sid + ':(OI)(CI)RX')
+    if ($LASTEXITCODE) { throw 'Falha ao conceder acesso a conferencia.' }
+}
 & icacls.exe $estado /grant:r ('*' + $sid + ':(OI)(CI)RX')
 if ($LASTEXITCODE) { throw 'Falha ao conceder leitura ao servico.' }
 $fila = Join-Path $estado 'fila'

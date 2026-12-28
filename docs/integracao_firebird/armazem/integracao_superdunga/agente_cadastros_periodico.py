@@ -99,12 +99,17 @@ def _revalidar_auxiliar(ler, renovar, registrar, bloqueadas=None):
 def validar_marcacao(fdb, env, estado, lote, plano, mapa, cfg, contrato, empresa, bloqueadas=None):
     origem, destino = int(cfg['EmpOrigem']), int(cfg['EmpDestino'])
     prefixo_view = ''
-    if empresa == 1:
-        arquivo = Path(os.environ['ProgramData']) / 'SuperDungaIVBCadastrosE1Principal-Secrets' / 'conferencia-v1.dpapi'
+    cfg_ro = None
+    if empresa == 1 or os.environ.get('IVB_CAD_CONF_V1') == 'S':
+        arquivo = Path(os.environ['ProgramData']) / f'SuperDungaIVBCadastrosE{empresa}Principal-Secrets' / 'conferencia-v1.dpapi'
         if not arquivo.is_file():
             raise ValueError('Leitura de conferencia nao configurada.')
         cfg_ro = json.loads(dpapi(arquivo.read_bytes(), False))
-        prefixo_view = 'SD_IVB_CONF_E1_'
+        prefixo_view = f'SD_IVB_CONF_E{empresa}_'
+        if empresa != 1:
+            for lado, codigo in (('principal', origem), ('auxiliar', destino)):
+                if cfg_ro[lado]['CODIGO'] != codigo:
+                    raise ValueError('Conferencia de outra empresa Firebird.')
     def registrar(tabela, chave, campo, motivo):
         evento = dict(lote=lote, empresa=empresa, tabela=tabela, chave=chave,
                       campo=campo, motivo=motivo, data=datetime.now().isoformat())
@@ -118,7 +123,7 @@ def validar_marcacao(fdb, env, estado, lote, plano, mapa, cfg, contrato, empresa
             prefixo = 'CONF_' + lado.upper() + '_'
             def parametro(k):
                 try:
-                    return cfg_ro[lado][k] if empresa == 1 else env(prefixo + k)
+                    return cfg_ro[lado][k] if cfg_ro is not None else env(prefixo + k)
                 except KeyError:
                     raise ValueError('Leitura de conferencia nao configurada.') from None
             usuario = parametro('USUARIO').strip().upper()
@@ -395,6 +400,17 @@ def main():
                         cur.execute(f'SELECT EMPRESA FROM {relacao} WHERE 1=0').fetchall()
                 finally:
                     con.rollback()
+        if lado == 'principal' and os.environ.get('IVB_CAD_CONF_V1') == 'S':
+            from conferencia_instalacao_ivb import validar
+            arquivo = Path(os.environ['ProgramData']) / f'SuperDungaIVBCadastrosE{empresa}Principal-Secrets' / 'conferencia-v1.dpapi'
+            dados = json.loads(dpapi(arquivo.read_bytes(), False))
+            if (dados['principal']['DSN'], dados['principal']['CAMINHO'], dados['principal']['IDENTIDADE']) != (
+                    env('DSN'), caminho, banco_id):
+                raise ValueError('Principal de conferencia inesperado.')
+            for chave, codigo in (('principal', origem), ('auxiliar', destino)):
+                if dados[chave]['CODIGO'] != codigo or set(dados[chave]['COLUNAS']) != set(env('TABELAS').split(',')):
+                    raise ValueError('Escopo de conferencia divergente.')
+            validar(fdb, empresa, dados)
         if sys.argv[1:] == ['--conferir']:
             print(json.dumps(esperado))
             return

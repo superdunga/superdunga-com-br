@@ -33,6 +33,14 @@ Confira o SHA-256 do ZIP e extraia. Em PowerShell administrativo, rode no servid
 
 Para uma DLL em caminho diferente em cada máquina, use o parâmetro `-FbClient`. O instalador guarda as credenciais de serviço com DPAPI e ACL privativa, cria um token exclusivo e imprime somente o hash para cadastrar no servidor web. Não reutilize credenciais de outra empresa. A instalação falha se o serviço ou suas pastas já existirem.
 
+## Conferência dos cadastros (empresas 2 em diante)
+
+Antes de instalar Principal, aplique os dois SQL preparados e confira que a máquina principal alcança os dois bancos pelos hosts do perfil. Use o console interativo. O instalador solicita separadamente as senhas administrativas de cada Firebird, sem armazená-las. Não crie as contas de conferência manualmente.
+
+O instalador valida identidades, códigos Firebird e colunas antes de criar os leitores exclusivos SD_IVB_E<ID>_P_CONF e SD_IVB_E<ID>_A_CONF. Concede SELECT apenas nas views de conferência filtradas por empresa e na identificação de escopo. As senhas geradas ficam em conferencia-v1.dpapi sob ProgramData na pasta privada do principal com sufixo -Secrets. O auxiliar não precisa de credenciais de conferência locais.
+
+Os bancos confirmam separadamente. Se houver falha antes do registro do serviço, preserve a pasta de segredos, corrija a causa e repita com o mesmo perfil. Não substitua contas existentes. A validação usa os leitores reais nos dois lados, sem consultar pedidos nem alterar registros comerciais. O serviço principal repete essa verificação no início e em --conferir.
+
 ## Validação antes de liberar
 
 1. Publique o código web compatível. Configure o ambiente privado com os três hashes emitidos, os endereços e códigos Firebird de cada lado. Cadastre a empresa na lista de empresas habilitadas, mantendo **Cadastros em N** e **sem** o marcador web de Vendas. Não conceda acesso a operadores nessa etapa.
