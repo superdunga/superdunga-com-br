@@ -1,6 +1,11 @@
 <?php
 function cccEstruturaCr(PDO $db): void
 {
+    $db->exec("CREATE TABLE IF NOT EXISTS financeiro_cc_cr_ajustes (
+        grupo CHAR(32) PRIMARY KEY, empresa_id INT NOT NULL, fatura_id INT NOT NULL,
+        usuario_id INT NOT NULL, ajuste_centavos INT NOT NULL, estorno_original TEXT NULL,
+        criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $db->exec("CREATE TABLE IF NOT EXISTS financeiro_cc_baixas_cr (
         id BIGINT AUTO_INCREMENT PRIMARY KEY, empresa_id INT NOT NULL, fatura_id INT NOT NULL,
         crcontador INT NOT NULL, cpcontador INT NOT NULL, grupo CHAR(32) NOT NULL,
@@ -40,7 +45,7 @@ function cccCrTitulos(PDO $db, int $empresa, int $cartao, int $cr=0): array
         : cccCrRows($db,$sql." AND r.STATUS='AB' AND r.VLRRESTANTE>0 ORDER BY i.data_compra DESC",[$empresa,$cartao]);
 }
 
-function cccCrPlano(array $titulo, array $itens): array
+function cccCrPlano(array $titulo, array $itens, bool $ajustar=false): array
 {
     $saldo=(int)round($titulo['VLRRESTANTE']*100);
     $total=0;
@@ -52,6 +57,7 @@ function cccCrPlano(array $titulo, array $itens): array
         }
         $total+=$valor;
     }
+    if ($ajustar && $saldo>0 && $total===$saldo+1) $total=$saldo;
     if (!$total || $total>$saldo || $titulo['STATUS']!=='AB' || $titulo['DTPAGTO']) {
         throw new RuntimeException('Confira os créditos e o saldo aberto do CR.');
     }
@@ -69,10 +75,13 @@ function cccCrExecutar(PDO $db,int $empresa,int $fatura,int $usuario,array $dado
         $titulos=cccCrTitulos($db,$empresa,(int)$fat[0]['cartao_id'],$cr);
         if (count($titulos)!==1) throw new RuntimeException('Vínculo CP/CR inválido ou com outro estorno previsto.');
         $r=$titulos[0];
-        $ativos=cccCrRows($db,"SELECT * FROM financeiro_cc_baixas_cr WHERE empresa_id=? AND crcontador=? AND desfeito_em IS NULL ORDER BY id DESC FOR UPDATE",[$empresa,$cr]);
+        $ativos=cccCrRows($db,"SELECT b.*,COALESCE(j.ajuste_centavos,0) ajuste FROM financeiro_cc_baixas_cr b
+            LEFT JOIN financeiro_cc_cr_ajustes j ON j.grupo=b.grupo AND j.empresa_id=b.empresa_id
+            WHERE b.empresa_id=? AND b.crcontador=? AND b.desfeito_em IS NULL ORDER BY b.id DESC FOR UPDATE",[$empresa,$cr]);
+        $ajustes=array_column($ativos,'ajuste','grupo');
         $pago=(int)round($r['VLRPAGO']*100);
         $saldo=(int)round($r['VLRRESTANTE']*100);
-        if ($pago!==array_sum(array_column($ativos,'centavos')) || $pago+$saldo!==(int)round($r['VLRPARCELA']*100)) {
+        if ($pago!==array_sum(array_column($ativos,'centavos'))-array_sum($ajustes) || $pago+$saldo!==(int)round($r['VLRPARCELA']*100)) {
             throw new RuntimeException('O CR possui outra baixa ou saldo divergente.');
         }
         $conta=39;
@@ -81,13 +90,34 @@ function cccCrExecutar(PDO $db,int $empresa,int $fatura,int $usuario,array $dado
             $ids=array_map('intval',(array)($dados['creditos']??[]));
             if (!$ids || min($ids)<=0 || count($ids)!==count(array_unique($ids))) throw new RuntimeException('Seleção de créditos inválida.');
             $marcas=implode(',',array_fill(0,count($ids),'?'));
+            $original=null;
+            if (!empty($dados['par'])) {
+                if (count($ids)!==1) throw new RuntimeException('Selecione somente o crédito estornado.');
+                $par=cccCrRows($db,"SELECT * FROM financeiro_cc_estornos WHERE empresa_id=? AND fatura_id=? AND credito_id=? AND debito_id=? FOR UPDATE",
+                    [$empresa,$fatura,$ids[0],(int)$dados['par']]);
+                if (count($par)!==1) throw new RuntimeException('Estorno alterado. Atualize a fatura.');
+                $original=json_encode($par[0]);
+                if (!$original) throw new RuntimeException('Falha ao registrar estorno.');
+                $params=[$empresa,$fatura,$ids[0],(int)$dados['par']];
+                $up=$db->prepare("UPDATE financeiro_cc_itens SET status=IF(natureza='C','INFORMATIVO','PENDENTE'),usuario_id=?
+                    WHERE empresa_id=? AND fatura_id=? AND ((id=? AND natureza='C') OR (id=? AND natureza='D'))
+                    AND status='ESTORNADO' AND COALESCE(cpcontador,0)=0 AND valor=?");
+                $up->execute(array_merge([$usuario],$params,[$par[0]['valor']]));
+                if ($up->rowCount()!==2) throw new RuntimeException('Par de estorno divergente.');
+                $db->prepare("DELETE FROM financeiro_cc_estornos WHERE empresa_id=? AND fatura_id=? AND credito_id=? AND debito_id=?")->execute($params);
+            }
             $itens=cccCrRows($db,"SELECT i.*,a.credito_id avulso,p.credito_id aplicado FROM financeiro_cc_itens i
                 LEFT JOIN financeiro_cc_creditos_avulsos a ON a.credito_id=i.id
                 LEFT JOIN financeiro_cc_creditos_aplicados p ON p.credito_id=i.id
                 WHERE i.empresa_id=? AND i.fatura_id=? AND i.id IN ($marcas) ORDER BY i.id FOR UPDATE",array_merge([$empresa,$fatura],$ids));
             if (count($itens)!==count($ids) || $saldo!==(int)($dados['saldo']??-1)) throw new RuntimeException('Seleção ou saldo alterado. Atualize a fatura.');
-            list($total,$saldo)=cccCrPlano($r,$itens);
+            list($total,$saldo)=cccCrPlano($r,$itens,($dados['ajuste']??'')==='1');
+            $ajuste=array_sum(array_map(static function($i){return (int)round($i['valor']*100);},$itens))-$total;
             $grupo=bin2hex(random_bytes(16));
+            if ($original || $ajuste) {
+                $db->prepare("INSERT INTO financeiro_cc_cr_ajustes(grupo,empresa_id,fatura_id,usuario_id,ajuste_centavos,estorno_original) VALUES(?,?,?,?,?,?)")
+                    ->execute([$grupo,$empresa,$fatura,$usuario,$ajuste,$original]);
+            }
             // Reutiliza o registro unico por credito que o fechamento e os estornos consultam.
             $classificar=$db->prepare("INSERT INTO financeiro_cc_creditos_avulsos (credito_id,empresa_id,valor,tipoes_credito,mov_credito_39,usuario_id) VALUES (?,?,?,?,?,?)");
             $log=$db->prepare("INSERT INTO financeiro_cc_baixas_cr (empresa_id,fatura_id,crcontador,cpcontador,grupo,credito_id,movcontador,centavos,pago_antes,conta_antes,usuario_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
@@ -110,6 +140,8 @@ function cccCrExecutar(PDO $db,int $empresa,int $fatura,int $usuario,array $dado
                 throw new RuntimeException('Desfaça primeiro a última baixa do CR na fatura de origem.');
             }
             $conta=$ativos[0]['conta_antes'];
+            $pago+=(int)$ajustes[$grupo];
+            $saldo-=(int)$ajustes[$grupo];
             foreach ($ativos as $b) {
                 if ($b['grupo']!==$grupo) continue;
                 $mov=$b['movcontador'];

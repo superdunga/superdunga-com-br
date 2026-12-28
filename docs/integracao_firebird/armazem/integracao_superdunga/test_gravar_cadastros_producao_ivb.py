@@ -22,7 +22,7 @@ class GravacaoRestritaTest(unittest.TestCase):
             con = MagicMock()
             cur = con.cursor.return_value
             cur.execute.return_value.fetchone.return_value = ('SD_TESTE', role_cadastro('auxiliar', 1))
-            cur.fetchall.side_effect = [[(1,)], [(1,)], antes, depois]
+            cur.fetchall.side_effect = [[(1,'02071400',1)], [(1,)], antes, depois, [('02071423',2)]]
             agente = executor_cadastros(lambda: con, 'auxiliar', usuario='SD_TESTE', caminho='copia',
                                         identidade_esperada='id', contrato=contrato)
             with patch('gravar_cadastros_producao_ivb.identidade', return_value='id'):
@@ -34,9 +34,19 @@ class GravacaoRestritaTest(unittest.TestCase):
                 else:
                     self.assertEqual(agente(pedido, serializar(plano)), hashlib.sha256(serializar(plano).encode()).hexdigest())
                     self.assertEqual(pedido['conferencia'], dict(registros=1, campos=3, controles=3))
-                    for chamada in cur.execute.call_args_list[-2:]:
+                    for chamada in cur.execute.call_args_list[-3:-1]:
                         self.assertIn('SELECT EMPRESA, CODPRODUTO, NCM FROM', chamada.args[0])
+                    self.assertIn('SELECT NCM, REGSTAMP',cur.execute.call_args_list[-1].args[0])
             self.assertEqual(con.commit.call_count, int(erro != 'antes'))
+
+    def test_versao_auxiliar_ncm(self):
+        from gravar_cadastros_producao_ivb import _verificar_ncm, DivergenciaCadastro
+        cur = MagicMock()
+        mudancas = [(dict(EMPRESA=1,CODPRODUTO='004434'),'02071400',1,'02071423')]
+        for rows, campo in [([], 'NCM'), ([('02071400',2)], 'NCM'), ([('02071423',1)], 'REGSTAMP')]:
+            cur.fetchall.return_value = rows
+            with self.assertRaisesRegex(DivergenciaCadastro, campo):
+                _verificar_ncm(cur, mudancas, None)
 
     def test_campos_de_outros_cadastros(self):
         from gravar_cadastros_producao_ivb import _conferir, DivergenciaCadastro
@@ -81,6 +91,21 @@ class GravacaoRestritaTest(unittest.TestCase):
             else:
                 with self.assertRaises(RuntimeError):
                     rodar()
+
+    def test_marcacao_individual_plano_inteiro(self):
+        from gravar_cadastros_producao_ivb import aplicar
+        chaves = ('EMPRESA', 'CODPRODUTO')
+        plano = [dict(tabela='EST004', chave=dict(EMPRESA=1, CODPRODUTO=c), acao='upsert',
+                      campos={}, regstamp_origem='2026-12-09 18:00:00') for c in ('000105','005035','004434')]
+        prova = hashlib.sha256(serializar(plano).encode()).hexdigest()
+        cur = MagicMock()
+        cur.fetchall.side_effect = [[('S','N')], [('N',)], [('S','N')]]
+        resumo = dict(pendentes=0, ja_marcados=0)
+        self.assertEqual(aplicar(cur,'principal',{'EST004':(chaves,chaves)},plano,
+            prova_auxiliar=prova,resumo=resumo,bloqueadas={('EST004',serializar(plano[1]['chave']))}), prova)
+        self.assertEqual(resumo['pendentes'], 1)
+        self.assertEqual([args[1][1] for args, _ in cur.execute.call_args_list
+                          if args[0].startswith('UPDATE')], ['000105','004434'])
 
     def test_nao_confirma_chave_ausente_apos_commit(self):
         con = MagicMock()

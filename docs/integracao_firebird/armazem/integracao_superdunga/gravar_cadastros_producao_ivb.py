@@ -180,7 +180,8 @@ def _conferir(cursor, acesso, filtros, valores, colunas, op, fase):
     return len(colunas)
 
 
-def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, origem=1, destino=1, resumo=None):
+def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, origem=1, destino=1, resumo=None,
+            mudancas_ncm=None, bloqueadas=None):
     comprovante = hashlib.sha256(serializar(plano).encode()).hexdigest()
     if lado == 'principal' and comprovante != prova_auxiliar:
         raise ValueError('Comprovante do auxiliar nao corresponde a este plano.')
@@ -198,6 +199,12 @@ def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, or
         filtros = ' AND '.join(f'{c} = ?' for c in chaves)
         if lado == 'principal':
             if tabela == 'BNC014':
+                continue
+            if bloqueadas and (tabela, serializar(operacao['chave'])) in bloqueadas:
+                cursor.execute(f'SELECT REGIMPORT FROM {acesso} WHERE {filtros}', (origem, *valores[1:]))
+                if cursor.fetchall() != [('N',)]:
+                    raise RuntimeError('Pendencia sem marca N confirmada no principal.')
+                resumo['pendentes'] += 1
                 continue
             cursor.execute(f"UPDATE {acesso} SET REGIMPORT = 'S', REGDISAB = 'S' WHERE {filtros} "
                            "AND REGIMPORT = 'N' AND REGSTAMP = ? RETURNING REGIMPORT, REGDISAB",
@@ -223,11 +230,17 @@ def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, or
             produto = tabela == 'EST004' and 'NCM' in campos
             existente = False
             if produto:
-                cursor.execute(f'SELECT EMPRESA FROM {acesso} WHERE {filtros}', valores)
+                rastrear = empresa == 1 and mudancas_ncm is not None and 'REGSTAMP' in colunas
+                leitura = 'EMPRESA, NCM, REGSTAMP' if rastrear else 'EMPRESA'
+                cursor.execute(f'SELECT {leitura} FROM {acesso} WHERE {filtros}', valores)
                 linhas = cursor.fetchall()
-                if linhas and linhas != [(destino,)]:
+                if linhas and (len(linhas) != 1 or linhas[0][0] != destino):
                     raise RuntimeError('Chave de produto ambigua no auxiliar.')
                 existente = bool(linhas)
+                if existente and rastrear:
+                    _, anterior, stamp = linhas[0]
+                    if _normalizar(anterior) != _normalizar(campos['NCM']):
+                        mudancas_ncm.append((operacao['chave'], anterior, stamp, campos['NCM']))
             if existente:
                 atualizar = [c for c in colunas if c not in chaves]
                 atribuicoes = ', '.join(f'{c} = ?' for c in atualizar)
@@ -261,7 +274,9 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
                     raise ValueError('Conta ou role ativa nao corresponde ao executor.')
                 if identidade(cursor, lado, caminho) != identidade_esperada:
                     raise ValueError('Identidade do Firebird nao corresponde ao plano.')
-                prova = aplicar(cursor, lado, contrato, plano, prova_auxiliar=pedido.get('prova_auxiliar'),
+                mudancas = []
+                prova = aplicar(cursor, lado, contrato, plano, mudancas_ncm=mudancas, prova_auxiliar=pedido.get('prova_auxiliar'),
+                                bloqueadas=pedido.get('bloqueadas'),
                                 empresa=empresa, origem=origem, destino=destino, resumo=pedido.get('resumo_marcacao'))
                 con.commit()
                 if lado == 'auxiliar':
@@ -273,6 +288,12 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
                         filtros = ' AND '.join(f'{c} = ?' for c in chaves)
                         total_campos += _conferir(cursor, view(lado, tabela, empresa), filtros,
                                                   tuple(op['chave'][c] for c in chaves), colunas, op, 'apos commit')
+                    if mudancas:
+                        with closing(conectar()) as leitura, closing(leitura.cursor()) as outro:
+                            if identidade(outro, lado, caminho) != identidade_esperada:
+                                raise ValueError('Identidade do Firebird nao corresponde ao plano.')
+                            _verificar_ncm(outro, mudancas, pedido.get('rastro_ncm'))
+                            leitura.rollback()
                     total_plano = sum(len(contrato[op['tabela']][1]) for op in plano)
                     con.rollback()
                     if 'conferencia' in pedido:
@@ -285,3 +306,21 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
                 raise
 
     return executar
+
+
+def _verificar_ncm(cursor, mudancas, registrar):
+    # Compare two versions on the auxiliary only, never timestamps across hosts.
+    tabela = 'EST004'
+    for chave, anterior, stamp, esperado in mudancas:
+        cursor.execute('SELECT NCM, REGSTAMP FROM SD_IVB_G_E1_EST004 WHERE EMPRESA=? AND CODPRODUTO=?',
+                       (chave['EMPRESA'], chave['CODPRODUTO']))
+        rows = cursor.fetchall()
+        lido, versao = rows[0] if len(rows) == 1 else (None, None)
+        if registrar:
+            registrar(chave, anterior, stamp, esperado, lido, versao)
+        campo = 'NCM'
+        if len(rows) != 1 or _normalizar(lido) != _normalizar(esperado):
+            raise DivergenciaCadastro(tabela, campo, 'na releitura')
+        campo = 'REGSTAMP'
+        if versao is None or versao == stamp:
+            raise DivergenciaCadastro(tabela, campo, 'na releitura')

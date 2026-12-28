@@ -7,7 +7,8 @@ import socket
 import sys
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, ExitStack
+from datetime import datetime
 from http.client import IncompleteRead, RemoteDisconnected
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -17,11 +18,148 @@ from controle_producao_ivb import serializar
 from gravar_cadastros_producao_ivb import DivergenciaCadastro
 from gravar_cadastros_producao_ivb import contratos_config, executor_cadastros, identidade, nome, role_cadastro, view
 from plano_cadastros_manual_ivb import preparar, dados_para_agente, assinatura
+from plano_cadastros_manual_ivb import selecionar
+from coletar_carga_ivb import colunas_origem, linhas
+from montar_carga_ivb import registro
+from gravar_cadastros_producao_ivb import CONTROLES_AUTOMATICOS, _normalizar, _validar
 
 
 MAX_POST = 750 * 1024
 MAX_PLANO = 6 * 1024 * 1024
 MAX_REGISTROS = 200
+
+
+def conferir_bancos(principal, auxiliar, plano, specs, contrato, origem, destino, registrar, prefixo=''):
+    """Compare base tables with each other and with the approved block."""
+    primeira = None
+    for op in plano:
+        tabela, valores, campos = _validar(contrato, op, destino)
+        if tabela == 'BNC014':
+            continue  # No principal marking for this table.
+        chave = op['chave']
+        chaves, colunas = contrato[tabela]
+        filtro = ' AND '.join(f'{nome(c)} = ?' for c in chaves)
+        spec = specs[tabela]
+        fontes = colunas_origem(spec, *chaves, 'REGSTAMP', 'REGIMPORT')
+        fonte = nome(prefixo + nome(tabela))
+        a = linhas(principal, fonte, fontes, filtro, (origem, *valores[1:]))
+        sincronizadas = tuple(c for c in colunas if c not in CONTROLES_AUTOMATICOS)
+        b = linhas(auxiliar, fonte, sincronizadas, filtro, valores)
+        if len(a) != 1 or len(b) != 1:
+            erros = [('CHAVE', 'quantidade principal=%d auxiliar=%d' % (len(a), len(b)))]
+        else:
+            atual = a[0]
+            mudou = (atual['REGSTAMP'] != datetime.fromisoformat(op['regstamp_origem'])
+                     and atual['REGIMPORT'] == 'N')
+            if mudou:
+                # The conditional UPDATE also guards against a concurrent edit.
+                registrar(tabela, chave, 'REGSTAMP', 'versao pendente')
+            esperado = registro(spec, atual, {'EMPRESA': destino})['campos']
+            enviado = {**campos, **chave}
+            erros = []
+            for c in sincronizadas:
+                valor = _normalizar(enviado[c])
+                if not mudou and _normalizar(esperado[c]) != valor:
+                    erros.append((c, 'principal diferente do plano'))
+                if _normalizar(b[0][c]) != valor:
+                    erros.append((c, 'auxiliar diferente do plano'))
+        for campo, motivo in erros:
+            registrar(tabela, chave, campo, motivo)
+            primeira = primeira or (tabela, chave, campo)
+    if primeira:
+        tabela, chave, campo = primeira
+        raise DivergenciaCadastro(tabela, campo, 'entre bancos')
+
+
+def _revalidar_auxiliar(ler, renovar, registrar, bloqueadas=None):
+    # Repeat the read before isolating rows. Never retry a write.
+    for tentativa in range(2):
+        eventos = []
+        try:
+            ler(lambda *evento: eventos.append(evento))
+        except DivergenciaCadastro:
+            if not tentativa and eventos and (bloqueadas is not None or all(
+                    e[3] in ('auxiliar diferente do plano', 'versao pendente') for e in eventos)):
+                logging.warning('Divergencia no auxiliar; repetindo leitura em novas transacoes')
+                renovar()
+                continue
+            for evento in eventos:
+                registrar(*evento)
+            if bloqueadas is not None and eventos:
+                bloqueadas.update((t, serializar(k)) for t, k, _, _ in eventos)
+                return
+            raise
+        for evento in eventos:
+            registrar(*evento)
+            if bloqueadas is not None:
+                bloqueadas.add((evento[0], serializar(evento[1])))
+        return
+
+
+def validar_marcacao(fdb, env, estado, lote, plano, mapa, cfg, contrato, empresa, bloqueadas=None):
+    origem, destino = int(cfg['EmpOrigem']), int(cfg['EmpDestino'])
+    prefixo_view = ''
+    if empresa == 1:
+        arquivo = Path(os.environ['ProgramData']) / 'SuperDungaIVBCadastrosE1Principal-Secrets' / 'conferencia-v1.dpapi'
+        if not arquivo.is_file():
+            raise ValueError('Leitura de conferencia nao configurada.')
+        cfg_ro = json.loads(dpapi(arquivo.read_bytes(), False))
+        prefixo_view = 'SD_IVB_CONF_E1_'
+    def registrar(tabela, chave, campo, motivo):
+        evento = dict(lote=lote, empresa=empresa, tabela=tabela, chave=chave,
+                      campo=campo, motivo=motivo, data=datetime.now().isoformat())
+        with (estado / f'divergencias-E{empresa}.jsonl').open('a', encoding='utf-8') as arquivo:
+            arquivo.write(json.dumps(evento, default=str) + '\n')
+
+    with ExitStack() as stack:
+        conexoes = []
+        tpb = bytes((fdb.isc_tpb_version3, fdb.isc_tpb_read, fdb.isc_tpb_concurrency, fdb.isc_tpb_nowait))
+        def abrir(lado):
+            prefixo = 'CONF_' + lado.upper() + '_'
+            def parametro(k):
+                try:
+                    return cfg_ro[lado][k] if empresa == 1 else env(prefixo + k)
+                except KeyError:
+                    raise ValueError('Leitura de conferencia nao configurada.') from None
+            usuario = parametro('USUARIO').strip().upper()
+            if not usuario or usuario in ('SYSDBA', 'RDB$ADMIN'):
+                raise ValueError('Conta de leitura invalida.')
+            con = stack.enter_context(closing(fdb.connect(
+                dsn=env('DSN') if lado == 'principal' else parametro('DSN'),
+                user=usuario, password=parametro('SENHA'), charset='UTF8')))
+            con.begin(tpb=tpb)
+            conexoes.append(con)
+            stack.callback(con.rollback)
+            cur = stack.enter_context(closing(con.cursor()))
+            caminho, banco = ((env('CAMINHO'), env('IDENTIDADE')) if lado == 'principal'
+                              else (parametro('CAMINHO'), parametro('IDENTIDADE')))
+            if identidade(cur, lado, caminho) != banco:
+                raise ValueError('Identidade do Firebird nao corresponde ao plano.')
+            return cur
+        principal, auxiliar = abrir('principal'), abrir('auxiliar')
+        if plano is None:
+            # Fail before publishing a plan if SELECT grants are missing.
+            for spec, chaves, marcar in selecionar(mapa, cfg):
+                if not marcar:
+                    continue
+                tabela = nome(spec['tabela'])
+                fontes = colunas_origem(spec, *chaves, 'REGSTAMP', 'REGIMPORT')
+                campos = [c for c in contrato[tabela][1] if c not in CONTROLES_AUTOMATICOS]
+                for cur, cols in ((principal, fontes), (auxiliar, campos)):
+                    cur.execute(f'SELECT {", ".join(cols)} FROM {prefixo_view}{tabela} WHERE 1=0').fetchall()
+            return
+        specs = {s['tabela']: s for s, _, _ in selecionar(mapa, cfg)}
+        def ler(log):
+            conferir_bancos(principal, auxiliar, plano, specs, contrato, origem, destino, log, prefixo_view)
+        def renovar():
+            nonlocal principal, auxiliar
+            for con in conexoes:
+                con.rollback()
+            time.sleep(2)
+            for con in conexoes:
+                con.begin(tpb=tpb)
+            principal, auxiliar = [stack.enter_context(closing(con.cursor())) for con in conexoes]
+        _revalidar_auxiliar(ler, renovar, registrar, bloqueadas)
 
 
 def planos_cadastros(plano, empresa):
@@ -52,6 +190,7 @@ def diagnostico_cadastro(etapa, exc):
     if isinstance(exc, ValueError):
         texto = str(exc)
         if texto in ('Cadastro individual excede 6 MiB.', 'Assinatura divergente.',
+                     'Leitura de conferencia nao configurada.',
                      'Identidade da origem divergente.', 'Conta de leitura invalida.',
                      'Codigos Firebird fora do perfil instalado.', 'Cadastros desabilitados.',
                      'Conta ou role ativa nao corresponde ao executor.',
@@ -153,8 +292,8 @@ def confirmar_com_limite(postar, recibo, esperar=time.sleep, inicio=0, confirmad
             confirmado(pos + 1)
 
 
-def dpapi(dados, proteger):
-    # Current Windows service account only; no machine-wide scope and no UI.
+def dpapi(dados, proteger, *, maquina=False):
+    # Receipts remain user-scoped. Machine scope is for the ACL-restricted service secrets only.
     import ctypes as c
     from ctypes import wintypes as w
     class Blob(c.Structure):
@@ -164,7 +303,7 @@ def dpapi(dados, proteger):
     dll = c.WinDLL('crypt32', use_last_error=True)
     fn = dll.CryptProtectData if proteger else dll.CryptUnprotectData
     fn.argtypes = [c.POINTER(Blob), c.c_void_p, c.c_void_p, c.c_void_p, c.c_void_p, w.DWORD, c.POINTER(Blob)]
-    if not fn(c.byref(entrada), None, None, None, None, 1, c.byref(saida)):
+    if not fn(c.byref(entrada), None, None, None, None, 5 if maquina and proteger else 1, c.byref(saida)):
         raise c.WinError(c.get_last_error())
     try:
         return c.string_at(saida.pbData, saida.cbData)
@@ -304,6 +443,8 @@ def main():
                     if cfg['IntegraCadastros'] != 'S':
                         raise ValueError('Cadastros desabilitados.')
                     if etapa == 'preparar':
+                        validar_marcacao(fdb, env, estado, p['id'], None, mapa, cfg,
+                                         contratos_config(mapa, cfg), empresa)
                         if env('USUARIO_LEITURA').upper() in ('SYSDBA','RDB$ADMIN'):
                             raise ValueError('Conta de leitura invalida.')
                         with closing(conectar(True)) as con:
@@ -311,8 +452,9 @@ def main():
                                 if identidade(cur,lado,caminho) != banco_id:
                                     raise ValueError('Identidade da origem divergente.')
                             con.rollback()
-                            plano = preparar(con,mapa,cfg,empresa=empresa,somente_pendentes=True,
-                                             views_e1=empresa == 1,views_empresa=empresa != 1)
+                            # O planejador legado da E1 nao aceita views_empresa.
+                            views = {'views_e1': True} if empresa == 1 else {'views_e1': False, 'views_empresa': True}
+                            plano = preparar(con,mapa,cfg,empresa=empresa,somente_pendentes=True, **views)
                         if 'esperados' in ctx:
                             conferir_previa(plano['operacoes'],ctx['esperados'])
                         paginas = planos_cadastros(plano, empresa)
@@ -326,12 +468,24 @@ def main():
                         b = p['plano'].encode()
                         if hashlib.sha256(b).hexdigest() != p['assinatura']:
                             raise ValueError('Assinatura divergente.')
+                        contrato = contratos_config(mapa,cfg)
+                        bloqueadas = set() if etapa == 'marcar' and empresa == 1 else None
+                        if etapa == 'marcar':
+                            validar_marcacao(fdb, env, estado, p['id'], json.loads(b), mapa, cfg, contrato, empresa, bloqueadas)
                         executar = executor_cadastros(conectar,lado,usuario=usuario,caminho=caminho,
-                            identidade_esperada=banco_id,contrato=contratos_config(mapa,cfg),empresa=empresa,
+                            identidade_esperada=banco_id,contrato=contrato,empresa=empresa,
                             origem=int(cfg['EmpOrigem']),destino=int(cfg['EmpDestino']))
                         resumo = dict(pendentes=0, ja_marcados=0) if etapa == 'marcar' else None
                         conferencia = {}
+                        def rastro_ncm(chave, anterior, stamp, esperado, lido, versao):
+                            evento = dict(lote=p['id'], maquina=socket.gethostname(), banco=banco_id,
+                                          chave=chave, anterior=anterior, versao_anterior=stamp,
+                                          recebido=esperado, persistido=lido, versao=versao)
+                            with (estado / 'ncm-E1.jsonl').open('a', encoding='utf-8') as arquivo:
+                                arquivo.write(json.dumps(evento, default=str) + '\n')
                         r['prova'] = executar({'empresa':empresa,'lado':lado,'fase':'cadastros','resumo_marcacao':resumo,
+                            'rastro_ncm':rastro_ncm,
+                            'bloqueadas':bloqueadas,
                             'conferencia':conferencia,
                             'prova_auxiliar':p['assinatura'] if lado=='principal' else None},b)
                         if conferencia:
