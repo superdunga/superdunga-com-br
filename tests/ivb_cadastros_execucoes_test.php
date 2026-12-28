@@ -70,12 +70,12 @@ foreach ([3,2] as $campos) {
         VALUES('$idTeste',9,1,'manual','preparar','{}',0)");
     $teste=static function($lado,$msg)use($db){return ivbCadExecPasso($db,9,$lado,$msg);};
     $teste('principal',$claim);
-    $dados='[{"tabela":"EST004","acao":"upsert","chave":{"EMPRESA":1,"CODPRODUTO":"004434"},"campos":{"NCM":"02071423"}}]';
+    $dados='[{"tabela":"EST004","acao":"upsert","chave":{"EMPRESA":1,"CODPRODUTO":"004434"},"campos":{"NCM":"02071423","REGSTAMP":null,"REGIMPORT":"N","REGDISAB":"S"}}]';
     $base=['acao'=>'confirmar','id'=>$idTeste,'ok'=>true];
     $teste('principal',$base+['etapa'=>'preparar','plano'=>$dados]);
     $teste('auxiliar',$claim);
     $base['prova']=hash('sha256',$dados);
-    $msgTeste=$base+['etapa'=>'aplicar','conferencia'=>['registros'=>1,'campos'=>$campos]];
+    $msgTeste=$base+['etapa'=>'aplicar','conferencia'=>['registros'=>1,'campos'=>$campos,'controles'=>6-$campos]];
     checkCad($teste('auxiliar',$msgTeste)['ok'] && $teste('auxiliar',$msgTeste)['ok']);
     $marcar=$teste('principal',$claim)['pedido'];
     if ($campos===3) {

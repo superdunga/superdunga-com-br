@@ -13,9 +13,10 @@ import test_carga_ivb_esquema_armazem as fixture
 class GravacaoRestritaTest(unittest.TestCase):
     def test_ncm_exige_valor_na_view_antes_e_depois_do_commit(self):
         chaves = ('EMPRESA', 'CODPRODUTO')
-        contrato = {'EST004': (chaves, (*chaves, 'NCM'))}
+        contrato = {'EST004': (chaves, (*chaves, 'REGSTAMP','NCM','REGDISAB','REGIMPORT'))}
         plano = [dict(tabela='EST004', chave=dict(EMPRESA=1, CODPRODUTO='004434'),
-                      campos={'NCM': '02071423'}, acao='upsert', regstamp_origem='2026-12-28 14:00:00')]
+                      campos={'NCM': '02071423', 'REGSTAMP':{'datetime':'2026-12-28 14:00:00'},
+                              'REGDISAB':'S','REGIMPORT':'N'}, acao='upsert', regstamp_origem='2026-12-28 14:00:00')]
         ok, antigo = [(1,'004434','02071423 ')], [(1,'004434','02071400')]
         for antes, depois, erro in [(antigo, ok, 'antes'), (ok, antigo, 'apos'), (ok, ok, None)]:
             con = MagicMock()
@@ -32,7 +33,9 @@ class GravacaoRestritaTest(unittest.TestCase):
                     self.assertEqual(pedido['conferencia'], {})
                 else:
                     self.assertEqual(agente(pedido, serializar(plano)), hashlib.sha256(serializar(plano).encode()).hexdigest())
-                    self.assertEqual(pedido['conferencia'], dict(registros=1, campos=3))
+                    self.assertEqual(pedido['conferencia'], dict(registros=1, campos=3, controles=3))
+                    for chamada in cur.execute.call_args_list[-2:]:
+                        self.assertIn('SELECT EMPRESA, CODPRODUTO, NCM FROM', chamada.args[0])
             self.assertEqual(con.commit.call_count, int(erro != 'antes'))
 
     def test_campos_de_outros_cadastros(self):

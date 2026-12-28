@@ -16,6 +16,7 @@ from plano_cadastros_manual_ivb import selecionar
 
 ROLES = {'principal': 'SD_IVB_MARCA_E1', 'auxiliar': 'SD_IVB_CAD_GRAVA_E1'}
 FLAGS = ('REGIMPORT', 'REGDISAB')
+CONTROLES_AUTOMATICOS = frozenset((*FLAGS, 'REGSTAMP'))
 
 
 def nome(valor):
@@ -165,6 +166,8 @@ def _normalizar(valor):
 
 def _conferir(cursor, acesso, filtros, valores, colunas, op, fase):
     tabela, chave = op['tabela'], op['chave']
+    # Local triggers own the replication flags and timestamp, not the source plan.
+    colunas = tuple(c for c in colunas if c in chave or c not in CONTROLES_AUTOMATICOS)
     cursor.execute(f'SELECT {", ".join(colunas)} FROM {acesso} WHERE {filtros}', valores)
     linhas = cursor.fetchall()
     if len(linhas) != 1 or len(linhas[0]) != len(colunas):
@@ -174,6 +177,7 @@ def _conferir(cursor, acesso, filtros, valores, colunas, op, fase):
         esperado = chave[campo] if campo in chave else valor_parametro(op['campos'][campo])
         if _normalizar(lido) != _normalizar(esperado):
             raise DivergenciaCadastro(tabela, campo, fase)
+    return len(colunas)
 
 
 def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, origem=1, destino=1, resumo=None):
@@ -267,12 +271,14 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
                         tabela = op['tabela']
                         chaves, colunas = contrato[tabela]
                         filtros = ' AND '.join(f'{c} = ?' for c in chaves)
-                        _conferir(cursor, view(lado, tabela, empresa), filtros,
-                                  tuple(op['chave'][c] for c in chaves), colunas, op, 'apos commit')
-                        total_campos += len(colunas)
+                        total_campos += _conferir(cursor, view(lado, tabela, empresa), filtros,
+                                                  tuple(op['chave'][c] for c in chaves), colunas, op, 'apos commit')
+                    total_plano = sum(len(contrato[op['tabela']][1]) for op in plano)
                     con.rollback()
                     if 'conferencia' in pedido:
                         pedido['conferencia'].update(registros=len(plano), campos=total_campos)
+                        if total_plano != total_campos:
+                            pedido['conferencia']['controles'] = total_plano - total_campos
                 return prova
             except BaseException:
                 con.rollback()

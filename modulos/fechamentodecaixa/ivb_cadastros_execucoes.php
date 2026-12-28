@@ -189,11 +189,16 @@ function ivbCadExecPasso(PDO $db, int $empresa, string $lado, array $req): array
                 if ($etapa==='marcar' && array_key_exists('conferencia',$req)) {
                     $ops=json_decode($plano,true);
                     $campos=0;
+                    $controles=0;
                     foreach ($ops as $op) {
                         $campos+=count($op['chave']??[])+count($op['campos']??[]);
+                        $controles+=count(array_intersect(['REGSTAMP','REGIMPORT','REGDISAB'],array_keys($op['campos']??[])));
                     }
                     $c=$req['conferencia'];
-                    if (!$campos || ($c['registros']??null)!==count($ops) || ($c['campos']??null)!==$campos) {
+                    // Older agents compared all columns and reported no exclusions.
+                    $excluidos=array_key_exists('controles',(array)$c) ? $controles : 0;
+                    $campos-=$excluidos;
+                    if (!$campos || ($c['controles']??0)!==$excluidos || ($c['registros']??null)!==count($ops) || ($c['campos']??null)!==$campos) {
                         $etapa='conferencia';
                         $det='Conferencia do auxiliar divergente. Marcacao bloqueada.';
                     } else {
