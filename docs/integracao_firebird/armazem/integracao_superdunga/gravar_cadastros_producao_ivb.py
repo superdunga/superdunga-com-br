@@ -230,7 +230,7 @@ def aplicar(cursor, lado, contrato, plano, *, prova_auxiliar=None, empresa=1, or
             produto = tabela == 'EST004' and 'NCM' in campos
             existente = False
             if produto:
-                rastrear = empresa == 1 and mudancas_ncm is not None and 'REGSTAMP' in colunas
+                rastrear = mudancas_ncm is not None and 'REGSTAMP' in colunas
                 leitura = 'EMPRESA, NCM, REGSTAMP' if rastrear else 'EMPRESA'
                 cursor.execute(f'SELECT {leitura} FROM {acesso} WHERE {filtros}', valores)
                 linhas = cursor.fetchall()
@@ -292,7 +292,7 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
                         with closing(conectar()) as leitura, closing(leitura.cursor()) as outro:
                             if identidade(outro, lado, caminho) != identidade_esperada:
                                 raise ValueError('Identidade do Firebird nao corresponde ao plano.')
-                            _verificar_ncm(outro, mudancas, pedido.get('rastro_ncm'))
+                            _verificar_ncm(outro, mudancas, pedido.get('rastro_ncm'), empresa)
                             leitura.rollback()
                     total_plano = sum(len(contrato[op['tabela']][1]) for op in plano)
                     con.rollback()
@@ -308,11 +308,11 @@ def executor_cadastros(conectar, lado, *, usuario, caminho, identidade_esperada,
     return executar
 
 
-def _verificar_ncm(cursor, mudancas, registrar):
+def _verificar_ncm(cursor, mudancas, registrar, empresa=1):
     # Compare two versions on the auxiliary only, never timestamps across hosts.
     tabela = 'EST004'
     for chave, anterior, stamp, esperado in mudancas:
-        cursor.execute('SELECT NCM, REGSTAMP FROM SD_IVB_G_E1_EST004 WHERE EMPRESA=? AND CODPRODUTO=?',
+        cursor.execute(f"SELECT NCM, REGSTAMP FROM {view('auxiliar', tabela, empresa)} WHERE EMPRESA=? AND CODPRODUTO=?",
                        (chave['EMPRESA'], chave['CODPRODUTO']))
         rows = cursor.fetchall()
         lido, versao = rows[0] if len(rows) == 1 else (None, None)

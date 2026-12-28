@@ -39,6 +39,25 @@ class GravacaoRestritaTest(unittest.TestCase):
                     self.assertIn('SELECT NCM, REGSTAMP',cur.execute.call_args_list[-1].args[0])
             self.assertEqual(con.commit.call_count, int(erro != 'antes'))
 
+    def test_releitura_ncm_multiempresa(self):
+        chaves = ('EMPRESA', 'CODPRODUTO')
+        contrato = {'EST004': (chaves, (*chaves, 'REGSTAMP', 'NCM'))}
+        plano = [dict(tabela='EST004', chave=dict(EMPRESA=7, CODPRODUTO='004434'),
+                      campos={'NCM':'02071423', 'REGSTAMP':{'datetime':'2026-12-28 14:00:00'}},
+                      acao='upsert', regstamp_origem='2026-12-28 14:00:00')]
+        con = MagicMock()
+        cur = con.cursor.return_value
+        cur.execute.return_value.fetchone.return_value = ('SD_TESTE', role_cadastro('auxiliar', 5))
+        ok = [(7, '004434', '02071423')]
+        cur.fetchall.side_effect = [[(7,'02071400',1)], [(7,)], ok, ok, [('02071423',2)]]
+        agente = executor_cadastros(lambda: con, 'auxiliar', usuario='SD_TESTE', caminho='copia',
+                                    identidade_esperada='id', contrato=contrato, empresa=5, origem=6, destino=7)
+        with patch('gravar_cadastros_producao_ivb.identidade', return_value='id'):
+            agente(dict(empresa=5, lado='auxiliar', fase='cadastros'), serializar(plano))
+        sql, params = cur.execute.call_args.args
+        self.assertIn('SELECT NCM, REGSTAMP FROM SD_IVB_G_E5_EST004', sql)
+        self.assertEqual(params, (7, '004434'))
+
     def test_versao_auxiliar_ncm(self):
         from gravar_cadastros_producao_ivb import _verificar_ncm, DivergenciaCadastro
         cur = MagicMock()

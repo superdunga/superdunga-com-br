@@ -485,7 +485,7 @@ def main():
                         if hashlib.sha256(b).hexdigest() != p['assinatura']:
                             raise ValueError('Assinatura divergente.')
                         contrato = contratos_config(mapa,cfg)
-                        bloqueadas = set() if etapa == 'marcar' and empresa == 1 else None
+                        bloqueadas = set() if etapa == 'marcar' else None
                         if etapa == 'marcar':
                             validar_marcacao(fdb, env, estado, p['id'], json.loads(b), mapa, cfg, contrato, empresa, bloqueadas)
                         executar = executor_cadastros(conectar,lado,usuario=usuario,caminho=caminho,
@@ -497,7 +497,7 @@ def main():
                             evento = dict(lote=p['id'], maquina=socket.gethostname(), banco=banco_id,
                                           chave=chave, anterior=anterior, versao_anterior=stamp,
                                           recebido=esperado, persistido=lido, versao=versao)
-                            with (estado / 'ncm-E1.jsonl').open('a', encoding='utf-8') as arquivo:
+                            with (estado / f'ncm-E{empresa}.jsonl').open('a', encoding='utf-8') as arquivo:
                                 arquivo.write(json.dumps(evento, default=str) + '\n')
                         r['prova'] = executar({'empresa':empresa,'lado':lado,'fase':'cadastros','resumo_marcacao':resumo,
                             'rastro_ncm':rastro_ncm,
