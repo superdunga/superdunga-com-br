@@ -24,8 +24,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Prévia expirada ou já utilizada. Selecione o arquivo novamente.');
             }
             if (($previa['tipo'] ?? '') === 'reembolsos') {
-                $total = vrAplicarGuias($pdo_master, $previa['vendas']);
-                $mensagem = "Recebíveis atualizados: $total. Nenhum novo recebível criado.";
+                [$novos, $total] = vrAplicarGuias($pdo_master, $previa['vendas'], $previa['arquivo']);
+                $mensagem = "Recebíveis criados: $novos. Atualizados: $total.";
             } elseif (($previa['tipo'] ?? '') === 'vendas') {
                 [$novos, $duplicados] = vrImportarComercial($pdo_master, $previa['vendas'], $previa['arquivo']);
                 $mensagem = "Importados: $novos. Duplicados ignorados: $duplicados.";
@@ -43,7 +43,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $reembolso = $extrato['tipo'] === 'reembolsos';
             $vendas = $reembolso ? vrConferirGuias($pdo_master, $extrato['linhas']) : $extrato['linhas'];
             if ($reembolso) {
-                $podeConfirmar = !array_filter(array_column($vendas, 'motivo')) && array_filter(array_column($vendas, 'alteracoes'));
+                $podeConfirmar = !array_filter(array_column($vendas, 'motivo'))
+                    && (array_filter(array_column($vendas, 'criar')) || array_filter(array_column($vendas, 'alteracoes')));
             }
             if ($podeConfirmar && $vendas) {
                 $_SESSION['vr_comercial_previa'] = ['token' => bin2hex(random_bytes(32)), 'expira' => time() + 900,
@@ -96,7 +97,8 @@ require '../../layout/header.php';
                 <tr><td><?= (new DateTimeImmutable($venda['data']))->format('d/m/Y') ?></td>
                     <?php if ($reembolso): ?>
                         <td><?= $venda['numero'] ?></td><td><?= htmlspecialchars($venda['status']) ?></td>
-                        <td><?= htmlspecialchars($venda['motivo'] ?: ($venda['alteracoes'] ? count($venda['alteracoes']).' a atualizar' : 'Já conferida')) ?></td>
+                        <td><?= htmlspecialchars($venda['criar'] ? 'Criar recebível consolidado na data do corte' :
+                            ($venda['motivo'] ?: ($venda['alteracoes'] ? count($venda['alteracoes']).' a atualizar' : 'Já conferida'))) ?></td>
                     <?php else: ?>
                         <td><?= $venda['hora'] ?></td><td><?= $venda['autorizacao'] ?></td>
                     <?php endif; ?>
@@ -119,7 +121,7 @@ require '../../layout/header.php';
         <form method="post">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>">
             <input type="hidden" name="confirmar" value="<?= $_SESSION['vr_comercial_previa']['token'] ?>">
-            <button class="btn btn-primary"><?= $reembolso ? 'Atualizar recebíveis' : 'Confirmar importação' ?> · CM 15</button>
+            <button class="btn btn-primary">Confirmar importação · CM 15</button>
         </form>
     <?php endif; ?>
 <?php endif; ?>

@@ -62,6 +62,16 @@ function vrExtratoComercial(string $arquivo, string $ext): array
     return ['tipo' => 'vendas', 'linhas' => $vendas];
 }
 
+// Os dois arquivos têm identificadores diferentes para o mesmo movimento.
+function vrTravarImportacao(PDO $pdo): bool
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return false;
+    if ((int)$pdo->query("SELECT GET_LOCK('superdunga_vr_comercial_e1', 5)")->fetchColumn() !== 1) {
+        throw new RuntimeException('Outra importação VR está em andamento. Tente novamente.');
+    }
+    return true;
+}
+
 function vrImportarComercial(PDO $pdo, array $vendas, string $arquivo): array
 {
     $existe = $pdo->prepare('SELECT id FROM armazem_conciliacao_recebimentos WHERE empresa_id=1 AND identificador=?');
@@ -72,13 +82,26 @@ function vrImportarComercial(PDO $pdo, array $vendas, string $arquivo): array
         VALUES (1,'VR_COMERCIAL',15,?,?,?,?,?,?,?,?,?,?,
           'VR Alimentacao PAT','VR',1,1,'APROVADA','D','VR')");
     $novos = 0;
-    $pdo->beginTransaction();
+    $guia = $pdo->prepare("SELECT id FROM armazem_conciliacao_recebimentos
+        WHERE empresa_id=1 AND origem='VR_COMERCIAL' AND CMCONTADOR=15 AND numero_estabelecimento=?
+        AND data_venda >= ? AND data_venda < ? AND descricao LIKE 'VR Alimentacao PAT - Guia %' LIMIT 1");
+    $cortes = [];
+    $trava = vrTravarImportacao($pdo);
     try {
+        $pdo->beginTransaction();
         foreach ($vendas as $v) {
             $data = $v['data'].' '.$v['hora'].':00';
             $id = 'VR_COMERCIAL:'.VR_COMERCIAL_CNPJ.':'.$data.':'.$v['autorizacao'];
             $existe->execute([$id]);
             if ($existe->fetchColumn() !== false) continue;
+            if (!isset($cortes[$v['data']])) {
+                $amanha = (new DateTimeImmutable($v['data']))->modify('+1 day')->format('Y-m-d');
+                $guia->execute([VR_COMERCIAL_CNPJ, $v['data'], $amanha]);
+                if ($guia->fetchColumn() !== false) {
+                    throw new RuntimeException('Já existe guia VR no corte de '.date('d/m/Y', strtotime($v['data'])).'. Nenhuma venda importada para evitar duplicidade.');
+                }
+                $cortes[$v['data']] = true;
+            }
             $inserir->execute([$data, $v['prevista'], vrDecimal($v['centavos']), vrDecimal($v['taxa']),
                 vrDecimal($v['centavos'] - $v['taxa']), $id,
                 $v['autorizacao'], VR_COMERCIAL_CNPJ, $v['autorizacao'], $arquivo]);
@@ -89,6 +112,8 @@ function vrImportarComercial(PDO $pdo, array $vendas, string $arquivo): array
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
+    } finally {
+        if ($trava) $pdo->query("SELECT RELEASE_LOCK('superdunga_vr_comercial_e1')");
     }
 }
 
@@ -172,8 +197,8 @@ function vrConferirGuias(PDO $pdo, array $guias, bool $travar = false): array
             }
         }
         if ($cortes[$g['data']] !== 1) $motivo = 'Mais de uma guia no corte';
-        elseif (!$rows) $motivo = 'Importe primeiro as vendas do corte';
-        elseif ($soma !== $g['centavos']) $motivo = 'Bruto do corte divergente';
+        elseif ($rows && $soma !== $g['centavos']) $motivo = 'Bruto do corte divergente';
+        $guias[$i]['criar'] = !$rows && !$motivo;
         $alteracoes = [];
         if (!$motivo) {
             // Rateio cumulativo em centavos: a soma sempre fecha com a guia.
@@ -201,26 +226,41 @@ function vrConferirGuias(PDO $pdo, array $guias, bool $travar = false): array
     return $guias;
 }
 
-function vrAplicarGuias(PDO $pdo, array $previa): int
+function vrAplicarGuias(PDO $pdo, array $previa, string $arquivo): array
 {
-    $pdo->beginTransaction();
+    $trava = vrTravarImportacao($pdo);
     try {
+        $pdo->beginTransaction();
         $guias = vrConferirGuias($pdo, $previa, true);
         if ($guias !== $previa) throw new RuntimeException('O corte mudou. Gere outra prévia.');
         $stmt = $pdo->prepare("UPDATE armazem_conciliacao_recebimentos SET data_prevista=?, valor_desconto=?,
             valor_liquido=?, descricao=? WHERE id=? AND empresa_id=1 AND origem='VR_COMERCIAL' AND CMCONTADOR=15");
-        $total = 0;
+        $inserir = $pdo->prepare("INSERT INTO armazem_conciliacao_recebimentos
+            (empresa_id, origem, CMCONTADOR, data_venda, data_prevista, valor_bruto, valor_desconto,
+            valor_liquido, identificador, numero_estabelecimento, id_transacao, arquivo_origem, descricao,
+            pagador, parcela, total_parcelas, status, tipo_operacao, bandeira)
+            VALUES (1,'VR_COMERCIAL',15,?,?,?,?,?,?,?,?,?,?,'VR',1,1,'APROVADA','D','VR')");
+        $novos = $total = 0;
         foreach ($guias as $guia) {
             if ($guia['motivo']) throw new RuntimeException($guia['motivo']);
+            if ($guia['criar']) {
+                $numero = $guia['numero'];
+                $inserir->execute([$guia['data'].' 00:00:00', $guia['prevista'], vrDecimal($guia['centavos']),
+                    vrDecimal($guia['taxa']), vrDecimal($guia['liquido']), 'VR_COMERCIAL:GUIA:'.VR_COMERCIAL_CNPJ.':'.$numero,
+                    VR_COMERCIAL_CNPJ, $numero, $arquivo, 'VR Alimentacao PAT - Guia '.$numero]);
+                $novos++;
+            }
             foreach ($guia['alteracoes'] as $dados) {
                 $stmt->execute($dados);
                 $total++;
             }
         }
         $pdo->commit();
-        return $total;
+        return [$novos, $total];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
+    } finally {
+        if ($trava) $pdo->query("SELECT RELEASE_LOCK('superdunga_vr_comercial_e1')");
     }
 }
