@@ -278,7 +278,8 @@ def enviar_cr_ativos(tabela):
         if not isinstance(ids, list):
             raise Exception(f"Resposta invalida da API {tabela}_ativos")
 
-        if tabela == "cr003" and not ids:
+        if tabela in ("cr001", "cr003") and not ids:
+            print(f"{nome}: foto vazia; exclusoes ignoradas")
             registrar_log(nome + "_ATIVOS", 0, "OK", "Foto vazia; exclusoes ignoradas")
             return
         print(f"{nome} ativos no Firebird no periodo: {len(ids)}")
