@@ -57,8 +57,8 @@ sort($cms, SORT_NUMERIC);
 require '../../layout/header.php';
 ?>
 <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
-    <h1 class="h4 fw-bold mb-0">Configuração de Recebíveis</h1>
-    <a class="btn btn-outline-secondary btn-sm" href="menu_financeiro.php">Voltar</a>
+    <h1 class="h4 fw-bold mb-0">Configuração das contas dos recebíveis</h1>
+    <a class="btn btn-outline-secondary btn-sm" href="contas_receber.php">Voltar</a>
 </div>
 <?php if (!$instalado): ?>
 <div class="alert alert-warning" role="status"><strong>Somente consulta.</strong> As contas abaixo são as registradas nos recebimentos. A edição depende da instalação das tabelas de configuração.</div>

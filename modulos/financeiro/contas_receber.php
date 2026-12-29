@@ -24,6 +24,14 @@ $opcoes = [
         'botao' => 'btn-success',
     ],
     [
+        'titulo' => 'Configuração das contas dos recebíveis',
+        'descricao' => 'Defina as contas intermediárias e de baixa por origem e CM.',
+        'href' => 'config_recebiveis.php',
+        'modulo' => 'financeiro_config_recebiveis',
+        'icone' => 'CF',
+        'botao' => 'btn-primary',
+    ],
+    [
         'titulo' => 'Clientes com Fechamento Mensal',
         'descricao' => 'Selecione na CR002 os clientes que receberao a relacao mensal de compras pelo WhatsApp.',
         'href' => 'clientes_fechamento_mensal.php',

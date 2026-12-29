@@ -9,7 +9,7 @@ define('SISTEMA_MODULOS_CONFIG_CARREGADO', true);
 function sistemaModulosPadrao(): array
 {
     $novos = [
-        ['codigo' => 'financeiro_config_recebiveis', 'grupo' => 'Financeiro', 'nome' => 'Configuração de Recebíveis', 'url' => 'modulos/financeiro/config_recebiveis.php', 'ordem' => 288],
+        ['codigo' => 'financeiro_config_recebiveis', 'grupo' => 'Financeiro', 'nome' => 'Configuração das contas dos recebíveis', 'url' => 'modulos/financeiro/config_recebiveis.php', 'ordem' => 288],
         ['codigo' => 'fechamento_vr_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - VR Comercial', 'url' => 'modulos/fechamentodecaixa/importar_vr_comercial.php', 'ordem' => 132],
         ['codigo' => 'fechamento_ticket_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - Ticket Comercial', 'url' => 'modulos/fechamentodecaixa/importar_ticket_comercial.php', 'ordem' => 131],
         ['codigo' => 'fechamento_ivb_configuracao', 'grupo' => 'Fechamento', 'nome' => 'IVB - Configuração', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=configuracao', 'ordem' => 161, 'perfis' => ['MASTER'], 'piloto_ivb' => true],
