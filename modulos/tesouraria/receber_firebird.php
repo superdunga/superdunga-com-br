@@ -1572,6 +1572,70 @@ elseif ($tabela === 'cr001') {
 
     garantirControleExclusaoCR001($pdo_master);
 
+    // As tres cargas enviam SELECT *. Nunca usar nomes do JSON como SQL.
+    $baseCr = [
+        'EMPRESA', 'CRCONTADOR', 'DTVENDA', 'NUMPARCELA', 'NOTAFISCAL',
+        'TITULO', 'VALORVENDA', 'CLICONTADOR', 'CMCONTADOR', 'OBSERVACAO',
+        'NUMCH', 'DTEMISSAO', 'VLRPARCELA', 'PARCELA', 'DTVENC',
+        'VLRRESTANTE', 'VLRPAGO', 'DTPAGTO', 'STATUS', 'TIPODOCORIGEM',
+        'NUMDOCORIGEM', 'TIPOCR', 'REGSTAMP', 'USERLANC', 'TIPOES',
+        'DTLANC', 'CHAVEINTEGRACAO',
+    ];
+    $adicionais = [
+        'CONTROLE', 'DESCONTO', 'SELECAO', 'NUMCONTA', 'NOMEBANCO',
+        'TURNOCX', 'OBSBAIXA', 'ROMANEIO', 'IMPRIMIRNF', 'BOLETOIMP',
+        'CRCUSTODIADO', 'CRDESCONTADO', 'CRCARTORIO', 'CRPROTESTO', 'CRDEVOLVIDO',
+        'CRSEMFUNDO', 'VLRCUSTODIA', 'DTCUSTODIA', 'PJUROSDESC', 'VJUROSDESC',
+        'VALORDESC', 'DTDESCONTO', 'OBSCHEQUE', 'CLASSIFICACAO', 'NUMEROBANCO',
+        'TEMPVALOR', 'GERACOMISSAO', 'CAIXAANTECIPADO', 'CHEQPROPRIO', 'DTBOLETOIMP',
+        'MANIFESTO', 'TIPOFATORIGEM', 'NUMFATORIGEM', 'NUMFAT', 'NUMFATLIG',
+        'TIPORECEBFAT', 'TIPORECEBLIG', 'REGIMPORT', 'REGDISAB', 'NUMPEDIDO',
+        'CPFCHEQUE', 'BANCODESCONTO', 'OBSBANCO', 'CHEQENV', 'DATAENV',
+        'TITULORECEBIVEL', 'USERALT', 'VENDEDOR', 'DIASDESCONTO', 'DTALT',
+        'IDENTIFICACAO', 'CONTROLEAP', 'VALORAP', 'GERADOAP', 'USERDESCONTO',
+        'AGENCIA', 'GERADOCHDV', 'NUMGERADOCHDV', 'VLRDESPCARTORIO', 'VLROUTRASDESP',
+        'GRUPOCONTA', 'COTACONTA', 'REAJUSTAR', 'MARCACONTADOR', 'MODELOCONTADOR',
+        'PARCAVULSA', 'MOTOAPREENDIDA', 'RETIRADODESCDUPLICATA', 'DTRETIRADODESCDUPLICATA', 'COTACONTA2',
+        'OBSCARTACOBRANCA', 'CRREJEITADO', 'ARQUIVADOCONCESS', 'PONTOVENDACONCESS', 'TIPOCLIENTECONCESS',
+        'NUMEROCARNE', 'CARNEIMP', 'DTCARNEIMP', 'VINCULADO', 'PREVISAO',
+        'REGEXPORT', 'BANCOCUSTODIA', 'ENVIODEBITOAUT', 'COMISSAOCR', 'CRPROTESTAVEL',
+        'CRREEMBOLSADO', 'AGENCIADEBITOAUT', 'CONTADEBITOAUT', 'BANCODEBITOAUT', 'IDENTIFICADORDEBITOAUT',
+        'DTVENCAP', 'CHCANCELADO', 'CHREAPRESENTADO', 'NUMAUTORIZACAO', 'USERIMPBOLETO',
+        'USERIMPCARNE', 'NUMDEPOSITO', 'RENEGOCIADA', 'CODIGOCEDENTE', 'NUMSEQREMESSA',
+        'TIPOPARCELA', 'DIAPARCELAS', 'TIPOPARCELACONCESS', 'SPC', 'DTSPC',
+        'SERASA', 'DTSERASA', 'CODMOVRETBOLBANCO', 'ENVIADOREMESSA', 'MOVCONTADOR',
+        'NUMCEMIG', 'LINHADIGITAVEL', 'POSCONTADOR', 'DTREMESSA', 'USERREMESSA',
+        'DTCHREAPRESENTADO', 'NSU', 'BANDEIRA', 'EMAILENVIADO', 'DTENVIOEMAIL',
+        'USEREMAIL', 'OBRACONTADOR', 'MOTIVOCHDEV', 'CODIGOBARRAS', 'QRCODEEMV',
+        'QRCODEURL', 'QRCODETXID', 'CODBANDEIRA', 'CNPJADM', 'PARCELACONTROLE',
+    ];
+    $novaVersao = [
+        'IDENTIFICADORBOLETOBANCO', 'WHATSAPPENVIADO', 'BOLETOVERSAO', 'DTENVIOWHATSAPP', 'VALORBYTE',
+    ];
+    $primeira = reset($dados);
+    $ampliada = is_array($primeira) && count(array_intersect_key($primeira, array_flip($adicionais))) > 0;
+    $extras = $ampliada ? $adicionais : [];
+    if (is_array($primeira) && array_intersect_key($primeira, array_flip($novaVersao))) {
+        $extras = array_merge($adicionais, $novaVersao);
+    }
+    $esperados = array_flip(array_merge($baseCr, $extras));
+    foreach ($dados as $linha) {
+        if (!is_array($linha) || array_diff_key($esperados, $linha)
+            || empty($linha['CRCONTADOR']) || !in_array($linha['EMPRESA'], [1,4,5], true)
+            || $linha['EMPRESA'] !== (int)($_GET['empresa'] ?? 0)
+            || array_diff_key($linha, $esperados)) {
+            http_response_code(400);
+            echo json_encode(['erro'=>'Layout ou empresa CR001 invalida']);
+            exit;
+        }
+    }
+    $colunasCr = $valoresCr = $atualizarCr = '';
+    foreach ($extras as $campo) {
+        $colunasCr .= ", `$campo`";
+        $valoresCr .= ", :$campo";
+        $atualizarCr .= ", `$campo` = VALUES(`$campo`)";
+    }
+
     $sql = "
         INSERT INTO armazem_cr001 (
             EMPRESA, CRCONTADOR, DTVENDA, NUMPARCELA, NOTAFISCAL,
@@ -1579,7 +1643,7 @@ elseif ($tabela === 'cr001') {
             OBSERVACAO, NUMCH, DTEMISSAO, VLRPARCELA, PARCELA,
             DTVENC, VLRRESTANTE, VLRPAGO, DTPAGTO, STATUS,
             TIPODOCORIGEM, NUMDOCORIGEM, TIPOCR,
-            REGSTAMP, USERLANC, TIPOES, DTLANC, CHAVEINTEGRACAO,
+            REGSTAMP, USERLANC, TIPOES, DTLANC, CHAVEINTEGRACAO{$colunasCr},
             excluido_firebird, data_exclusao_firebird, motivo_sync, ultima_presenca_firebird
         ) VALUES (
             :EMPRESA, :CRCONTADOR, :DTVENDA, :NUMPARCELA, :NOTAFISCAL,
@@ -1587,7 +1651,7 @@ elseif ($tabela === 'cr001') {
             :OBSERVACAO, :NUMCH, :DTEMISSAO, :VLRPARCELA, :PARCELA,
             :DTVENC, :VLRRESTANTE, :VLRPAGO, :DTPAGTO, :STATUS,
             :TIPODOCORIGEM, :NUMDOCORIGEM, :TIPOCR,
-            :REGSTAMP, :USERLANC, :TIPOES, :DTLANC, :CHAVEINTEGRACAO,
+            :REGSTAMP, :USERLANC, :TIPOES, :DTLANC, :CHAVEINTEGRACAO{$valoresCr},
             'N', NULL, NULL, NOW()
         )
         ON DUPLICATE KEY UPDATE
@@ -1661,48 +1725,73 @@ elseif ($tabela === 'cr001') {
             excluido_firebird = 'N',
             data_exclusao_firebird = NULL,
             motivo_sync = NULL,
-            ultima_presenca_firebird = NOW()
+            ultima_presenca_firebird = NOW(){$atualizarCr}
     ";
 
-    $stmt = $pdo_master->prepare($sql);
-
-    foreach ($dados as $d) {
-
-        if (empty($d['CRCONTADOR'])) {
-            continue;
+    $pdo_master->beginTransaction();
+    try {
+        // CONTROLE no LJ e inteiro; identificadores textuais sao de Mov/Baixa.
+        if ($extras) {
+            $idsCr = array_column($dados, 'CRCONTADOR');
+            $placeholders = implode(',', array_fill(0, count($idsCr), '?'));
+            $localCr = $pdo_master->prepare("SELECT CRCONTADOR FROM armazem_cr001
+                WHERE EMPRESA = ? AND CRCONTADOR IN ($placeholders)
+                AND CONTROLE REGEXP '[A-Za-z_]' LIMIT 1 FOR UPDATE");
+            $localCr->execute(array_merge([$primeira['EMPRESA']], $idsCr));
+            if ($localCr->fetchColumn() !== false) {
+                throw new RuntimeException('Conflito com titulo local');
+            }
         }
+        $stmt = $pdo_master->prepare($sql);
 
-        $stmt->execute([
-            ':EMPRESA' => $d['EMPRESA'] ?? null,
-            ':CRCONTADOR' => $d['CRCONTADOR'] ?? null,
-            ':DTVENDA' => $d['DTVENDA'] ?? null,
-            ':NUMPARCELA' => $d['NUMPARCELA'] ?? null,
-            ':NOTAFISCAL' => $d['NOTAFISCAL'] ?? null,
-            ':TITULO' => $d['TITULO'] ?? null,
-            ':VALORVENDA' => $d['VALORVENDA'] ?? null,
-            ':CLICONTADOR' => $d['CLICONTADOR'] ?? null,
-            ':CMCONTADOR' => $d['CMCONTADOR'] ?? null,
-            ':OBSERVACAO' => $d['OBSERVACAO'] ?? null,
-            ':NUMCH' => $d['NUMCH'] ?? null,
-            ':DTEMISSAO' => $d['DTEMISSAO'] ?? null,
-            ':VLRPARCELA' => $d['VLRPARCELA'] ?? null,
-            ':PARCELA' => $d['PARCELA'] ?? null,
-            ':DTVENC' => $d['DTVENC'] ?? null,
-            ':VLRRESTANTE' => $d['VLRRESTANTE'] ?? null,
-            ':VLRPAGO' => $d['VLRPAGO'] ?? null,
-            ':DTPAGTO' => $d['DTPAGTO'] ?? null,
-            ':STATUS' => $d['STATUS'] ?? null,
-            ':TIPODOCORIGEM' => $d['TIPODOCORIGEM'] ?? null,
-            ':NUMDOCORIGEM' => $d['NUMDOCORIGEM'] ?? null,
-            ':TIPOCR' => $d['TIPOCR'] ?? null,
-            ':REGSTAMP' => $d['REGSTAMP'] ?? null,
-            ':USERLANC' => $d['USERLANC'] ?? null,
-            ':TIPOES' => $d['TIPOES'] ?? null,
-            ':DTLANC' => $d['DTLANC'] ?? null,
-            ':CHAVEINTEGRACAO' => $d['CHAVEINTEGRACAO'] ?? null
-        ]);
+        foreach ($dados as $d) {
 
-        $processados++;
+            if (empty($d['CRCONTADOR'])) {
+                continue;
+            }
+
+            $paramsCr = [
+                ':EMPRESA' => $d['EMPRESA'] ?? null,
+                ':CRCONTADOR' => $d['CRCONTADOR'] ?? null,
+                ':DTVENDA' => $d['DTVENDA'] ?? null,
+                ':NUMPARCELA' => $d['NUMPARCELA'] ?? null,
+                ':NOTAFISCAL' => $d['NOTAFISCAL'] ?? null,
+                ':TITULO' => $d['TITULO'] ?? null,
+                ':VALORVENDA' => $d['VALORVENDA'] ?? null,
+                ':CLICONTADOR' => $d['CLICONTADOR'] ?? null,
+                ':CMCONTADOR' => $d['CMCONTADOR'] ?? null,
+                ':OBSERVACAO' => $d['OBSERVACAO'] ?? null,
+                ':NUMCH' => $d['NUMCH'] ?? null,
+                ':DTEMISSAO' => $d['DTEMISSAO'] ?? null,
+                ':VLRPARCELA' => $d['VLRPARCELA'] ?? null,
+                ':PARCELA' => $d['PARCELA'] ?? null,
+                ':DTVENC' => $d['DTVENC'] ?? null,
+                ':VLRRESTANTE' => $d['VLRRESTANTE'] ?? null,
+                ':VLRPAGO' => $d['VLRPAGO'] ?? null,
+                ':DTPAGTO' => $d['DTPAGTO'] ?? null,
+                ':STATUS' => $d['STATUS'] ?? null,
+                ':TIPODOCORIGEM' => $d['TIPODOCORIGEM'] ?? null,
+                ':NUMDOCORIGEM' => $d['NUMDOCORIGEM'] ?? null,
+                ':TIPOCR' => $d['TIPOCR'] ?? null,
+                ':REGSTAMP' => $d['REGSTAMP'] ?? null,
+                ':USERLANC' => $d['USERLANC'] ?? null,
+                ':TIPOES' => $d['TIPOES'] ?? null,
+                ':DTLANC' => $d['DTLANC'] ?? null,
+                ':CHAVEINTEGRACAO' => $d['CHAVEINTEGRACAO'] ?? null
+            ];
+            foreach ($extras as $campo) {
+                $paramsCr[':' . $campo] = $d[$campo];
+            }
+            $stmt->execute($paramsCr);
+
+            $processados++;
+        }
+        $pdo_master->commit();
+    } catch (Throwable $e) {
+        if ($pdo_master->inTransaction()) $pdo_master->rollBack();
+        http_response_code(500);
+        echo json_encode(['erro'=>'Falha ao gravar lote CR001', 'processados'=>0]);
+        exit;
     }
 }
 

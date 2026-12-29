@@ -642,14 +642,14 @@ try:
         "bnc005"
     )
 
-    processar_tabela(
+    cr001_ok = processar_tabela(
         "CR001",
         "http://127.0.0.1:5000/dados/cr001",
         "cr001",
         forcar_completo=EXECUTAR_COMPLETO
     )
 
-    if EXECUTAR_COMPLETO:
+    if EXECUTAR_COMPLETO and cr001_ok:
         enviar_cr_ativos("cr001")
     else:
         print("Modo rapido: pulando verificacao de excluidos CR001.")

@@ -777,41 +777,33 @@ def dados_est008():
 
 @app.route("/dados/cr001", methods=["GET"])
 def dados_cr001():
+    from datetime import datetime
+    from decimal import Decimal
+
+    empresa = request.args.get("empresa", default=1, type=int)
+    if empresa not in (1, 6):
+        return jsonify({"erro": "Empresa invalida"}), 400
+    marca = request.args.get("ultima_regstamp", "1900-01-01 00:00:00")
+    sql = "SELECT * FROM CR001 WHERE EMPRESA = ?"
+    params = [empresa]
+    if marca != "1900-01-01 00:00:00":
+        # Rele empates e permite retomar um envio interrompido entre lotes.
+        sql += " AND REGSTAMP >= ?"
+        params.append(datetime.fromisoformat(marca))
+    sql += " ORDER BY REGSTAMP, CRCONTADOR"
+    con = conectar()
     try:
-        ultima_regstamp = request.args.get("ultima_regstamp", default="1900-01-01 00:00:00", type=str)
-        empresa = empresa_requisitada()
-
-        con = conectar()
         cursor = con.cursor()
-
-        filtro_empresa = " AND EMPRESA = ?" if empresa is not None else ""
-        parametros = [ultima_regstamp]
-        if empresa is not None:
-            parametros.append(empresa)
-        sql = f"""
-            SELECT *
-            FROM CR001
-            WHERE REGSTAMP >= DATEADD(1 SECOND TO CAST(? AS TIMESTAMP))
-            {filtro_empresa}
-            ORDER BY REGSTAMP
-        """
-
-        cursor.execute(sql, tuple(parametros))
-
-        colunas = [desc[0] for desc in cursor.description]
-        dados = []
-
-        for row in cursor.fetchall():
-            registro = {}
-            for i, valor in enumerate(row):
-                registro[colunas[i]] = tratar_valor(valor)
-            dados.append(registro)
-
+        cursor.execute(sql, tuple(params))
+        campos = [col[0].strip() for col in cursor.description]
+        return jsonify([{
+            campo: (format(valor, "f") if isinstance(valor, Decimal) else
+                    valor.strftime("%Y-%m-%d %H:%M:%S.%f") if isinstance(valor, datetime) else
+                    tratar_valor(valor))
+            for campo, valor in zip(campos, row)
+        } for row in cursor])
+    finally:
         con.close()
-        return jsonify(dados)
-
-    except Exception as e:
-        return jsonify({"erro": str(e)}), 500
 
 
 @app.route("/dados/cr001_ativos", methods=["GET"])

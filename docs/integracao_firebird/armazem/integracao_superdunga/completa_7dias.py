@@ -55,7 +55,7 @@ def ler(con, nome, regra, periodo, converter, origem=1, destino=1):
         cur = con.cursor()
         cur.execute(*sql_tabela(nome, regra, periodo, origem))
         campos = [c[0].strip() for c in cur.description]
-        if nome == "cr003":
+        if nome in ("cr001", "cr003"):
             from decimal import Decimal
 
             def converter_cr(valor):

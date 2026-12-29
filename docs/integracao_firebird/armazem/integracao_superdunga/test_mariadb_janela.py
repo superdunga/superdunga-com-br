@@ -54,7 +54,55 @@ def teste(base):
           bnc001_movcontador INT, conciliado CHAR(1));
         CREATE TABLE financeiro_extrato_conciliacoes_log (empresa_id INT, cbcontador INT,
           extrato_id INT,movcontador INT,tipo_match VARCHAR(60),usuario_id INT);
-        CREATE TABLE armazem_cr001 (EMPRESA INT,CRCONTADOR INT,DTLANC DATETIME,REGSTAMP DATETIME);
+        CREATE TABLE armazem_cr001 (EMPRESA INT,
+            CRCONTADOR INT,
+            DTVENDA DATETIME,
+            NUMPARCELA INT,
+            NOTAFISCAL VARCHAR(20),
+            TITULO VARCHAR(20),
+            VALORVENDA DECIMAL(15,4),
+            CLICONTADOR INT,
+            CMCONTADOR INT,
+            OBSERVACAO VARCHAR(250),
+            NUMCH VARCHAR(20),
+            DTEMISSAO DATETIME,
+            VLRPARCELA DECIMAL(15,4),
+            PARCELA VARCHAR(7),
+            DTVENC DATETIME,
+            VLRRESTANTE DECIMAL(15,4),
+            VLRPAGO DECIMAL(15,4),
+            DTPAGTO DATETIME,
+            STATUS CHAR(2),
+            TIPODOCORIGEM VARCHAR(5),
+            NUMDOCORIGEM INT,
+            TIPOCR CHAR(2),
+            REGSTAMP DATETIME,
+            USERLANC INT,
+            TIPOES INT,
+            DTLANC DATETIME,
+            CHAVEINTEGRACAO VARCHAR(50),
+            CONTROLE VARCHAR(60),
+            DTALT DATETIME,
+            USERALT INT,
+            CBCONTADOR INT,
+            recebimento_id INT,
+            enviado_firebird CHAR(1),
+            data_envio_firebird datetime,
+            tentativa_envio int default 0,
+            erro_envio text,
+            validado char(1),
+            usuario_validacao int,
+            data_validacao datetime,
+            cm_original int,
+            financeiro_verificado char(1),
+            financeiro_verificado_por int,
+            financeiro_verificado_em datetime,
+            excluido_firebird char(1) DEFAULT 'N',
+            data_exclusao_firebird datetime,
+            motivo_sync varchar(100),
+            ultima_presenca_firebird datetime,
+            PRIMARY KEY(EMPRESA,
+            CRCONTADOR));
         CREATE TABLE armazem_est007 (EMPRESA INT,VENDACONTADOR INT,DTEMISSAO DATETIME);
         CREATE TABLE armazem_est008 (EMPRESA INT,ITEMVENDACONTADOR INT,VENDACONTA INT,PRODUTO INT,
           REGSTAMP DATETIME,excluido_firebird CHAR(1),data_exclusao_firebird DATETIME,
@@ -62,7 +110,7 @@ def teste(base):
         INSERT INTO armazem_bnc001 VALUES (1,1,NOW(),NULL,NULL),(1,2,NOW(),NULL,NULL),
         (1,3,'2020-01-01',NULL,NULL),(2,4,NOW(),NULL,NULL);
         INSERT INTO financeiro_extrato_bancario SELECT MOVCONTADOR,1,EMPRESA,MOVCONTADOR,'S' FROM armazem_bnc001;
-        INSERT INTO armazem_cr001 SELECT EMPRESA,MOVCONTADOR,DTLANC,NULL FROM armazem_bnc001;
+        INSERT INTO armazem_cr001 (EMPRESA,CRCONTADOR,DTLANC,REGSTAMP) SELECT EMPRESA,MOVCONTADOR,DTLANC,NULL FROM armazem_bnc001;
         INSERT INTO armazem_est007 SELECT EMPRESA,55908+MOVCONTADOR,DTLANC FROM armazem_bnc001;
         INSERT INTO armazem_est008 SELECT EMPRESA,55908+MOVCONTADOR,MOVCONTADOR,100,NULL,'N',NULL,NULL,NULL FROM armazem_bnc001;
         """)
@@ -112,6 +160,27 @@ def teste(base):
                                ('SELECT CRCONTADOR FROM armazem_cr001 WHERE excluido_firebird="S"','2'),
                                ('SELECT VENDACONTA FROM armazem_est008 WHERE ausente_est008_contagem>0','2')]:
             assert sql('USE isolado;'+query)==expected,query
+        sql('USE isolado;'+(j.BASE.parents[1]/'cr001/ampliar_cr001.sql').read_text())
+        nomes=sql('USE isolado; SHOW COLUMNS FROM armazem_cr001').splitlines()
+        campos=[s.split()[0] for s in nomes if s.split()[0].isupper() and s.split()[0]!='CBCONTADOR']
+        assert len(nomes)==179 and len(campos)==162
+        for empresa in (1,4,5):
+            row=dict.fromkeys(campos)
+            if empresa==1:
+                for col in ('IDENTIFICADORBOLETOBANCO','WHATSAPPENVIADO','BOLETOVERSAO','DTENVIOWHATSAPP','VALORBYTE'):
+                    del row[col]
+            else:
+                row['VALORBYTE']=empresa
+            row.update(EMPRESA=empresa,CRCONTADOR=7777,NSU='000042',VLRPAGO='1.12345678',CMCONTADOR=14)
+            url=f'http://127.0.0.1:{port}/receber_firebird.php?tabela=cr001&empresa={empresa}'
+            for nsu in ('000042','000043'):
+                row['NSU']=nsu
+                with urlopen(Request(url,j.serializar([row]),{'Content-Type':'application/json'}),timeout=10) as resp:
+                    assert 'erro' not in json.loads(resp.read())
+                if nsu=='000042':
+                    sql(f'USE isolado; UPDATE armazem_cr001 SET CBCONTADOR=55,recebimento_id=777 WHERE EMPRESA={empresa} AND CRCONTADOR=7777')
+        assert sql("USE isolado; SELECT GROUP_CONCAT(IFNULL(VALORBYTE,0) ORDER BY EMPRESA) FROM armazem_cr001 "
+                   "WHERE CRCONTADOR=7777 AND NSU='000043' AND VLRPAGO=1.12345678 AND CBCONTADOR=55 AND recebimento_id=777")=='0,4,5'
     finally:
         if php:
             php.terminate()
