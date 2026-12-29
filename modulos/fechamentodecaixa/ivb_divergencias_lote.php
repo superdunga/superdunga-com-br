@@ -55,6 +55,7 @@ $sugestoesDivergenciaIvb = [
 $criteriosSubstitutoIvb = [
     'mesmo_grupo_ncm_faixa_preco' => 'Mesmo grupo, mesmo NCM e faixa de preço',
     'mesmo_ncm_faixa_preco' => 'Mesmo NCM e faixa de preço, qualquer grupo',
+    'mesmo_ncm_com_saldo' => 'Mesmo NCM, sem restrição de grupo ou preço',
     'mesmo_grupo_faixa_preco' => 'Mesmo grupo e faixa de preço',
     'qualquer_grupo_faixa_preco' => 'Qualquer grupo na faixa de preço',
     'qualquer_grupo_com_saldo' => 'Qualquer grupo com saldo',

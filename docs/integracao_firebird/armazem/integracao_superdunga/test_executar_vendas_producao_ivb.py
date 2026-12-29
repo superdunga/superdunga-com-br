@@ -260,20 +260,35 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         cursor.fetchall.side_effect = [
             [principal],
             [principal, ('000003', 'Mesmo preco', Decimal('8'))],
+            [principal, ('000005', 'Mesmo NCM', Decimal('7'))],
             [principal, ('000003', 'Mesmo preco', Decimal('8')), ('000004', 'Outro grupo', Decimal('6'))],
         ]
         resultado = sugerir(cursor, '000001', Decimal('2'), listar_alternativas=True)
         self.assertEqual('000002', resultado['codigo'])
         self.assertEqual('mesmo_grupo_ncm_faixa_preco', resultado['criterio'])
         self.assertEqual('mesmo_ncm_faixa_preco', resultado['alternativas'][0]['criterio'])
-        self.assertEqual('qualquer_grupo_com_saldo', resultado['alternativas'][1]['criterio'])
-        for chamada in cursor.execute.call_args_list[1:3]:
+        self.assertEqual('mesmo_ncm_com_saldo', resultado['alternativas'][1]['criterio'])
+        self.assertEqual('qualquer_grupo_com_saldo', resultado['alternativas'][2]['criterio'])
+        for chamada in cursor.execute.call_args_list[1:4]:
             self.assertIn('TRIM(E.NCM) = ?', chamada.args[0])
             self.assertIn('02071422', chamada.args[1])
         self.assertNotIn('E.NCM', cursor.execute.call_args.args[0])
-        self.assertEqual(['000003', '000004'], [a['codigo'] for a in resultado['alternativas']])
+        self.assertEqual(['000003', '000005', '000004'], [a['codigo'] for a in resultado['alternativas']])
 
-    def test_sem_ncm_so_terceira_prioridade(self):
+    def test_previa_128798_mesmo_ncm_sem_grupo_ou_preco(self):
+        cursor = Mock()
+        cursor.fetchone.side_effect = [(1, 3, 'UN', '19019020'), None, None,
+                                        ('004009', 'SACHE D. DE LEITE FLAMBOYANT', Decimal('455.26'))]
+        resultado = sugerir(cursor, '002605', Decimal('1'), leitura_producao=True)
+        self.assertEqual('004009', resultado['codigo'])
+        self.assertEqual('mesmo_ncm_com_saldo', resultado['criterio'])
+        sql, args = cursor.execute.call_args.args
+        self.assertNotIn('E.GRUPO', sql)
+        self.assertNotIn('PVENDA1', sql)
+        self.assertIn('E.SALDO >= ?', sql)
+        self.assertEqual(('19019020', Decimal('1')), args[-2:])
+
+    def test_sem_ncm_so_quarta_prioridade(self):
         for ncm in (None, '   '):
             cursor = Mock()
             cursor.fetchone.side_effect = [(2, 10, 'UN', ncm), ('000002', 'Alternativa', 9)]

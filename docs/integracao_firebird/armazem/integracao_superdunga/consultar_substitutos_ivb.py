@@ -73,6 +73,7 @@ def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=Fa
             etapas.append(('mesmo_grupo_ncm_faixa_preco', ' AND E.GRUPO = ?' + mesmo_ncm,
                            (grupo, ncm, inferior, superior)))
         etapas.append(('mesmo_ncm_faixa_preco', mesmo_ncm, (ncm, inferior, superior)))
+        etapas.append(('mesmo_ncm_com_saldo', ' AND TRIM(E.NCM) = ?', (ncm,)))
     etapas.append(('qualquer_grupo_com_saldo', '', ()))
     opcoes = {}
     limite = 4 if listar_alternativas else 1
