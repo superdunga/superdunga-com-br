@@ -249,6 +249,15 @@ PHP
         conferirVendasManual(422, ivbVendasPedir($selecao, 7, $novo, $inicio, $fim, $config, $marcar + ['vendas_sugestoes' => $ids])[0]);
     }
     $marcar['vendas_sugestoes'] = '[42]';
+    $mista = $selecao;
+    $mista['pedidos'][$codigo]['trocas'] = [];
+    $mista['pedidos'][$codigo]['resultado']['pendencias'][0]['sugestao']['criterio'] = 'mesmo_ncm_faixa_preco';
+    $mista['pedidos'][$codigo]['resultado']['pendencias'][0]['outros_produtos'][0]['sugestao']['criterio'] = 'mesmo_ncm_com_saldo';
+    foreach (['sem', 'invalido', 'qualquer_grupo_com_saldo'] as $tipoTeste) {
+        conferirVendasManual(422, ivbVendasPedir($mista, 7, $novo, $inicio, $fim, $config, $marcar + ['tipo_sugestao' => $tipoTeste])[0]);
+    }
+    conferirVendasManual(202, ivbVendasPedir($mista, 7, $novo, $inicio, $fim, $config, $marcar + ['tipo_sugestao' => 'mesmo_ncm_com_saldo'])[0]);
+    conferirVendasManual([['origem' => 42, 'produto' => '000008', 'codigo' => '000009']], $mista['pedidos'][$novo]['trocas']);
     conferirVendasManual(422, ivbVendasPedir($selecao, 7, $novo, $inicio, $fim, $config, $marcar + ['excluidas' => '[42]'])[0]);
     conferirVendasManual(202, ivbVendasPedir($selecao, 7, $novo, $inicio, $fim, $config, $marcar)[0]);
     conferirVendasManual([$trocaManual, ['origem' => 42, 'produto' => '000008', 'codigo' => '000009']], $selecao['pedidos'][$novo]['trocas']);
@@ -383,7 +392,7 @@ PHP
     ob_start();
     require $mod . '/ivb_vendas_manual_painel.php';
     $tela = ob_get_clean();
-    foreach (['Critério: Mesmo grupo e faixa de preço</small>', 'saldo 8 · Critério: Faixa de preço, sem exigir o mesmo grupo',
+    foreach (['data-ivb-tipo', 'data-por-tipo', 'data-tipos=', 'Critério: Mesmo grupo e faixa de preço</small>', 'saldo 8 · Critério: Faixa de preço, sem exigir o mesmo grupo',
               'saldo 5 · Critério: Saldo suficiente, sem restrição de grupo ou preço',
               'Critério: Não identificado nesta prévia</small>'] as $texto) {
         if (strpos($tela, $texto) === false) { throw new RuntimeException('Critério ausente na tela: ' . $texto); }

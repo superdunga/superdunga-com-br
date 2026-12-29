@@ -6,6 +6,12 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
     const sugestoes = painel.querySelector('[data-ivb-sugestoes]');
     const aceitar = sugestoes && sugestoes.querySelector('button');
     const contagens = sugestoes && JSON.parse(sugestoes.dataset.contagens || '{}');
+    const tipo = painel.querySelector('[data-ivb-tipo]');
+    const porTipo = sugestoes && JSON.parse(sugestoes.dataset.porTipo || '{}');
+    function quantidadeSugestoes(id) {
+        const mapa = tipo && tipo.value ? porTipo[tipo.value] : contagens;
+        return mapa && mapa[id] || 0;
+    }
     const tabela = painel.querySelector('[data-ivb-tabela]');
     const vazio = painel.querySelector('[data-ivb-vazio]');
     const marcadas = painel.querySelectorAll('input[name="vendas[]"]');
@@ -45,8 +51,8 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
             excluir.textContent = 'Excluir da prévia (' + escolhidas.length + ')';
         }
         if (sugestoes) {
-            const ids = escolhidas.filter(c => contagens[c.value]).map(c => Number(c.value));
-            const total = ids.reduce((soma, id) => soma + contagens[id], 0);
+            const ids = escolhidas.filter(c => quantidadeSugestoes(c.value)).map(c => Number(c.value));
+            const total = ids.reduce((soma, id) => soma + quantidadeSugestoes(id), 0);
             sugestoes.querySelector('[name="vendas_sugestoes"]').value = JSON.stringify(ids);
             aceitar.disabled = !total;
             aceitar.textContent = 'Aceitar sugestões das selecionadas (' + total + ')' +
@@ -71,14 +77,18 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
         vendas.forEach(function (venda) {
             const foraDoCm = cm && cm.value && !venda.dataset.cms.split(',').includes(cm.value);
             const excluida = venda.dataset.excluida === '1';
-            const corresponde = !foraDoCm && (!filtro || venda.dataset.excluida === filtro);
+            const foraDoTipo = tipo && tipo.value && !venda.dataset.tipos.split(',').includes(tipo.value);
+            const corresponde = !foraDoCm && !foraDoTipo && (!filtro || venda.dataset.excluida === filtro);
             if (corresponde) {
                 contadores.todas++;
                 contadores[venda.dataset.ivbVenda]++;
             }
             const campo = venda.querySelector('[data-ivb-selecionar]');
             venda.hidden = !corresponde || (modo !== 'todas' && venda.dataset.ivbVenda !== modo);
-            if (!venda.hidden && !excluida && contagens) total += contagens[venda.dataset.origem] || 0;
+            if (!venda.hidden && !excluida && contagens) total += quantidadeSugestoes(venda.dataset.origem);
+            venda.querySelectorAll('[data-ivb-aceite-tipo]').forEach(botao => {
+                botao.hidden = !!(tipo && tipo.value && tipo.value !== botao.dataset.ivbAceiteTipo);
+            });
             if (campo) {
                 campo.disabled = venda.hidden || excluida;
                 if (campo.disabled) campo.checked = false;
@@ -133,6 +143,7 @@ document.querySelectorAll('[data-ivb-revisao]').forEach(function (painel) {
         evento.target.appendChild(campo);
     });
     if (cm) cm.addEventListener('change', function () { filtrar(modoAtual); });
+    if (tipo) tipo.addEventListener('change', function () { filtrar(modoAtual); });
     if (exclusao) exclusao.addEventListener('change', function () { filtrar(modoAtual); });
     if (todas) {
         painel.querySelector('[data-ivb-acoes]').hidden = false;

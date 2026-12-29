@@ -227,6 +227,13 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
         $novasSugestoes = $podeUsarPrevia ? ivbVendasSugestoesNovas($resultadoVenda, $pedidoVenda['trocas']) : [];
         $totalSugestoesVenda = count($novasSugestoes);
         $sugestoesPorVenda = array_count_values(array_column($novasSugestoes, 'origem'));
+        $porTipo = [];
+        if ($novasSugestoes) {
+            foreach (IVB_PRIORIDADES_SUGESTAO as $tipo => $rotuloTipo) {
+                $opcoesTipo = ivbVendasSugestoesNovas($resultadoVenda, $pedidoVenda['trocas'], '', $tipo);
+                $porTipo[$tipo] = array_count_values(array_column($opcoesTipo, 'origem'));
+            }
+        }
         $excluidasVenda = array_flip($pedidoVenda['excluidas'] ?? []);
         $avisosPreviaVenda = [
             'intervalo_extenso' => 'O relatório excede o limite. Consulte um intervalo menor.',
@@ -416,6 +423,15 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                     </select>
                 </label>
                 <?php endif; ?>
+                <label class="small mb-2 me-2">Tipo de sugestão
+                    <select class="form-select form-select-sm" data-ivb-tipo name="tipo_sugestao" form="ivb-aceite-cm">
+                        <option value="">Todas as sugestões</option>
+                        <?php foreach (IVB_PRIORIDADES_SUGESTAO as $tipo => $rotuloTipo): ?>
+                            <option value="<?= $tipo ?>"><?= $escVenda($rotuloTipo) ?></option>
+                        <?php endforeach; ?>
+                        <option value="sem">Sem sugestão</option>
+                    </select>
+                </label>
                 <label class="small mb-2 me-2">Exclusão
                     <select class="form-select form-select-sm" data-ivb-exclusao>
                         <option value="">Todas</option>
@@ -436,6 +452,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                 <?php endif; ?>
                 <?php if ($totalSugestoesVenda > 0): ?>
                     <form method="post" action="?secao=vendas" class="mb-2" id="ivb-aceite-cm" data-ivb-sugestoes
+                          data-por-tipo="<?= $escVenda(json_encode($porTipo)) ?>"
                           data-contagens="<?= $escVenda(json_encode($sugestoesPorVenda)) ?>">
                         <input type="hidden" name="csrf" value="<?= $escVenda($_SESSION['ivb_previa_csrf']) ?>">
                         <input type="hidden" name="inicio" value="<?= $escVenda($inicioPedidoVenda) ?>">
@@ -472,6 +489,12 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                             $primeiroItem = true;
                             $pendentePrevia = $pendenciasPorVenda[$vendaPrevia['origem']] ?? [];
                             $problemasPrevia = array_column(array_merge([$pendentePrevia], $pendentePrevia['outros_produtos'] ?? []), null, 'produto');
+                            $tiposVenda = [];
+                            foreach ($problemasPrevia as $problema) {
+                                if (!isset($problema['produto'])) continue;
+                                $tiposVenda[] = isset($problema['sugestao']['codigo'])
+                                    ? ($problema['sugestao']['criterio'] ?? 'desconhecido') : 'sem';
+                            }
                             $revisadosPrevia = [];
                             $vendaEmRevisao = $acompanhaRevisaoVenda && !$acompanhaAceiteEmLote
                                 && $vendaPrevia['origem'] === $revisaoVendaAtual['origem'];
@@ -480,6 +503,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                                    data-origem="<?= (int)$vendaPrevia['origem'] ?>"
                                    data-centavos="<?= $centavosPorVenda[$vendaPrevia['origem']] ?? '' ?>"
                                    data-excluida="<?= isset($excluidasVenda[$vendaPrevia['origem']]) ? '1' : '0' ?>"
+                                   data-tipos="<?= $escVenda(implode(',', array_unique($tiposVenda))) ?>"
                                    data-cms="<?= implode(',', $cmsPorVenda[$vendaPrevia['origem']] ?? []) ?>"
                                    <?= $vendaEmRevisao ? 'id="ivb-venda-revisada" data-ivb-revisada style="scroll-margin-top: 9rem"' : '' ?>>
                             <?php foreach ($itensPrevia as $itemPrevia): ?>
@@ -550,6 +574,7 @@ if ($urlEstadoPreviaVenda === '' && in_array($pedidoAtualVenda['modo'] ?? null, 
                                                     <?php $camposTrocaVenda($pedidoVenda, $inicioPedidoVenda, $vendaPrevia['origem'], $codigoItemPrevia); ?>
                                                     <input type="hidden" name="substituto" value="<?= $escVenda($sugestaoItem['codigo']) ?>">
                                                     <button class="btn btn-sm btn-outline-primary" name="integrar_vendas_manual"
+                                                            data-ivb-aceite-tipo="<?= $escVenda($sugestaoItem['criterio'] ?? '') ?>"
                                                             value="<?= bin2hex(random_bytes(16)) ?>">Aceitar sugestão</button>
                                                 </form>
                                             <?php endif; ?>

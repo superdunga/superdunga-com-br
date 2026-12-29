@@ -59,7 +59,14 @@ function ivbVendasOpcoesRevisao(array $pendencias): Generator
     }
 }
 
-function ivbVendasSugestoesNovas(array $resultado, array $trocas, string $cm = ''): array
+const IVB_PRIORIDADES_SUGESTAO = [
+    'mesmo_grupo_ncm_faixa_preco' => '1ª · Mesmo grupo, NCM e faixa de preço',
+    'mesmo_ncm_faixa_preco' => '2ª · Mesmo NCM e faixa de preço',
+    'mesmo_ncm_com_saldo' => '3ª · Mesmo NCM, sem limite de grupo ou preço',
+    'qualquer_grupo_com_saldo' => '4ª · Demais produtos com saldo',
+];
+
+function ivbVendasSugestoesNovas(array $resultado, array $trocas, string $cm = '', string $tipo = ''): array
 {
     $origens = [];
     if ($cm !== '') {
@@ -84,6 +91,7 @@ function ivbVendasSugestoesNovas(array $resultado, array $trocas, string $cm = '
             continue;
         }
         if ($cm !== '' && !isset($origens[$origem])) continue;
+        if ($tipo !== '' && ($p['sugestao']['criterio'] ?? null) !== $tipo) continue;
         $novas[] = ['origem' => $origem, 'produto' => $produto, 'codigo' => $codigo];
         $existentes[$origem][$produto] = true;
     }
@@ -188,7 +196,11 @@ function ivbVendasPedir(array &$estado, int $usuario, string $id, string $inicio
     } elseif ($aceitarTodas) {
         $cm = $revisao['cm_sugestoes'] ?? '';
         if (!is_string($cm)) return [422, ['erro' => 'CM inválido.']];
-        $novas = ivbVendasSugestoesNovas($anterior['resultado'], $trocas, $cm);
+        $tipo = $revisao['tipo_sugestao'] ?? '';
+        if (!is_string($tipo) || ($tipo !== '' && !isset(IVB_PRIORIDADES_SUGESTAO[$tipo]))) {
+            return [422, ['erro' => 'Tipo de sugestão inválido.']];
+        }
+        $novas = ivbVendasSugestoesNovas($anterior['resultado'], $trocas, $cm, $tipo);
         $aceitas = null;
         if ($porSelecao) {
             $json = $revisao['vendas_sugestoes'] ?? null;
