@@ -9,9 +9,9 @@ saldo atual geral da mesma rotina de fechamento, nao um saldo historico.
 
 ## Implantacao
 
-1. Publicar em modulos/tesouraria os dois receptores atualizados
-   (receber_firebird.php, receber_ids_bnc001.php), janela7.json e por ultimo
-   receber_janela7.php. A autenticacao usa RSA SHA256. Nunca transferir a chave privada.
+1. Publicar receber_firebird.php, receber_ids_bnc001.php e receber_janela7.php
+   antes de janela7.json em modulos/tesouraria. A autenticacao usa RSA SHA256.
+   Nunca transferir a chave privada.
 2. No SRVARM copiar completa_7dias.py, instalar_7dias.ps1 e janela7.json
    para C:\integracao_superdunga. Manter a API local, seus modulos e o
    sincronizar_estoque_calculado.py ja instalados.

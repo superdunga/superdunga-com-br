@@ -20,6 +20,7 @@ $tabelas_permitidas = [
     'bnc002',
     'bnc005',
     'cr001',
+    'cr003',
     'cr002',
     'cp001',
     'cp003',
@@ -33,7 +34,8 @@ $tabelas_permitidas = [
     'func001'
 ];
 
-if (!in_array($tabela, $tabelas_permitidas)) {
+if (!in_array($tabela, $tabelas_permitidas) ||
+    ($tabela === 'cr003' && !in_array($empresa, [1, 4, 5], true))) {
     echo json_encode(["erro" => "Tabela inválida"]);
     exit;
 }

@@ -820,6 +820,51 @@ def dados_cr001_ativos():
         return jsonify({"erro": str(e)}), 500
 
 
+@app.route("/dados/cr003", methods=["GET"])
+@app.route("/dados/cr003_ativos", methods=["GET"])
+def dados_cr003():
+    from datetime import datetime
+    from decimal import Decimal
+
+    empresa = request.args.get("empresa", default=1, type=int)
+    if empresa not in (1,):
+        return jsonify({"erro": "Empresa invalida"}), 400
+
+    ativos = request.path.endswith("_ativos")
+    params = [empresa]
+    campos = "QTCRCONTADOR" if ativos else "*"
+    sql = f"SELECT {campos} FROM CR003 WHERE EMPRESA = ?"
+    if ativos:
+        inicio, fim = request.args.get("inicio"), request.args.get("fim")
+        if not inicio or not fim:
+            return jsonify({"erro": "Informe inicio e fim"}), 400
+        sql += " AND DTREC BETWEEN ? AND ? ORDER BY QTCRCONTADOR"
+        params.extend([inicio, fim])
+    else:
+        marca = request.args.get("ultima_regstamp", "1900-01-01 00:00:00")
+        if marca != "1900-01-01 00:00:00":
+            # Rele o empate se um lote anterior terminou no meio do mesmo REGSTAMP.
+            sql += " AND REGSTAMP >= ?"
+            params.append(datetime.fromisoformat(marca))
+        sql += " ORDER BY REGSTAMP, QTCRCONTADOR"
+
+    con = conectar()
+    try:
+        cursor = con.cursor()
+        cursor.execute(sql, tuple(params))
+        if ativos:
+            return jsonify([row[0] for row in cursor])
+        colunas = [desc[0].strip() for desc in cursor.description]
+        return jsonify([{
+            campo: (format(valor, "f") if isinstance(valor, Decimal) else
+                    valor.strftime("%Y-%m-%d %H:%M:%S.%f") if isinstance(valor, datetime) else
+                    tratar_valor(valor))
+            for campo, valor in zip(colunas, row)
+        } for row in cursor])
+    finally:
+        con.close()
+
+
 @app.route("/dados/cr002", methods=["GET"])
 def dados_cr002():
     try:

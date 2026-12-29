@@ -22,6 +22,8 @@ $tabelas_permitidas = [
     'bnc005',
     'cr001',
     'cr001_ativos',
+    'cr003',
+    'cr003_ativos',
     'cr002',
     'cp001',
     'cp003',
@@ -79,6 +81,66 @@ if (count($dados) === 0 && substr($tabela, -7) !== '_ativos') {
 }
 
 $processados = 0;
+
+if ($tabela === 'cr003' || $tabela === 'cr003_ativos') {
+    $empresaCr = (int)($_GET['empresa'] ?? 0);
+    $valido = in_array($empresaCr, [1, 4, 5], true);
+    if ($tabela === 'cr003') {
+        $inteiros = ['EMPRESA','QTCRCONTADOR','CRCONTADOR','CONTACAIXA','QTCRESTORNO',
+            'NUMDOC','USERBAIXA','MANIFESTO','LANCEXTRA','TURNOCX','EMPDESTINO',
+            'NUMAUTENTICACAO','LANCTOCXJUROS','LANCTOCXDESCONTO','LANCTOCREDUSADO'];
+        $datas = ['DTREC','DTBAIXA','REGSTAMP'];
+        $valores = ['VLRRECEBIDO','DESCONTO','JUROS','VLRCORRIGIDO','TAXACARTAO','JUROSCARTAO','VLRDEVOLUCOES','VLRCREDITO'];
+        $valores = array_merge($valores, ['JUROCORRECAO','DESCCORRECAO','VLRCREDITOUSADO']);
+        $textos = ['NUMCHEQUE'=>20, 'TIPODOC'=>5, 'NOMEBANCO'=>20, 'NUMCONTA'=>10,
+            'OBSBAIXA'=>120, 'USOLIVRE'=>10, 'BAIXADOAPRAZO'=>1, 'CONFIRMADO'=>1,
+            'COMISSAOPAGA'=>1, 'CARTAOANTECIPADO'=>1, 'REGEXPORT'=>1,
+            'BAIXAAUTOMATICA'=>1, 'GEROUPONTUACAO'=>1];
+        // Versoes anteriores do LJ ainda nao possuem esta coluna.
+        $textos['BAIXADODEVCRED'] = 1;
+        $camposCr = array_merge($inteiros, $datas, $valores, array_keys($textos));
+        foreach ($dados as $linha) {
+            if (is_array($linha)) $linha += ['BAIXADODEVCRED' => null];
+            if (!is_array($linha) || count($linha) !== count($camposCr) ||
+                array_diff($camposCr, array_keys($linha)) || ($linha['EMPRESA'] ?? null) !== $empresaCr ||
+                !isset($linha['QTCRCONTADOR'])) {
+                $valido = false;
+                break;
+            }
+            foreach ($inteiros as $campo) {
+                $v = $linha[$campo];
+                if ($v !== null && (!is_int($v) || $v < -2147483648 || $v > 2147483647)) $valido = false;
+            }
+            foreach ($datas as $campo) {
+                $v = $linha[$campo];
+                if ($v === null) continue;
+                $dt = is_string($v) && preg_match('/^[1-9]\d{3}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}$/D', $v)
+                    ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $v, new DateTimeZone('UTC')) : false;
+                if (!$dt || $dt->format('Y-m-d H:i:s.u') !== $v) $valido = false;
+            }
+            foreach ($valores as $campo) {
+                $v = $linha[$campo];
+                if ($v !== null && (!is_string($v) || !preg_match('/^-?\d{1,10}(?:\.\d{1,8})?$/D', $v))) $valido = false;
+            }
+            foreach ($textos as $campo => $limite) {
+                $v = $linha[$campo];
+                if ($v !== null && (!is_string($v) || !preg_match('/^.{0,' . $limite . '}$/suD', $v))) {
+                    $valido = false;
+                    break;
+                }
+            }
+            if (!$valido) break;
+        }
+    } elseif (!defined('J7_ESCOPO')) {
+        $valido = $valido && $dados && !isset($_GET['sync_id'])
+            && array_values($dados) === $dados && count(array_filter($dados, 'is_int')) === count($dados);
+    }
+    if (!$valido) {
+        http_response_code(422);
+        echo json_encode(['erro'=>'Empresa ou chave CR003 invalida']);
+        exit;
+    }
+}
 
 function garantirControleExclusaoCR001(PDO $pdo): void
 {
@@ -1088,6 +1150,11 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
     }
 
     $joinAtivos = montarExpressaoChaveSql('m', $colunasChave) . ' = t.id';
+    $tipoId = 'VARCHAR(100)';
+    if ($nomeTabela === 'armazem_cr003') {
+        $tipoId = 'INT';
+        $joinAtivos = 'm.QTCRCONTADOR = t.id';
+    }
     if (defined('J7_ESCOPO')) {
         // Preserva tipos, collation e zeros a esquerda, sem CAST nas chaves do espelho.
         $campos = implode(',', $colunasChave);
@@ -1116,7 +1183,7 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
     try {
         if (!defined('J7_ESCOPO')) $pdo->exec("
             CREATE TEMPORARY TABLE tmp_firebird_ativos_sync (
-                id VARCHAR(100) NOT NULL PRIMARY KEY
+                id $tipoId NOT NULL PRIMARY KEY
             ) ENGINE=InnoDB
         ");
 
@@ -1226,6 +1293,12 @@ function processarTabelaFirebirdGenerica(PDO $pdo, array $dados, string $nomeTab
         $atualizacoes[] = "`$coluna` = VALUES(`$coluna`)";
     }
 
+    if ($nomeTabela === 'armazem_cr003') {
+        $atualizacoes[] = "excluido_firebird='N', data_exclusao_firebird=NULL, motivo_sync=NULL, ultima_presenca_firebird=NOW()";
+        $colunasSql .= ', ultima_presenca_firebird';
+        $valoresSql .= ', NOW()';
+    }
+
     $sql = "
         INSERT INTO `$nomeTabela` ($colunasSql)
         VALUES ($valoresSql)
@@ -1298,6 +1371,10 @@ function processarTabelaFirebirdGenerica(PDO $pdo, array $dados, string $nomeTab
 }
 
 $configAtivosFirebird = [
+    'cr003_ativos' => [
+        'tabela_mysql'=>'armazem_cr003', 'coluna_chave'=>'QTCRCONTADOR',
+        'nome_firebird'=>'CR003', 'exige_empresa'=>true, 'coluna_data'=>'DTREC',
+    ],
     'bnc002_ativos' => [
         'tabela_mysql' => 'armazem_bnc002',
         'coluna_chave' => 'CBCONTADOR',
@@ -1340,6 +1417,7 @@ $configAtivosFirebird = [
 
 if (defined('J7_ESCOPO')) {
     unset($configAtivosFirebird['est007_ativos']['coluna_data']);
+    unset($configAtivosFirebird['cr003_ativos']['coluna_data']);
     $configAtivosFirebird['cr001_ativos'] = ['tabela_mysql'=>'armazem_cr001', 'coluna_chave'=>'CRCONTADOR', 'nome_firebird'=>'CR001'];
     if (!isset($configAtivosFirebird[$tabela])) negarJanela7(422);
 }
@@ -1356,6 +1434,7 @@ if (isset($configAtivosFirebird[$tabela])) {
 }
 
 $configTabelasGenericas = [
+    'cr003' => ['tabela_mysql'=>'armazem_cr003', 'chaves'=>['EMPRESA','QTCRCONTADOR']],
     'bnc002' => ['tabela_mysql' => 'armazem_bnc002', 'chaves' => ['CBCONTADOR']],
     'bnc005' => ['tabela_mysql' => 'armazem_bnc005', 'chaves' => ['ESCONTADOR']],
     'cp001' => ['tabela_mysql' => 'armazem_cp001', 'chaves' => ['CPCONTADOR']],

@@ -19,6 +19,10 @@ if (!$signature) negarJanela7(401);
 if (openssl_verify($raw, $signature, $public, OPENSSL_ALGO_SHA256) !== 1) negarJanela7(403);
 $origem = $destino === 5 ? 6 : 1;
 $manifest = json_decode(file_get_contents(__DIR__.'/janela7.json'), true);
+// Durante a instalacao, aceitar o mapa anterior apenas para as tabelas dele.
+if (isset($manifest['cr003']) && ($req['mapa'] ?? '') !== hash('sha256', json_encode($manifest))) {
+    unset($manifest['cr003']);
+}
 $today = new DateTimeImmutable('today', new DateTimeZone('-03:00'));
 $start = $today->modify('-6 days')->format('Y-m-d');
 $end = $today->modify('+1 day')->format('Y-m-d');

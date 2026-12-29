@@ -66,6 +66,11 @@ class RotaLocal(unittest.TestCase):
                         e.close()
                         return e.code
                 self.assertEqual(status(),200)
+                anterior = {k:v for k,v in mapa.items() if k!='cr003'}
+                legado = hashlib.sha256(j.serializar(anterior)).hexdigest()
+                self.assertEqual(status(mapa=legado),200)
+                self.assertIn(status(mapa=legado,acao='dados',tabela='cr003',
+                                     leitura=int(time.time()),dados=[{'EMPRESA':1}],total=1), (409,422))
                 for origem,destino in ((1,4),(6,5)):
                     self.assertEqual(status(assinar,empresa=destino,origem=origem),200)
                     self.assertEqual(status(empresa=destino,origem=origem),403)

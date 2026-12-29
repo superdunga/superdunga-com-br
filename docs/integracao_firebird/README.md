@@ -1,5 +1,9 @@
 # Arquitetura das integracoes Firebird
 
+O [espelho da CR003](cr003/README.md) acompanha a CR001 nas tres cargas
+dos principais (destinos 1, 4 e 5). Sem baixas ou alteracoes no LJ.
+Nao faz parte do IVB nem das cargas auxiliares.
+
 Este documento e a referencia para identificar qual servidor executa cada
 integracao do SuperDunga. Os servidores auxiliares e os servidores principais
 sao ambientes diferentes e nao podem ser tratados como equivalentes.

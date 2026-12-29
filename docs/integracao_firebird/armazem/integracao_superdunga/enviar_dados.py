@@ -139,8 +139,8 @@ def processar_tabela(nome, url_api, tabela_php, forcar_completo=False, params_ap
         if len(dados) > 0:
             url_php = f"{BASE_SITE}/modulos/tesouraria/receber_firebird.php"
 
-            if tabela_php in ("cr001", "est007"):
-                tamanho_lote = 1000 if tabela_php == "cr001" else 10000
+            if tabela_php in ("cr001", "cr003", "est007"):
+                tamanho_lote = 1000 if tabela_php in ("cr001", "cr003") else 10000
                 total_enviado = 0
 
                 for i in range(0, len(dados), tamanho_lote):
@@ -153,16 +153,16 @@ def processar_tabela(nome, url_api, tabela_php, forcar_completo=False, params_ap
 
                     resposta_texto = envio.text
 
-                    if tabela_php == "cr001":
+                    if tabela_php in ("cr001", "cr003"):
                         try:
                             resposta_json = envio.json()
                         except ValueError as exc:
-                            raise Exception("Resposta invalida do SuperDunga ao enviar CR001") from exc
+                            raise Exception(f"Resposta invalida do SuperDunga ao enviar {nome}") from exc
 
                         processados = resposta_json.get("processados")
                         if resposta_json.get("status") != "ok" or processados != len(lote):
                             raise Exception(
-                                f"CR001 incompleto no lote: enviados {len(lote)}, processados {processados}"
+                                f"{nome} incompleto no lote: enviados {len(lote)}, processados {processados}"
                             )
 
                     print("Resposta do servidor:")
@@ -187,9 +187,11 @@ def processar_tabela(nome, url_api, tabela_php, forcar_completo=False, params_ap
             print("Nenhum registro novo ou alterado.")
             registrar_log(nome, 0, "OK", "Sem novos dados")
 
+        return True
     except Exception as e:
         print(f"Erro em {nome}:", str(e))
         registrar_log(nome, 0, "ERRO", str(e))
+        return False
 
 
 def processar_tabela_paginada(nome, url_api, tabela_php, tamanho_lote=1000, params_api=None):
@@ -258,9 +260,10 @@ def processar_tabela_paginada(nome, url_api, tabela_php, tamanho_lote=1000, para
         registrar_log(nome, 0, "ERRO", str(e))
 
 
-def enviar_cr001_ativos():
+def enviar_cr_ativos(tabela):
+    nome = tabela.upper()
     try:
-        print("\nVerificando CR001 excluidos no Firebird...")
+        print(f"\nVerificando {nome} excluidos no Firebird...")
 
         fim = datetime.datetime.now()
         inicio = fim - datetime.timedelta(days=60)
@@ -268,7 +271,7 @@ def enviar_cr001_ativos():
         inicio_str = inicio.strftime("%Y-%m-%d 00:00:00")
         fim_str = fim.strftime("%Y-%m-%d 23:59:59")
 
-        url_api = "http://127.0.0.1:5000/dados/cr001_ativos"
+        url_api = f"http://127.0.0.1:5000/dados/{tabela}_ativos"
 
         resposta = requests.get(
             url_api,
@@ -283,16 +286,20 @@ def enviar_cr001_ativos():
         ids = resposta.json()
 
         if not isinstance(ids, list):
-            raise Exception("Resposta invalida da API cr001_ativos")
+            raise Exception(f"Resposta invalida da API {tabela}_ativos")
 
-        print(f"CR001 ativos no Firebird no periodo: {len(ids)}")
+        if tabela == "cr003" and not ids:
+            registrar_log(nome + "_ATIVOS", 0, "OK", "Foto vazia; exclusoes ignoradas")
+            return
+        print(f"{nome} ativos no Firebird no periodo: {len(ids)}")
 
         url_php = "https://www.superdunga.com.br/modulos/tesouraria/receber_firebird.php"
 
         envio = requests.post(
             url_php,
             params=params_site({
-                "tabela": "cr001_ativos",
+                "tabela": tabela + "_ativos",
+                **({"confirmar_snapshot": "1"} if tabela == "cr003" else {}),
                 "inicio": inicio_str,
                 "fim": fim_str
             }),
@@ -301,14 +308,16 @@ def enviar_cr001_ativos():
         )
         envio.raise_for_status()
 
-        print("Resposta do servidor CR001 ativos:")
+        if tabela == "cr003" and envio.json().get("processados") != len(ids):
+            raise RuntimeError("Foto CR003 incompleta")
+        print(f"Resposta do servidor {nome} ativos:")
         print(envio.text)
 
-        registrar_log("CR001_ATIVOS", len(ids), "OK", envio.text)
+        registrar_log(nome + "_ATIVOS", len(ids), "OK", envio.text)
 
     except Exception as e:
-        print("Erro ao verificar CR001 excluidos:", str(e))
-        registrar_log("CR001_ATIVOS", 0, "ERRO", str(e))
+        print(f"Erro ao verificar {nome} excluidos:", str(e))
+        registrar_log(nome + "_ATIVOS", 0, "ERRO", str(e))
 
 
 def enviar_ativos(nome, url_api, tabela_php, tamanho_lote=1000, params_api=None, params_php=None):
@@ -691,9 +700,19 @@ try:
     )
 
     if EXECUTAR_COMPLETO:
-        enviar_cr001_ativos()
+        enviar_cr_ativos("cr001")
     else:
         print("Modo rapido: pulando verificacao de excluidos CR001.")
+
+    cr003_ok = processar_tabela(
+        "CR003",
+        "http://127.0.0.1:5000/dados/cr003",
+        "cr003",
+        forcar_completo=EXECUTAR_COMPLETO,
+        params_api={"empresa": EMPRESA_FIREBIRD}
+    )
+    if EXECUTAR_COMPLETO and cr003_ok:
+        enviar_cr_ativos("cr003")
 
     processar_tabela(
         "CR002",

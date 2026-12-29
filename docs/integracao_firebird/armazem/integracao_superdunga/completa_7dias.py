@@ -55,7 +55,19 @@ def ler(con, nome, regra, periodo, converter, origem=1, destino=1):
         cur = con.cursor()
         cur.execute(*sql_tabela(nome, regra, periodo, origem))
         campos = [c[0].strip() for c in cur.description]
-        dados = [dict(zip(campos, map(converter, linha))) for linha in cur]
+        if nome == "cr003":
+            from decimal import Decimal
+
+            def converter_cr(valor):
+                if isinstance(valor, Decimal):
+                    return format(valor, "f")
+                if isinstance(valor, datetime):
+                    return valor.strftime("%Y-%m-%d %H:%M:%S.%f")
+                return converter(valor)
+
+            dados = [dict(zip(campos, map(converter_cr, linha))) for linha in cur]
+        else:
+            dados = [dict(zip(campos, map(converter, linha))) for linha in cur]
         if any(d["EMPRESA"] != origem for d in dados):
             raise ValueError("Empresa inesperada")
         if destino != origem:

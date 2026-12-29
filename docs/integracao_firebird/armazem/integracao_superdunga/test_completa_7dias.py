@@ -15,10 +15,13 @@ class Janela(unittest.TestCase):
         self.assertEqual(j.janela(date(2027, 1, 1)), ('2026-12-26', '2027-01-02'))
 
     def test_tabelas(self):
-        self.assertEqual(len(MAPA), 16)
+        self.assertEqual(len(MAPA), 17)
+        self.assertEqual(MAPA["cr003"], [["DTREC", "REGSTAMP"], ["QTCRCONTADOR"]])
         for nome, regra in MAPA.items():
             with self.subTest(nome=nome), sqlite3.connect(':memory:') as db:
                 fields = set(regra[0]) | set(regra[1]) | {'EMPRESA'}
+                if nome == 'cr003':
+                    fields.update(['NUMCHEQUE', 'BAIXADODEVCRED'])
                 if nome == 'zconfig005':
                     fields.update(['NOMEUSER','DESATIVADO','CODCX'])
                 if len(regra) == 3:

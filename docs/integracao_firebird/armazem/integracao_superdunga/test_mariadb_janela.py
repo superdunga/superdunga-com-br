@@ -66,6 +66,10 @@ def teste(base):
         INSERT INTO armazem_est007 SELECT EMPRESA,55908+MOVCONTADOR,DTLANC FROM armazem_bnc001;
         INSERT INTO armazem_est008 SELECT EMPRESA,55908+MOVCONTADOR,MOVCONTADOR,100,NULL,'N',NULL,NULL,NULL FROM armazem_bnc001;
         """)
+        sql('USE isolado;'+(j.BASE.parents[1]/'cr003/armazem_cr003.sql').read_text())
+        cols = sql("SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema='isolado' "
+                   "AND table_name='armazem_cr003' ORDER BY ordinal_position LIMIT 43").splitlines()
+        assert len(cols)==43 and cols[-1]=='BAIXADODEVCRED'
         pasta = base/'modulos/tesouraria'
         pasta.mkdir(parents=True)
         (base/'config').mkdir()
@@ -77,6 +81,19 @@ def teste(base):
         php=subprocess.Popen(['C:/xampp/php/php.exe','-S',f'127.0.0.1:{port}'],cwd=pasta,
                              env=dict(os.environ,TEST_DB=senha,SD_J7_PUBLIC=publica))
         aguardar(php,port)
+        for empresa,flag in [(1,None),(4,'N'),(5,'S'),(1,'S')]:
+            row = dict.fromkeys(cols)
+            row.update(EMPRESA=empresa, QTCRCONTADOR=7, VLRRECEBIDO='12.12345678')
+            if flag is None:
+                del row['BAIXADODEVCRED']
+            else:
+                row['BAIXADODEVCRED']=flag
+            url=f'http://127.0.0.1:{port}/receber_firebird.php?tabela=cr003&empresa={empresa}'
+            with urlopen(Request(url,j.serializar([row]),{'Content-Type':'application/json'}),timeout=10) as resp:
+                assert 'erro' not in json.loads(resp.read())
+            assert sql(f"USE isolado; SELECT BAIXADODEVCRED FROM armazem_cr003 WHERE EMPRESA={empresa}") == (flag or 'NULL')
+        assert sql("USE isolado; SELECT GROUP_CONCAT(BAIXADODEVCRED ORDER BY EMPRESA) FROM armazem_cr003 "
+                   "WHERE QTCRCONTADOR=7 AND VLRRECEBIDO=12.12345678")=='S,N,S'
         mapa=json.loads((pasta/'janela7.json').read_text())
         ini,fim=j.janela(j.datetime.now(j.BR).date())
         for tabela,ids in [('bnc001',[[1]]),('cr001',[[1]]),('est008',[[1,55909,1,100]])]:
