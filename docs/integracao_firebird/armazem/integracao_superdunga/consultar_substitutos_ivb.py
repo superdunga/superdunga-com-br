@@ -51,12 +51,13 @@ def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=Fa
             listar_alternativas=False):
     tabela = tabela_leitura('EST004', leitura_producao)
     saldo = 'E.SALDO' if leitura_producao else ESTOQUE
-    cursor.execute(f'SELECT GRUPO, COALESCE(PVENDA1, 0), UNIDADE FROM {tabela} WHERE EMPRESA = ? AND CODPRODUTO = ?',
+    cursor.execute(f'SELECT GRUPO, COALESCE(PVENDA1, 0), UNIDADE, NCM FROM {tabela} WHERE EMPRESA = ? AND CODPRODUTO = ?',
                    (destino, codigo))
     original = cursor.fetchone()
     if original is None:
         return {'situacao': 'original_ausente'}
-    grupo, preco, unidade = original
+    grupo, preco, unidade, ncm = original
+    ncm = str(ncm or '').strip()
     unidade = (unidade or '').strip().upper()
     if fracionado and not unidade:
         return {'situacao': 'unidade_indisponivel'}
@@ -66,10 +67,13 @@ def sugerir(cursor, codigo, quantidade, *, leitura_producao=False, fracionado=Fa
     inferior, superior = preco * Decimal('0.80'), preco * Decimal('1.10')
     faixa = ' AND E.PVENDA1 > ? AND E.PVENDA1 < ?'
     etapas = []
-    if grupo is not None:
-        etapas.append(('mesmo_grupo_faixa_preco', ' AND E.GRUPO = ?' + faixa, (grupo, inferior, superior)))
-    etapas.extend((('qualquer_grupo_faixa_preco', faixa, (inferior, superior)),
-                   ('qualquer_grupo_com_saldo', '', ())))
+    if ncm:
+        mesmo_ncm = ' AND TRIM(E.NCM) = ?' + faixa
+        if grupo is not None:
+            etapas.append(('mesmo_grupo_ncm_faixa_preco', ' AND E.GRUPO = ?' + mesmo_ncm,
+                           (grupo, ncm, inferior, superior)))
+        etapas.append(('mesmo_ncm_faixa_preco', mesmo_ncm, (ncm, inferior, superior)))
+    etapas.append(('qualquer_grupo_com_saldo', '', ()))
     opcoes = {}
     limite = 4 if listar_alternativas else 1
     for criterio, filtro, argumentos in etapas:

@@ -100,7 +100,7 @@ def conferir_bancos(fdb, conexoes, empresa=1):
                                    and (t == 'EST007' or lado == 'auxiliar')])
                     for tabela, view in views:
                         campos = {
-                            'EST004': 'EMPRESA, PESADO, UNIDADE, SALDO',
+                            'EST004': 'EMPRESA, PESADO, UNIDADE, SALDO, NCM',
                             'CR001': 'EMPRESA, CRCONTADOR, TIPODOCORIGEM, NUMDOCORIGEM, CMCONTADOR, VLRPARCELA',
                         }.get(tabela, 'EMPRESA')
                         cur.execute(f'SELECT {campos} FROM {view} WHERE 1=0').fetchall()

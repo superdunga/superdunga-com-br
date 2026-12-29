@@ -53,6 +53,8 @@ $sugestoesDivergenciaIvb = [
     'venda_sem_itens_ativos' => 'Conferir os itens da venda original.',
 ];
 $criteriosSubstitutoIvb = [
+    'mesmo_grupo_ncm_faixa_preco' => 'Mesmo grupo, mesmo NCM e faixa de preço',
+    'mesmo_ncm_faixa_preco' => 'Mesmo NCM e faixa de preço, qualquer grupo',
     'mesmo_grupo_faixa_preco' => 'Mesmo grupo e faixa de preço',
     'qualquer_grupo_faixa_preco' => 'Qualquer grupo na faixa de preço',
     'qualquer_grupo_com_saldo' => 'Qualquer grupo com saldo',

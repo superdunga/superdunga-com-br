@@ -255,7 +255,7 @@ class ExecucaoManualVendasTest(unittest.TestCase):
 
     def test_alternativas_mantem_a_primeira_sugestao_e_nao_repetem_codigo(self):
         cursor = Mock()
-        cursor.fetchone.return_value = (2, Decimal('10'), 'UN')
+        cursor.fetchone.return_value = (2, Decimal('10'), 'UN', '02071422')
         principal = ('000002', 'Mais proximo', Decimal('10'))
         cursor.fetchall.side_effect = [
             [principal],
@@ -264,8 +264,22 @@ class ExecucaoManualVendasTest(unittest.TestCase):
         ]
         resultado = sugerir(cursor, '000001', Decimal('2'), listar_alternativas=True)
         self.assertEqual('000002', resultado['codigo'])
-        self.assertEqual('mesmo_grupo_faixa_preco', resultado['criterio'])
+        self.assertEqual('mesmo_grupo_ncm_faixa_preco', resultado['criterio'])
+        self.assertEqual('mesmo_ncm_faixa_preco', resultado['alternativas'][0]['criterio'])
+        self.assertEqual('qualquer_grupo_com_saldo', resultado['alternativas'][1]['criterio'])
+        for chamada in cursor.execute.call_args_list[1:3]:
+            self.assertIn('TRIM(E.NCM) = ?', chamada.args[0])
+            self.assertIn('02071422', chamada.args[1])
+        self.assertNotIn('E.NCM', cursor.execute.call_args.args[0])
         self.assertEqual(['000003', '000004'], [a['codigo'] for a in resultado['alternativas']])
+
+    def test_sem_ncm_so_terceira_prioridade(self):
+        for ncm in (None, '   '):
+            cursor = Mock()
+            cursor.fetchone.side_effect = [(2, 10, 'UN', ncm), ('000002', 'Alternativa', 9)]
+            resultado = sugerir(cursor, '000001', Decimal('2'))
+            self.assertEqual('qualquer_grupo_com_saldo', resultado['criterio'])
+            self.assertEqual(2, cursor.execute.call_count)
 
     def test_falha_na_previa_nao_deixa_lote_em_conferencia(self):
         pedido = dict(id='a' * 32, fim='2026-12-02', config={}, trocas=[], modo='previa', selecionadas=[])
