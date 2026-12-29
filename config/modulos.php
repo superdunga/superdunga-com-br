@@ -9,6 +9,7 @@ define('SISTEMA_MODULOS_CONFIG_CARREGADO', true);
 function sistemaModulosPadrao(): array
 {
     $novos = [
+        ['codigo' => 'fechamento_vr_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - VR Comercial', 'url' => 'modulos/fechamentodecaixa/importar_vr_comercial.php', 'ordem' => 132],
         ['codigo' => 'fechamento_ticket_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - Ticket Comercial', 'url' => 'modulos/fechamentodecaixa/importar_ticket_comercial.php', 'ordem' => 131],
         ['codigo' => 'fechamento_ivb_configuracao', 'grupo' => 'Fechamento', 'nome' => 'IVB - Configuração', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=configuracao', 'ordem' => 161, 'perfis' => ['MASTER'], 'piloto_ivb' => true],
         ['codigo' => 'fechamento_ivb_cadastros', 'grupo' => 'Fechamento', 'nome' => 'IVB - Cadastros', 'url' => 'modulos/fechamentodecaixa/integracao_vendas.php?secao=cadastros', 'ordem' => 162, 'perfis' => ['MASTER', 'OPERADOR'], 'piloto_ivb' => true],
@@ -129,7 +130,7 @@ function moduloAceitaPerfil(string $codigo, string $perfil): bool
 
 function moduloDisponivelNaEmpresa(string $codigo, int $empresa): bool
 {
-    if ($codigo === 'fechamento_ticket_comercial') return $empresa === 1;
+    if (in_array($codigo, ['fechamento_ticket_comercial', 'fechamento_vr_comercial'], true)) return $empresa === 1;
     if (empty(sistemaModuloDefinicao($codigo)['piloto_ivb'])) {
         return true;
     }
@@ -467,6 +468,10 @@ function moduloPermitido(PDO $pdo, int $empresaId, string $codigo, ?string $perf
 
     if ($perfil === 'MASTER') {
         return true;
+    }
+
+    if ($codigo === 'fechamento_vr_comercial' && !moduloPermitido($pdo, $empresaId, 'fechamento_importar_recebimentos', $perfil)) {
+        return false;
     }
 
     if (!empty(sistemaModuloDefinicao($codigo)['piloto_ivb']) && !ivbOperadoresHabilitados($empresaId)) {
