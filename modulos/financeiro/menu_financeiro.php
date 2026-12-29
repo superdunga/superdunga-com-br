@@ -32,6 +32,14 @@ $opcoes = [
         'botao' => 'btn-info',
     ],
     [
+        'titulo' => 'Configuração de Recebíveis',
+        'descricao' => 'Defina as contas intermediárias e de baixa por origem e CM.',
+        'href' => 'config_recebiveis.php',
+        'modulo' => 'financeiro_config_recebiveis',
+        'icone' => 'RC',
+        'botao' => 'btn-primary',
+    ],
+    [
         'titulo' => 'Conciliacao de Extratos',
         'descricao' => 'Importe extratos bancarios e compare com os lancamentos das contas do sistema.',
         'href' => 'conciliacao_extratos.php',
