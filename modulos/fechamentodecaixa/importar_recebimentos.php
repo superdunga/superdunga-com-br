@@ -18,7 +18,7 @@ if ($empresa_id === 1 && moduloPermitido($pdo_master, 1, 'fechamento_importar_re
     if (moduloPermitido($pdo_master, 1, 'fechamento_vr_comercial')) {
         $regrasPorGrupo['Comercial'][] = [
             'tipo' => 'vr_comercial', 'nome' => 'VR',
-            'descricao' => 'VR Alimentação PAT · Vendas e reembolsos · ZIP ou TXT · CM 15',
+            'descricao' => 'VR Alimentação PAT · Vendas · CM 15 · 3,6% · D+15',
             'arquivo_php' => 'importar_vr_comercial.php', 'botao' => 'btn-primary',
         ];
     }
