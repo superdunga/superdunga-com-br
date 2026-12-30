@@ -2,6 +2,7 @@
 require_once __DIR__ . '/importacao_ton.php';
 
 const PLUXEE_COMERCIAL_CNPJ = '58742902000183';
+const PLUXEE_HORA_PADRAO = '10:00:00';
 
 function pluxeeLerXlsx(string $arquivo): array
 {
@@ -39,11 +40,22 @@ function pluxeeData(string $valor): string
     return $data->format('Y-m-d');
 }
 
+function pluxeeHora(string $hora): string
+{
+    if ($hora === '') return PLUXEE_HORA_PADRAO;
+    if (!preg_match('/^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/D', $hora)) {
+        throw new RuntimeException('Horário de venda inválido no extrato Pluxee.');
+    }
+    if (substr_count($hora, ':') === 1) $hora .= ':00';
+    return str_pad($hora, 8, '0', STR_PAD_LEFT);
+}
+
 function pluxeeVendas(array $linhas): array
 {
     $titulos = ['Data do processamento', 'Data da transação', 'Rede de captura', 'Descrição',
         'Número do cartão', 'Número da autorização', 'Valor bruto', 'Origem', 'Data de pagamento'];
     $cnpj = $produto = $cabecalho = false;
+    $colHora = null;
     $total = null;
     $vendas = [];
     foreach ($linhas as $i => $linha) {
@@ -60,8 +72,22 @@ function pluxeeVendas(array $linhas): array
                 if ($linha[1] !== 'PLUXEE ALIMENTACAO') throw new RuntimeException('Produto Pluxee não suportado.');
                 $produto = true;
             }
-            if (array_slice($linha, 0, 9) === $titulos) $cabecalho = true;
+            if ($linha[0] !== $titulos[0]) continue;
+            foreach ($linha as $col => $titulo) {
+                if (preg_match('/^(hora|horário)( da (transação|venda))?$/iuD', $titulo)) {
+                    if ($colHora !== null) throw new RuntimeException('Colunas de horário ambíguas.');
+                    $colHora = $col;
+                }
+            }
+            if ($colHora !== null) array_splice($linha, $colHora, 1);
+            if (array_slice($linha, 0, 9) !== $titulos) throw new RuntimeException('Layout Pluxee inválido.');
+            $cabecalho = true;
             continue;
+        }
+        $horaColuna = '';
+        if ($colHora !== null) {
+            $horaColuna = $linha[$colHora] ?? '';
+            array_splice($linha, $colHora, 1);
         }
         if ($total !== null && strpos($linha[0], 'OBS.:') === 0) continue;
         if ($total !== null) throw new RuntimeException('Há dados inesperados após o total.');
@@ -69,7 +95,12 @@ function pluxeeVendas(array $linhas): array
             $total = pluxeeCentavos($linha[6]);
             continue;
         }
-        $data = pluxeeData($linha[1]);
+        $partes = preg_split('/\s+/u', $linha[1], 2);
+        $data = pluxeeData($partes[0]);
+        $hora = pluxeeHora($partes[1] ?? $horaColuna);
+        if ($horaColuna !== '' && pluxeeHora($horaColuna) !== $hora) {
+            throw new RuntimeException('Horários divergentes na mesma venda Pluxee.');
+        }
         $prevista = pluxeeData($linha[8]);
         $centavos = pluxeeCentavos($linha[6]);
         $autorizacao = $linha[5];
@@ -79,7 +110,7 @@ function pluxeeVendas(array $linhas): array
         }
         $chave = $data . ':' . $autorizacao;
         if (isset($vendas[$chave])) throw new RuntimeException('Autorização repetida no mesmo dia. Confira o extrato.');
-        $vendas[$chave] = compact('data', 'prevista', 'centavos', 'autorizacao')
+        $vendas[$chave] = compact('data', 'hora', 'prevista', 'centavos', 'autorizacao')
             + ['taxa' => intdiv($centavos * 36 + 500, 1000)];
     }
     if (!$cnpj || !$produto || !$cabecalho || !$vendas) throw new RuntimeException('Extrato Pluxee Alimentação incompleto.');
@@ -110,8 +141,9 @@ function pluxeeImportarComercial(PDO $pdo, array $vendas, string $arquivo): arra
     try {
         $pdo->beginTransaction();
         foreach ($vendas as $v) {
-            $data = $v['data'].' 00:00:00';
-            $id = 'PLUXEE_COMERCIAL:'.PLUXEE_COMERCIAL_CNPJ.':'.$data.':'.$v['autorizacao'];
+            $data = $v['data'].' '.($v['hora'] ?? PLUXEE_HORA_PADRAO);
+            // A chave histórica representa o dia e a autorização, independentemente da hora.
+            $id = 'PLUXEE_COMERCIAL:'.PLUXEE_COMERCIAL_CNPJ.':'.$v['data'].' 00:00:00:'.$v['autorizacao'];
             $existe->execute([$id]);
             $anterior = $existe->fetch(PDO::FETCH_ASSOC);
             if ($anterior) {

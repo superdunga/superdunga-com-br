@@ -40,6 +40,19 @@ try {
 conferirPluxee($pdo->query('SELECT COUNT(*) FROM armazem_conciliacao_recebimentos')->fetchColumn() == 2, 'Rollback');
 foreach ($pdo->query('SELECT * FROM armazem_conciliacao_recebimentos') as $r) {
     conferirPluxee($r['empresa_id'] == 1 && $r['CMCONTADOR'] == 15 && $r['origem'] === 'PLUXEE_COMERCIAL'
-        && $r['data_prevista'] === '2027-01-13' && $r['data_venda'] === '2026-12-29 00:00:00', 'Dados');
+        && $r['data_prevista'] === '2027-01-13' && $r['data_venda'] === '2026-12-29 10:00:00', 'Dados');
 }
+conferirPluxee($pdo->query("SELECT COUNT(*) FROM armazem_conciliacao_recebimentos
+    WHERE data_venda BETWEEN '2026-12-29 07:00:00' AND '2026-12-30 03:00:00'")->fetchColumn() == 2, 'Fechamento');
+$pdo->exec("UPDATE armazem_conciliacao_recebimentos SET data_venda='2026-12-29 00:00:00',
+    identificador='PLUXEE_COMERCIAL:58742902000183:2026-12-29 00:00:00:' || autorizacao");
+conferirPluxee(pluxeeImportarComercial($pdo, $vendas, 'legado.xlsx') === [0,2], 'Importação anterior');
+$comHora = $linhas;
+$comHora[13][1] .= ' 00:00';
+$comHora[14][1] .= ' 17:42:15';
+conferirPluxee(array_column(pluxeeVendas($comHora), 'hora') === ['00:00:00','17:42:15'], 'Hora explícita');
+foreach ([12 => 'Hora da transação', 13 => '09:25', 14 => '', 15 => ''] as $i => $hora) {
+    array_splice($linhas[$i], 2, 0, [$hora]);
+}
+conferirPluxee(array_column(pluxeeVendas($linhas), 'hora') === ['09:25:00','10:00:00'], 'Coluna de hora');
 echo "OK: Pluxee, datas, taxas, duplicidade, rollback e validações.\n";
