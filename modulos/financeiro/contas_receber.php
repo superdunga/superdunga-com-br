@@ -32,6 +32,14 @@ $opcoes = [
         'botao' => 'btn-primary',
     ],
     [
+        'titulo' => 'Quitação automática de recebíveis',
+        'descricao' => 'Agendamento e histórico de preparação das baixas da Cielo Outros.',
+        'href' => 'quitacao_automatica.php',
+        'modulo' => 'financeiro_quitacao_automatica',
+        'icone' => 'QA',
+        'botao' => 'btn-primary',
+    ],
+    [
         'titulo' => 'Clientes com Fechamento Mensal',
         'descricao' => 'Selecione na CR002 os clientes que receberao a relacao mensal de compras pelo WhatsApp.',
         'href' => 'clientes_fechamento_mensal.php',

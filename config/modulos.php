@@ -10,6 +10,7 @@ function sistemaModulosPadrao(): array
 {
     $novos = [
         ['codigo' => 'fechamento_pluxee_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - Pluxee Comercial', 'url' => 'modulos/fechamentodecaixa/importar_pluxee_comercial.php', 'ordem' => 133],
+        ['codigo' => 'financeiro_quitacao_automatica', 'grupo' => 'Financeiro', 'nome' => 'Quitação automática de recebíveis', 'url' => 'modulos/financeiro/quitacao_automatica.php', 'ordem' => 289, 'perfis' => ['MASTER']],
         ['codigo' => 'financeiro_config_recebiveis', 'grupo' => 'Financeiro', 'nome' => 'Configuração das contas dos recebíveis', 'url' => 'modulos/financeiro/config_recebiveis.php', 'ordem' => 288],
         ['codigo' => 'fechamento_vr_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - VR Comercial', 'url' => 'modulos/fechamentodecaixa/importar_vr_comercial.php', 'ordem' => 132],
         ['codigo' => 'fechamento_ticket_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - Ticket Comercial', 'url' => 'modulos/fechamentodecaixa/importar_ticket_comercial.php', 'ordem' => 131],
@@ -132,6 +133,7 @@ function moduloAceitaPerfil(string $codigo, string $perfil): bool
 
 function moduloDisponivelNaEmpresa(string $codigo, int $empresa): bool
 {
+    if ($codigo === 'financeiro_quitacao_automatica') return $empresa === 1;
     if (in_array($codigo, ['fechamento_ticket_comercial', 'fechamento_vr_comercial', 'fechamento_pluxee_comercial'], true)) return $empresa === 1;
     if (empty(sistemaModuloDefinicao($codigo)['piloto_ivb'])) {
         return true;

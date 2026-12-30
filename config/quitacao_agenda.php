@@ -1,0 +1,141 @@
+<?php
+require_once __DIR__.'/modulos.php';
+require_once __DIR__.'/quitacao_recebiveis.php';
+require_once __DIR__.'/quitacao_confirmar.php';
+
+function quitacaoAgendaAgora(): DateTimeImmutable
+{
+    return new DateTimeImmutable('now', new DateTimeZone('America/Sao_Paulo'));
+}
+
+function quitacaoAgendaInstalada(PDO $pdo): bool
+{
+    return (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+        AND table_name IN ('armazem_quitacao_agenda','armazem_quitacao_historico',
+        'armazem_quitacao_recebimentos','armazem_quitacao_taxas','armazem_quitacao_eventos')")->fetchColumn()===5
+        && (int)$pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+            AND table_name='armazem_quitacao_historico' AND column_name IN ('elegiveis','bruto','taxas','liquido')")->fetchColumn()===4;
+}
+
+function quitacaoAgendaMaster(PDO $pdo): bool
+{
+    return ($_SESSION['nivel'] ?? '')==='MASTER' && (int)($_SESSION['usuario_id'] ?? 0)>0
+        && (int)($_SESSION['empresa_id'] ?? 0)===1
+        && moduloPermitido($pdo,1,'financeiro_quitacao_automatica');
+}
+
+function quitacaoAgendaAlterar(PDO $pdo, string $acao, int $versao): void
+{
+    if (!quitacaoAgendaMaster($pdo) || !in_array($acao,['ativar','pausar'],true)) {
+        throw new DomainException('Ação não autorizada.');
+    }
+    $ativa = $acao==='ativar' ? 'S' : 'N';
+    $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare("UPDATE armazem_quitacao_agenda SET ativa=?,versao=versao+1
+            WHERE empresa_id=1 AND versao=? AND ativa<>?");
+        $stmt->execute([$ativa,$versao,$ativa]);
+        if ($stmt->rowCount()!==1) throw new DomainException('Configuração alterada. Confira a situação atual.');
+        $pdo->prepare("INSERT INTO armazem_quitacao_historico (empresa_id,usuario_id,inicio,evento)
+            VALUES (1,?,?,?)")->execute([$_SESSION['usuario_id'],quitacaoAgendaAgora()->format('Y-m-d H:i:s'),
+            $ativa==='S' ? 'ATIVADA' : 'PAUSADA']);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+function quitacaoPrevia(PDO $pdo): array
+{
+    if ($pdo->inTransaction()) throw new LogicException('Prévia exige conexão livre.');
+    $pdo->exec('SET TRANSACTION READ ONLY');
+    $pdo->beginTransaction();
+    try {
+        $semFila=!(int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables
+            WHERE table_schema=DATABASE() AND table_name='armazem_quitacao_recebimentos'")->fetchColumn();
+        $linhas=quitacaoCandidatos($pdo,0,false,0,$semFila);
+        $bruto=$taxas=$liquido=0;
+        $datas=[];
+        foreach ($linhas as $r) {
+            $bruto+=(int)round($r['bruto']*100);
+            $taxas+=(int)round($r['taxa']*100);
+            $liquido+=(int)round($r['liquido']*100);
+            $datas[$r['data_prevista']]=true;
+        }
+        if ($bruto-$taxas!==$liquido) throw new RuntimeException('Divergência na prévia.');
+        return ['elegiveis'=>count($linhas),'bruto'=>number_format($bruto/100,2,'.',''),
+            'taxas'=>number_format($taxas/100,2,'.',''),'liquido'=>number_format($liquido/100,2,'.',''),
+            'datas'=>count($datas),'fila_instalada'=>!$semFila];
+    } finally {
+        $pdo->rollBack();
+    }
+}
+
+function quitacaoJanela(DateTimeImmutable $agora): string
+{
+    return $agora->format('Y-m-d H:').substr($agora->format('i'),0,1).'0:00';
+}
+
+function quitacaoAgendaExecutar(PDO $pdo): string
+{
+    if (!moduloEmpresaPermitido($pdo,1,'financeiro_quitacao_automatica')) return 'Módulo indisponível';
+    if ((int)$pdo->query("SELECT GET_LOCK('sd_quitacao_e1_cm14',0)")->fetchColumn()!==1) return 'Em andamento';
+    $id = null;
+    $total = 0;
+    try {
+        $pdo->beginTransaction();
+        $agenda = $pdo->query("SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1 FOR UPDATE")->fetch(PDO::FETCH_ASSOC);
+        if (!$agenda || $agenda['ativa']!=='S') {
+            $pdo->rollBack();
+            return 'Inativa';
+        }
+        $agora = quitacaoAgendaAgora();
+        $inicio = $agora->format('Y-m-d H:i:s');
+        $janela = quitacaoJanela($agora);
+        if ($agenda['ultimo_inicio']!==null && $agenda['ultimo_inicio'] >= $janela) {
+            $pdo->rollBack();
+            return 'Janela já processada';
+        }
+        // O lock foi adquirido: uma execução anterior sem fim perdeu a conexão.
+        $pdo->exec("UPDATE armazem_quitacao_historico SET evento='INTERROMPIDA'
+            WHERE empresa_id=1 AND evento='EM EXECUÇÃO'");
+        $pdo->prepare('UPDATE armazem_quitacao_agenda SET ultimo_inicio=? WHERE empresa_id=1')->execute([$inicio]);
+        $pdo->prepare("INSERT INTO armazem_quitacao_historico (empresa_id,inicio,evento)
+            VALUES (1,?,'EM EXECUÇÃO')")->execute([$inicio]);
+        $id = (int)$pdo->lastInsertId();
+        $pdo->commit();
+
+        // Somente a cópia de homologação pode preparar operações financeiras.
+        if (!quitacaoLab($pdo)) {
+            $p=quitacaoPrevia($pdo);
+            $pdo->prepare("UPDATE armazem_quitacao_historico SET evento='PRÉVIA',fim=?,preparadas=0,
+                elegiveis=?,bruto=?,taxas=?,liquido=? WHERE empresa_id=1 AND id=?")
+                ->execute([quitacaoAgendaAgora()->format('Y-m-d H:i:s'),$p['elegiveis'],$p['bruto'],$p['taxas'],$p['liquido'],$id]);
+            return 'PRÉVIA: '.$p['elegiveis'];
+        }
+        $estado = 'CONCLUÍDA';
+        quitacaoConferirIncremental($pdo);
+        $ativa = $pdo->prepare("SELECT 1 FROM armazem_quitacao_agenda WHERE empresa_id=1 AND ativa='S' AND versao=?");
+        foreach (quitacaoCandidatos($pdo) as $r) {
+            $ativa->execute([$agenda['versao']]);
+            if (!$ativa->fetchColumn()) {
+                $estado = 'INTERROMPIDA';
+                break;
+            }
+            if (quitacaoPreparar($pdo,(int)$r['recebimento_id'],(int)$agenda['versao'])!==null) $total++;
+        }
+        $pdo->prepare('UPDATE armazem_quitacao_historico SET evento=?,fim=?,preparadas=? WHERE id=?')
+            ->execute([$estado,quitacaoAgendaAgora()->format('Y-m-d H:i:s'),$total,$id]);
+        return $estado.': '.$total;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        if ($id) {
+            $pdo->prepare("UPDATE armazem_quitacao_historico SET evento='FALHA',fim=?,preparadas=? WHERE id=?")
+                ->execute([quitacaoAgendaAgora()->format('Y-m-d H:i:s'),$total,$id]);
+        }
+        throw $e;
+    } finally {
+        $pdo->query("SELECT RELEASE_LOCK('sd_quitacao_e1_cm14')")->fetchColumn();
+    }
+}

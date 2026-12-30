@@ -1,0 +1,3 @@
+# Crontab do usuário. Usar caminho absoluto do script privado, fora da raiz pública.
+# Todos os dias, inclusive fins de semana e feriados. Fora do laboratório, somente prévia.
+*/10 * * * * SUPERDUNGA_RAIZ="$HOME/superdunga.com.br" /usr/local/bin/ea-php72 "$HOME/privado/superdunga/scripts/preparar-quitacoes.php"

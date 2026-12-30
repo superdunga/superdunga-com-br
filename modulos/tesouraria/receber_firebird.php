@@ -82,6 +82,11 @@ if (count($dados) === 0 && substr($tabela, -7) !== '_ativos') {
 
 $processados = 0;
 
+if (getenv('SD_QUIT_AMBIENTE')==='homologacao' &&
+    preg_match('/^teste_quitacao_[a-f0-9]{12}$/D',(string)$pdo_master->query('SELECT DATABASE()')->fetchColumn())) {
+    require_once __DIR__.'/../../config/quitacao_espelho.php';
+}
+
 if ($tabela === 'cr003' || $tabela === 'cr003_ativos') {
     $empresaCr = (int)($_GET['empresa'] ?? 0);
     $valido = in_array($empresaCr, [1, 4, 5], true);
@@ -970,6 +975,9 @@ function garantirTabelaBnc002(PDO $pdo): void
 function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
 {
     $nomeTabela = $config['tabela_mysql'];
+    $protegerEstorno = $nomeTabela==='armazem_cr003' && function_exists('quitacaoIgnorarAnterior')
+        ? " AND NOT (m.EMPRESA=1 AND EXISTS (SELECT 1 FROM armazem_quitacao_eventos e
+              WHERE e.tipo='ESTORNO_RETORNO' AND m.OBSBAIXA=CONCAT('SDQ:',e.quitacao_id)))" : '';
     $colunasChave = normalizarColunasChave($config['colunas_chave'] ?? $config['coluna_chave']);
     $tabelaFirebird = $config['nome_firebird'];
 
@@ -1101,7 +1109,7 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
                     m.data_exclusao_firebird = NULL,
                     m.motivo_sync = NULL,
                     m.ultima_presenca_firebird = NOW()
-                WHERE 1=1 $filtroSql
+                WHERE 1=1 $filtroSql $protegerEstorno
             ");
             $stmtReativar->execute(array_merge([$syncId, $nomeTabela], $filtroParams));
             $reativados = $stmtReativar->rowCount();
@@ -1202,7 +1210,7 @@ function processarAtivosFirebird(PDO $pdo, array $dados, array $config): void
                 m.data_exclusao_firebird = NULL,
                 m.motivo_sync = NULL,
                 m.ultima_presenca_firebird = NOW()
-            WHERE 1=1 $filtroSql
+            WHERE 1=1 $filtroSql $protegerEstorno
         ");
         $stmtReativar->execute($filtroParams);
         $reativados = $stmtReativar->rowCount();
@@ -1322,6 +1330,11 @@ function processarTabelaFirebirdGenerica(PDO $pdo, array $dados, string $nomeTab
             }
 
             if (!$temChaves) {
+                continue;
+            }
+            if ($nomeTabela==='armazem_cr003' && function_exists('quitacaoIgnorarAnterior')
+                && quitacaoIgnorarAnterior($pdo,'cr003',$d)) {
+                $processadosLocal++;
                 continue;
             }
 
@@ -1479,6 +1492,9 @@ if (isset($configTabelasGenericas[$tabela])) {
 ===================================================== */
 if ($tabela === 'bnc001') {
 
+    $protegerBnc=function_exists('quitacaoIgnorarAnterior');
+    if ($protegerBnc) $pdo_master->beginTransaction();
+
     $sql = "
         INSERT INTO armazem_bnc001 (
             EMPRESA, MOVCONTADOR, DTMOV, NUMDOC, TIPOMOV, PAGTOEM,
@@ -1530,6 +1546,10 @@ if ($tabela === 'bnc001') {
         if (empty($d['EMPRESA']) || empty($d['MOVCONTADOR'])) {
             continue;
         }
+        if ($protegerBnc && quitacaoIgnorarAnterior($pdo_master,'bnc001',$d)) {
+            $processados++;
+            continue;
+        }
 
         $stmt->execute([
             ':EMPRESA' => $d['EMPRESA'] ?? null,
@@ -1563,6 +1583,7 @@ if ($tabela === 'bnc001') {
 
         $processados++;
     }
+    if ($protegerBnc) $pdo_master->commit();
 }
 
 /* =====================================================
@@ -1750,6 +1771,10 @@ elseif ($tabela === 'cr001') {
                 continue;
             }
 
+            if (function_exists('quitacaoIgnorarAnterior') && quitacaoIgnorarAnterior($pdo_master,'cr001',$d)) {
+                $processados++;
+                continue;
+            }
             $paramsCr = [
                 ':EMPRESA' => $d['EMPRESA'] ?? null,
                 ':CRCONTADOR' => $d['CRCONTADOR'] ?? null,

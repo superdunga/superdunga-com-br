@@ -185,6 +185,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'desvinc
                 throw new RuntimeException('Recebivel e CR001 informados nao estao vinculados entre si.');
             }
 
+            if ((int)$empresaId===1 && ((int)$recebivel['CMCONTADOR']===14 || (int)$cr['CMCONTADOR']===14)) {
+                require_once '../../config/quitacao_agenda.php';
+                if (quitacaoAgendaInstalada($pdo_master)) {
+                    quitacaoProtegerVinculo($pdo_master,(int)$recebimentoId,(int)$crcontador);
+                }
+            }
             if ($recebivelApontaCr) {
                 $stmt = $pdo_master->prepare("
                     UPDATE armazem_conciliacao_recebimentos
