@@ -9,6 +9,7 @@ define('SISTEMA_MODULOS_CONFIG_CARREGADO', true);
 function sistemaModulosPadrao(): array
 {
     $novos = [
+        ['codigo' => 'fechamento_pluxee_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - Pluxee Comercial', 'url' => 'modulos/fechamentodecaixa/importar_pluxee_comercial.php', 'ordem' => 133],
         ['codigo' => 'financeiro_config_recebiveis', 'grupo' => 'Financeiro', 'nome' => 'Configuração das contas dos recebíveis', 'url' => 'modulos/financeiro/config_recebiveis.php', 'ordem' => 288],
         ['codigo' => 'fechamento_vr_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - VR Comercial', 'url' => 'modulos/fechamentodecaixa/importar_vr_comercial.php', 'ordem' => 132],
         ['codigo' => 'fechamento_ticket_comercial', 'grupo' => 'Fechamento', 'nome' => 'Recebimentos - Ticket Comercial', 'url' => 'modulos/fechamentodecaixa/importar_ticket_comercial.php', 'ordem' => 131],
@@ -131,7 +132,7 @@ function moduloAceitaPerfil(string $codigo, string $perfil): bool
 
 function moduloDisponivelNaEmpresa(string $codigo, int $empresa): bool
 {
-    if (in_array($codigo, ['fechamento_ticket_comercial', 'fechamento_vr_comercial'], true)) return $empresa === 1;
+    if (in_array($codigo, ['fechamento_ticket_comercial', 'fechamento_vr_comercial', 'fechamento_pluxee_comercial'], true)) return $empresa === 1;
     if (empty(sistemaModuloDefinicao($codigo)['piloto_ivb'])) {
         return true;
     }
@@ -477,7 +478,10 @@ function moduloPermitido(PDO $pdo, int $empresaId, string $codigo, ?string $perf
         return true;
     }
 
-    if ($codigo === 'fechamento_vr_comercial' && !moduloPermitido($pdo, $empresaId, 'fechamento_importar_recebimentos', $perfil)) {
+    if ($codigo === 'fechamento_pluxee_comercial' && !moduloPerfilPermitido($pdo, $perfil, 'fechamento_importar_recebimentos')) {
+        return false;
+    }
+    if (in_array($codigo, ['fechamento_vr_comercial', 'fechamento_pluxee_comercial'], true) && !moduloPermitido($pdo, $empresaId, 'fechamento_importar_recebimentos', $perfil)) {
         return false;
     }
 

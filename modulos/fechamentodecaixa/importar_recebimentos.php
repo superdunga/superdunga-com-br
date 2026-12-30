@@ -22,6 +22,13 @@ if ($empresa_id === 1 && moduloPermitido($pdo_master, 1, 'fechamento_importar_re
             'arquivo_php' => 'importar_vr_comercial.php', 'botao' => 'btn-primary',
         ];
     }
+    if (moduloPermitido($pdo_master, 1, 'fechamento_pluxee_comercial')) {
+        $regrasPorGrupo['Comercial'][] = [
+            'tipo' => 'pluxee_comercial', 'nome' => 'Pluxee',
+            'descricao' => 'Pluxee Alimentação · Vendas · XLSX · CM 15 · 3,6%',
+            'arquivo_php' => 'importar_pluxee_comercial.php', 'botao' => 'btn-primary',
+        ];
+    }
     foreach (BB_PIX_CONTAS as $chave => $bb) {
         $regrasPorGrupo[$bb['grupo']][] = [
             'tipo' => 'bb_pix', 'nome' => 'Banco do Brasil',
@@ -69,7 +76,7 @@ if ($empresa_id === 1 && moduloPermitido($pdo_master, 1, 'fechamento_importar_re
                                     <div class="border p-3 rounded h-100">
                                         <h3 class="h6 fw-bold mb-1"><?= htmlspecialchars($item['nome']) ?></h3>
                                         <p class="text-muted small mb-3"><?= htmlspecialchars($item['descricao']) ?></p>
-                                        <a href="<?= htmlspecialchars(urlRegraImportacao($item)) ?>" class="btn <?= htmlspecialchars($item['botao']) ?> w-100"><?= ['ticket_comercial' => 'TICKET', 'vr_comercial' => 'VR', 'bb_pix' => 'BB PIX'][$item['tipo']] ?? 'Abrir Importacao' ?></a>
+                                        <a href="<?= htmlspecialchars(urlRegraImportacao($item)) ?>" class="btn <?= htmlspecialchars($item['botao']) ?> w-100"><?= ['ticket_comercial' => 'TICKET', 'vr_comercial' => 'VR', 'pluxee_comercial' => 'PLUXEE', 'bb_pix' => 'BB PIX'][$item['tipo']] ?? 'Abrir Importacao' ?></a>
                                     </div>
                                 </div>
                             <?php endforeach; ?>
