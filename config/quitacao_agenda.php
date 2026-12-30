@@ -5,7 +5,8 @@ require_once __DIR__.'/quitacao_confirmar.php';
 
 function quitacaoAgendaAgora(): DateTimeImmutable
 {
-    return new DateTimeImmutable('now', new DateTimeZone('America/Sao_Paulo'));
+    // O PHP 7.2 do painel ainda aplica o antigo horário de verão de Brasília.
+    return new DateTimeImmutable('now', new DateTimeZone('-03:00'));
 }
 
 function quitacaoAgendaInstalada(PDO $pdo): bool
