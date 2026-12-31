@@ -1,8 +1,45 @@
 """Disputa entre duas conexões independentes na cópia descartável do ensaio."""
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from time import perf_counter
 from unittest.mock import patch
 import fdb
-from quitacao_lj import gravar
+from quitacao_lj import CONTADORES, gravar, proximo, unico
+
+
+def testar_reservas(conectar, banco):
+    assert __debug__ and banco.name == 'SD_QUIT_TESTE.fdb'
+    barreira = Barrier(2, timeout=30)
+
+    def reservar(agente):
+        con = conectar()
+        try:
+            c = con.cursor()
+            nome, = unico(c, 'SELECT MON$DATABASE_NAME FROM MON$DATABASE')
+            assert type(banco)(nome).resolve() == banco.resolve()
+            ids = {t: [] for t in CONTADORES}
+            for i in range(250):
+                barreira.wait()
+                for tabela, (_, proc, _) in CONTADORES.items():
+                    if agente:
+                        numero = proximo(c, tabela)
+                    else:
+                        numero = unico(c, 'EXECUTE PROCEDURE '+proc+'(1)')[0]+1
+                    ids[tabela].append(numero)
+                if i % 2:
+                    con.commit()
+                else:
+                    con.rollback()
+            return ids
+        finally:
+            con.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        lj, agente = pool.map(reservar, (False, True))
+    for tabela in CONTADORES:
+        ids = lj[tabela]+agente[tabela]
+        assert len(set(ids)) == 500 and max(ids)-min(ids) == 499
+        print(tabela, '500 reservas concorrentes únicas com commit e rollback')
 
 
 def testar_vinculo(conectar, agente, banco, item):
@@ -37,7 +74,7 @@ def testar_agente_primeiro(conectar, agente, banco, item):
     assert __debug__ and banco.name=='SD_QUIT_TESTE.fdb'
     outro=conectar()
     original=fdb.Cursor.execute
-    testes={}
+    tabelas={'CR003':'ST_QTCRLANC','BNC001':'ST_MOVBANCARIO'}
     try:
         c=outro.cursor()
         c.execute('SELECT MON$DATABASE_NAME FROM MON$DATABASE')
@@ -47,45 +84,54 @@ def testar_agente_primeiro(conectar, agente, banco, item):
             original(c,'EXECUTE PROCEDURE '+proc+'(1)')
             return c.fetchone()[0]+1
 
+        class Reverter(Exception):
+            pass
+
         def disputar(cur,sql,*args,**kwargs):
-            retorno=original(cur,sql,*args,**kwargs)
-            for tabela,proc in (('CR003','ST_QTCRLANC'),('BNC001','ST_MOVBANCARIO')):
+            for tabela,proc in tabelas.items():
                 if not sql.startswith('INSERT INTO '+tabela):
                     continue
-                tpb=fdb.TPB()
-                tpb.lock_resolution=fdb.isc_tpb_nowait
-                outro.begin(tpb=tpb)
+                if not lj_primeiro:
+                    retorno=original(cur,sql,*args,**kwargs)
+                    reservas[proc]=contador(proc)
                 params=list(args[0])
-                assert contador(proc)==params[0]
-                # Outro título, mesmo contador calculado pela procedure do LJ.
+                assert reservas[proc]==params[0]+(-1 if lj_primeiro else 1)
+                pares[proc]=(reservas[proc],params[0])
+                params[0]=reservas[proc]
                 if tabela=='CR003':
                     params[1]=89463
                     params[-1]='TESTE CONCORRENCIA'
                 else:
                     params[6]='TESTE CONCORRENCIA'
                     params[9]='89463'
-                try:
-                    original(c,sql,tuple(params))
-                except fdb.DatabaseError as erro:
-                    assert erro.args[1:3]==(-803,335544665),erro
-                    testes[proc]=(sql,params)
-                else:
-                    raise AssertionError('Contador duplicado em '+tabela)
-                finally:
-                    outro.rollback()
-            return retorno
+                original(c,sql,tuple(params))
+                assert c.rowcount==1
+                if lj_primeiro:
+                    retorno=original(cur,sql,*args,**kwargs)
+                    if tabela=='BNC001':
+                        raise Reverter()
+                return retorno
+            return original(cur,sql,*args,**kwargs)
 
-        with patch.object(fdb.Cursor,'execute',disputar):
-            gravar(agente,banco,item,6)
-        assert len(testes)==2
-        for proc,(sql,params) in testes.items():
-            novo=contador(proc)
-            assert novo==params[0]+1
-            params[0]=novo
-            c.execute(sql,tuple(params))
-            assert c.rowcount==1
+        anteriores={}
+        for lj_primeiro in (True,False):
+            tpb=fdb.TPB()
+            tpb.lock_resolution=fdb.isc_tpb_nowait
+            outro.begin(tpb=tpb)
+            reservas={p:contador(p) for p in tabelas.values()} if lj_primeiro else {}
+            pares={}
+            with patch.object(fdb.Cursor,'execute',disputar):
+                try:
+                    gravar(agente,banco,item,6)
+                    assert not lj_primeiro
+                except Reverter:
+                    assert lj_primeiro and not agente.main_transaction.active
+            assert len(pares)==2
+            for proc,par in pares.items():
+                assert min(par)>anteriores.get(proc,0)
+                anteriores[proc]=max(par)
+                print('OK:',proc,'LJ/agente',par,'sem colisão')
             outro.rollback()
-            print('OK:',proc,'colisao -803; nova consulta apos commit aceitou o proximo contador')
     finally:
         outro.close()
 
@@ -177,7 +223,7 @@ def testar(conectar, agente, banco, item):
                 outro.rollback()
             assert foto()==antes and not agente.main_transaction.active
 
-        # A outra conexão ganha a PK entre o MAX+1 e o INSERT do agente.
+        # Escritor que ignora a reserva: a PK ainda precisa proteger a operação.
         for tabela in ('CR003','BNC001'):
             escritor=iniciar()
             def ocupar(cur,sql,*args,**kwargs):

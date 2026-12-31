@@ -182,6 +182,8 @@ Combinar com SD_QUIT_ESTORNO=atraso ou rede para disputar também a despesa.
 SD_QUIT_CONFLITO=1 testa o reporte autenticado do título ocupado e a
 continuidade de outros dois títulos no mesmo ciclo.
 
+### Diagnóstico anterior à reserva compartilhada
+
 O MAX+1 não reserva o próximo número. As PKs (EMPRESA, QTCRCONTADOR) e
 (EMPRESA, MOVCONTADOR) impedem duplicação. Se o agente perder a corrida,
 reverte a transação individual e comunica conflito. Se o LJ perder, seu
@@ -218,6 +220,88 @@ quitacaoPrepararTaxas exige chaves positivas e conciliarExtratoComMovimento
 recusa MOVCONTADOR não positivo. Não adotar sem validar o cliente LJ e
 todos os consumidores. A alternativa preferível é um alocador atômico
 comum aceito pelo fornecedor: sequência só do agente não coordena o MAX do LJ.
+
+### Reserva compartilhada (apenas cópia descartável)
+
+O ensaio instala `tests/quitacao_contadores_lab.py` antes de abrir a segunda conexão.
+Exige as procedures originais conhecidas e arquivo de teste. Em Firebird 4 cria
+SD_QUIT_E1_QTCR e SD_QUIT_E1_MOV iniciando no maior valor da respectiva tabela
+da empresa 1 mais um. ST_QTCRLANC e ST_MOVBANCARIO reservam, para essa empresa,
+um número por chamada e retornam o número menos um. O agente usa as mesmas
+procedures e recusa a ausência da dependência da sequência. Nas demais empresas
+permanece o SELECT MAX original. Não há reserva por tabela inteira durante a baixa.
+
+Cada chamada consome um número, mesmo em consultas sem INSERT, rollback ou
+estorno. Lacunas são esperadas. Não reinicializar sequências pelo MAX numa base em uso.
+Com SD_QUIT_DISPUTA=1, duas conexões disputam 500 reservas por tabela e
+intercalam INSERTs antes do commit nos dois sentidos. SD_QUIT_ESTORNO=atraso
+verifica a não reutilização e ainda força a reutilização legada em separado.
+
+O ensaio simula a chamada SQL do LJ; não testa o executável. A procedure deixa
+de ser uma consulta passiva ao último ID: confirmar com o fornecedor e no
+cliente que cada gravação usa uma única reserva, que não há consumidores que
+esperam o último registro, que os usuários têm permissão e que nenhum escritor
+calcula MAX+1 diretamente. A proteção não cobre escritores que ignoram o protocolo.
+O instalador de teste não é uma migração de produção.
+
+## Preparação da migração de contadores no principal (não aplicada)
+
+O ensaio com a interface LJ no SRVARM, na cópia (3), registrou CR003/BNC001
+82323/126000 para o agente (89441, rollback conferido) e 82324/126001 para o
+LJ (89463, confirmado enquanto o agente mantinha a transação). Valida a tela
+de baixa com títulos distintos, não todos os escritores do LJ.
+
+Ferramenta privada: armazem/integracao_superdunga/migrar_contadores_e1.py
+com quitacao_lj.py e fdb. Não agendar. Executar somente no SRVARM, Python
+com a credencial SYSDBA fornecida por ISC_PASSWORD na sessão protegida,
+sem gravá-la em arquivo ou log. Sem argumentos: diagnóstico somente leitura,
+sem executar as procedures e sem consumir números. Validar caminho, versão,
+fontes, permissões, dependências e valores. O diagnóstico não detecta SQL
+dinâmico ou clientes externos: confirmar com o LJ o contrato dos demais
+escritores e consultas antes de autorizar a janela. Não aplicar no Empório.
+
+1. Manter painel em prévia e agente financeiro desligado. Exigir autorização
+   para manutenção, backup com restauração validada, registro das definições
+   e permissões originais, e plano de parada e retorno dos clientes e serviços.
+2. Em janela exclusiva, após saída normal dos usuários e suspensão dos
+   acessos ao banco, DBA coloca o banco em single-user. A ferramenta não
+   derruba conexões, não muda modo e não reinicia processos.
+3. Refazer diagnóstico. Ação instalar com --janela-aprovada-com-backup
+   cria as sequências e altera as duas procedures no mesmo commit.
+   Conferir o diagnóstico pós-commit antes de reabrir: reservado igual ao
+   maior nas duas tabelas. Não chamar as procedures para conferir.
+4. Se falhar após commit ou houver perda de conexão, manter a janela,
+   diagnosticar novamente. Ação reverter com a mesma confirmação somente
+   antes de qualquer consumo, ainda exclusivo. Restaura a lógica MAX anterior,
+   não o formato binário legado. Após uso, interromper o piloto e investigar:
+   nunca reiniciar sequências ou restaurar backup por cima de movimentos novos.
+5. DBA retorna ao modo normal, retomada controlada dos acessos e conferência
+   das cargas naturais. Não habilitar escrita financeira nesta etapa.
+
+Teste: python -B tests/test_migrar_contadores_e1.py com SD_ARM_COPIA offline
+e SD_FBCLIENT do Firebird 4 com gfix.exe na mesma pasta. Cria arquivo
+descartável e usa modo exclusivo apenas nele.
+
+## Infraestrutura E1 em prévia
+
+Aplicar scripts/quitacao_agente_e1.sql antes da publicação do painel.
+O receptor de produção só admite status assinado (RSA 3072/SHA256, canal
+quitacao-srvarm-e1-v1, janela de 90 segundos e nonce único). Não responde
+com ordens. O painel Master indica atraso após 15 minutos sem contato.
+
+No diretório armazem/integracao_superdunga, empacotar na raiz do ZIP Python
+quitacao_srvarm.py, migrar_contadores_e1.py, quitacao_lj.py, agente_quitacao.py,
+completa_7dias.py, quitacao_recibos_lab.sql e instalar_quitacao_e1.ps1.
+Entrada __main__.py: from quitacao_srvarm import main; main().
+Conferir SHA256 antes de executar com Python314 -B no SRVARM como armuser03.
+Com --instalar, verifica a identidade e os contadores, cria SD_QUIT_RECIBOS
+se ausente, provisiona a chave de usuário e agenda o diagnóstico S4U a cada
+10 minutos. Vincular apenas a parte pública conferida (PUBLICA_E1, expoente
+65537, PEM SubjectPublicKeyInfo) à empresa 1, sem substituir vínculos.
+Sem argumentos, apenas leitura no Firebird e envio de estado. Confirmar o
+primeiro contato automático antes de considerar concluída a implantação.
+Para pausar o diagnóstico, desabilitar apenas SuperDunga - Quitacao E1 Previa.
+O cron de elegibilidade é independente. Nenhum usuário LJ de escrita configurado.
 
 ## Limites
 

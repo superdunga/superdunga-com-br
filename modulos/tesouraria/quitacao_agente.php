@@ -1,5 +1,5 @@
 <?php
-// Canal de homologação do principal. Nenhum comando ou DSN é recebido do agente.
+// Produção e laboratório não compartilham chaves nem ações financeiras.
 ini_set('display_errors', '0');
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
@@ -11,29 +11,41 @@ function quitacaoResposta(int $codigo, array $dados = []): void
     exit;
 }
 
-if (getenv('SD_QUIT_AMBIENTE') !== 'homologacao') quitacaoResposta(404);
+$lab = getenv('SD_QUIT_AMBIENTE') === 'homologacao';
 if (($_SERVER['HTTPS'] ?? '') !== 'on') quitacaoResposta(403);
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') quitacaoResposta(405);
-$chave = getenv('SD_QUIT_E1_PUBLIC');
-if (!$chave || !function_exists('openssl_verify')) quitacaoResposta(503);
 $raw = file_get_contents('php://input', false, null, 0, 1025);
 $assinatura = base64_decode($_SERVER['HTTP_X_SD_QUITACAO'] ?? '', true);
-if (!$assinatura || !$raw || strlen($raw)>1024 ||
-    openssl_verify($raw, $assinatura, $chave, OPENSSL_ALGO_SHA256) !== 1) quitacaoResposta(403);
+if (!$assinatura || !$raw || strlen($raw)>1024) quitacaoResposta(403);
+if ($lab) {
+    $chave=getenv('SD_QUIT_E1_PUBLIC');
+    if (!$chave || !function_exists('openssl_verify')) quitacaoResposta(503);
+    if (openssl_verify($raw,$assinatura,$chave,OPENSSL_ALGO_SHA256)!==1) quitacaoResposta(403);
+}
 $r = json_decode($raw, true);
-if (($r['canal'] ?? '') !== 'quitacao-srvarm-homologacao-v1' || ($r['empresa'] ?? null) !== 1
+$canal = $lab ? 'quitacao-srvarm-homologacao-v1' : 'quitacao-srvarm-e1-v1';
+if (($r['canal'] ?? '') !== $canal || ($r['empresa'] ?? null) !== 1
     || !is_int($r['ts'] ?? null) || abs(time()-$r['ts'])>90
     || !is_string($r['nonce'] ?? null) || !preg_match('/^[a-f0-9]{32}$/D',$r['nonce'])
-    || !in_array($r['acao'] ?? '', ['listar','retirar','conflito','gravado'], true)) quitacaoResposta(400);
+    || !in_array($r['acao'] ?? '', $lab ? ['listar','retirar','conflito','gravado'] : ['status'], true)) quitacaoResposta(400);
+if (!$lab && (($r['cm'] ?? null)!==14 || ($r['origem'] ?? '')!=='CIELO_API_OUTROS'
+    || ($r['versao'] ?? '')!=='1.0.0' || !in_array($r['estado'] ?? '', ['PRONTO','FALHA_BANCO'], true)
+    || count($r)!==9)) quitacaoResposta(400);
 if ($r['acao']==='gravado' && ($r['tipo'] ?? '')!=='estorno') quitacaoResposta(400);
 if ($r['acao']==='conflito' && !in_array($r['motivo'] ?? '',['VALIDACAO_LJ','RESERVA_LJ','DUPLICIDADE_LJ'],true)) quitacaoResposta(400);
-if ($r['acao']!=='listar' && (!is_int($r['id'] ?? null) || $r['id']<=0
+if ($lab && $r['acao']!=='listar' && (!is_int($r['id'] ?? null) || $r['id']<=0
     || !in_array($r['tipo'] ?? '', ['baixa','taxa','estorno'], true))) quitacaoResposta(400);
 
 try {
     require __DIR__.'/../../config/conexao.php';
-    if (!preg_match('/^teste_quitacao_[a-f0-9]{12}$/D', (string)$pdo_master->query('SELECT DATABASE()')->fetchColumn())) {
+    $banco=(string)$pdo_master->query('SELECT DATABASE()')->fetchColumn();
+    if ($lab ? !preg_match('/^teste_quitacao_[a-f0-9]{12}$/D',$banco) : $banco!=='etelema_superdunga') {
         quitacaoResposta(403);
+    }
+    if (!$lab) {
+        $chave=$pdo_master->query('SELECT publica_pem FROM armazem_quitacao_agente WHERE empresa_id=1')->fetchColumn();
+        if (!$chave || !function_exists('openssl_verify')) quitacaoResposta(503);
+        if (openssl_verify($raw,$assinatura,$chave,OPENSSL_ALGO_SHA256)!==1) quitacaoResposta(403);
     }
     require_once __DIR__.'/../../config/quitacao_agenda.php';
     if (!quitacaoAgendaInstalada($pdo_master) ||
@@ -45,6 +57,13 @@ try {
     if ($registrar->rowCount() !== 1) quitacaoResposta(409);
 
     $resp = ['nonce'=>$r['nonce'], 'canal'=>$r['canal']];
+    if (!$lab) {
+        // Nunca cair nas rotas de retirada, inclusive com ordens antigas ou agenda ativa.
+        $pdo_master->prepare('UPDATE armazem_quitacao_agente SET ultimo_contato=?,versao=?,estado=? WHERE empresa_id=1')
+            ->execute([quitacaoAgendaAgora()->format('Y-m-d H:i:s'),$r['versao'],$r['estado']]);
+        $ativa=$pdo_master->query('SELECT ativa FROM armazem_quitacao_agenda WHERE empresa_id=1')->fetchColumn();
+        quitacaoResposta(200,$resp+['modo'=>$ativa==='S'?'PREVIA':'PAUSADA','pendentes'=>[]]);
+    }
     if ($r['acao']==='listar') {
         $resp['pendentes'] = [];
         if ($pdo_master->query("SELECT 1 FROM armazem_quitacao_agenda WHERE empresa_id=1 AND ativa='S'")->fetchColumn()) {

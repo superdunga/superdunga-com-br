@@ -159,6 +159,8 @@ def ensaio(pasta):
         con=conectar()
         try:
             assert banco.parent==pasta and banco.name=='SD_QUIT_TESTE.fdb'
+            from quitacao_contadores_lab import instalar
+            instalar(con, banco)
             con.execute_immediate((ARM/'quitacao_recibos_lab.sql').read_text())
             con.commit()
             c=con.cursor()
@@ -246,7 +248,8 @@ def ensaio(pasta):
                 return
             itens=[canal.retirar('baixa',ids[0])]
             if os.getenv('SD_QUIT_DISPUTA') == '1':
-                from quitacao_concorrencia import testar, testar_vinculo, testar_agente_primeiro
+                from quitacao_concorrencia import testar, testar_vinculo, testar_agente_primeiro, testar_reservas
+                testar_reservas(conectar,banco)
                 testar(conectar,con,banco,itens[0])
             assert enviar(dict(pedido,nonce=secrets.token_hex(16)))==409
 
@@ -420,12 +423,13 @@ def ensaio(pasta):
                     entregar('cr003_ativos',[x['QTCRCONTADOR'] for x in antigos['cr003']],
                              inicio='2026-12-24',fim='2026-12-25',confirmar_snapshot=1)
                     antes=conferir()
-                    c.execute("SELECT MAX(QTCRCONTADOR)+1 FROM CR003 WHERE EMPRESA=1")
-                    qt=c.fetchone()[0]
-                    c.execute("SELECT MAX(MOVCONTADOR)+1 FROM BNC001 WHERE EMPRESA=1")
-                    mov=c.fetchone()[0]
-                    assert qt==min(x['QTCRCONTADOR'] for x in antigos['cr003'])
-                    assert mov==min(x['MOVCONTADOR'] for x in antigos['bnc001'])
+                    for proc,tab,pk in [('ST_QTCRLANC','cr003','QTCRCONTADOR'),
+                                        ('ST_MOVBANCARIO','bnc001','MOVCONTADOR')]:
+                        c.execute('EXECUTE PROCEDURE '+proc+'(1)')
+                        assert c.fetchone()[0]+1 > max(x[pk] for x in antigos[tab])
+                    # Simular também um escritor legado que força uma chave já excluída.
+                    qt=min(x['QTCRCONTADOR'] for x in antigos['cr003'])
+                    mov=min(x['MOVCONTADOR'] for x in antigos['bnc001'])
                     c.execute("""INSERT INTO CR003 (EMPRESA,QTCRCONTADOR,CRCONTADOR,DTREC,DTBAIXA,VLRRECEBIDO,
                       CONTACAIXA,BAIXADOAPRAZO,USERBAIXA,TIPODOC,NUMDOC,OBSBAIXA,JUROS,DESCONTO,EMPDESTINO)
                       VALUES (1,?,89467,CURRENT_DATE,CURRENT_TIMESTAMP,5.27,29,'N',6,'BANCO',1,'LJ TESTE',0,0,1)""",(qt,))

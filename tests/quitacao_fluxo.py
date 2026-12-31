@@ -21,6 +21,7 @@ def pacote(destino, arm, doc):
         for nome in ['agente_quitacao.py','quitacao_lj.py','completa_7dias.py']:
             z.write(arm/nome,nome)
         z.write(Path(__file__).with_name('quitacao_cliente.py'),'cliente.py')
+        z.write(Path(__file__).with_name('quitacao_contadores_lab.py'),'quitacao_contadores_lab.py')
         fonte = (doc/'armazem/htdocs/firebird_teste.py').read_text(encoding='utf-8-sig')
         linhas = fonte.splitlines()
         fn, = [f for f in ast.parse(fonte).body if isinstance(f,ast.FunctionDef) and f.name=='conectar']

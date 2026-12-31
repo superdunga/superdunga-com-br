@@ -17,7 +17,7 @@ CANAL = 'quitacao-srvarm-homologacao-v1'
 ROTA = '/modulos/tesouraria/quitacao_agente.php'
 
 
-def assinar_windows(corpo):
+def assinar_windows(corpo, *, producao=False):
     # Mesmo provedor da janela de sete dias, mas sem acesso à chave daquela carga.
     cmd = r"""$ErrorActionPreference='Stop'
     $p = New-Object Security.Cryptography.CspParameters(24)
@@ -29,6 +29,8 @@ def assinar_windows(corpo):
         $hash = [Convert]::FromBase64String([Console]::ReadLine())
         [Convert]::ToBase64String($rsa.SignHash($hash,'2.16.840.1.101.3.4.2.1'))
     } finally { $rsa.Dispose() }"""
+    if producao:
+        cmd = cmd.replace('SuperDunga-Quitacao-Homologacao-E1', 'SuperDunga-Quitacao-Producao-E1')
     digest = base64.b64encode(hashlib.sha256(corpo).digest())
     return subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive','-Command',cmd],
                                    input=digest+b'\n', creationflags=subprocess.CREATE_NO_WINDOW,
@@ -36,6 +38,7 @@ def assinar_windows(corpo):
 
 
 class CanalQuitacao:
+    canal = CANAL
     def __init__(self, base, assinar=assinar_windows, ca=True):
         destino = urlsplit(base)
         exigir(destino.scheme == 'https' and destino.hostname
@@ -48,7 +51,7 @@ class CanalQuitacao:
 
     def solicitar(self, acao, **campos):
         nonce = secrets.token_hex(16)
-        corpo = serializar(dict(campos, canal=CANAL, empresa=1, ts=int(time.time()),
+        corpo = serializar(dict(campos, canal=self.canal, empresa=1, ts=int(time.time()),
                                 nonce=nonce, acao=acao))
         with requests.Session() as sessao:
             sessao.trust_env = False
@@ -58,7 +61,7 @@ class CanalQuitacao:
         if resposta.status_code != 200:
             raise RuntimeError(f'Quitação {acao}: HTTP {resposta.status_code}')
         dados = resposta.json()
-        exigir(dados.get('nonce') == nonce and dados.get('canal') == CANAL,
+        exigir(dados.get('nonce') == nonce and dados.get('canal') == self.canal,
                'Resposta não corresponde à solicitação')
         return dados
 

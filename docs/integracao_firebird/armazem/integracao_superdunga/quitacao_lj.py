@@ -23,11 +23,23 @@ def moeda(valor):
     return numero
 
 
-def proximo(c, tabela, campo):
-    # Mesmo MAX+1 do LJ. A PK composta arbitra colisões; nunca sobrescrever.
-    ultimo, = unico(c, f"SELECT MAX({campo}) FROM {tabela} WHERE EMPRESA=1")
-    exigir(ultimo is not None and ultimo > 0, "Contador sem histórico")
-    return ultimo + 1
+CONTADORES = {
+    'CR003': ('QTCRCONTADOR', 'ST_QTCRLANC', 'SD_QUIT_E1_QTCR'),
+    'BNC001': ('MOVCONTADOR', 'ST_MOVBANCARIO', 'SD_QUIT_E1_MOV'),
+}
+
+
+def proximo(c, tabela):
+    campo, proc, sequencia = CONTADORES[tabela]
+    # Sem a reserva compartilhada do laboratório, não usar o antigo MAX+1.
+    unico(c, """SELECT DISTINCT 1 FROM RDB$DEPENDENCIES
+        WHERE RDB$DEPENDENT_TYPE=5 AND RDB$DEPENDENT_NAME=?
+        AND RDB$DEPENDED_ON_TYPE=14 AND RDB$DEPENDED_ON_NAME=?""", (proc, sequencia))
+    maior, = unico(c, f"SELECT MAX({campo}) FROM {tabela} WHERE EMPRESA=1")
+    anterior, = unico(c, f"EXECUTE PROCEDURE {proc}(1)")
+    exigir(anterior is not None and maior is not None and 0 < maior <= anterior < 2147483647,
+           "Contador compartilhado fora de faixa")
+    return anterior + 1
 
 
 def bloquear_baixa(c, item):
@@ -77,7 +89,7 @@ def baixar(c, item, dia, conta, usuario, referencia):
     c.execute("""UPDATE CR001 SET STATUS='QT',VLRPAGO=VLRPARCELA,VLRRESTANTE=0,DTPAGTO=?
         WHERE EMPRESA=1 AND CRCONTADOR=? AND STATUS='AB'""", (dia, cr))
     exigir(c.rowcount == 1, "Título modificado")
-    qt = proximo(c, 'CR003', 'QTCRCONTADOR')
+    qt = proximo(c, 'CR003')
     c.execute("""INSERT INTO CR003 (EMPRESA,QTCRCONTADOR,CRCONTADOR,DTREC,DTBAIXA,VLRRECEBIDO,
         CONTACAIXA,BAIXADOAPRAZO,USERBAIXA,TIPODOC,NUMDOC,OBSBAIXA,JUROS,DESCONTO,EMPDESTINO)
         VALUES (1,?,?,?,CURRENT_TIMESTAMP,?,?,'N',?,'BANCO',?,?,0,0,1)""",
@@ -206,7 +218,7 @@ def gravar(con, arquivo, item, usuario):
             exigir(conta == int(item['contabaixa'] if item['containterm'] is None else item['containterm']),
                    "Conta divergente")
             qt, cliente, origem, valor = baixar(c, item, dia, conta, usuario, referencia)
-        mov = proximo(c, 'BNC001', 'MOVCONTADOR')
+        mov = proximo(c, 'BNC001')
         c.execute("""INSERT INTO BNC001 (EMPRESA,MOVCONTADOR,DTMOV,DTLANC,TIPOMOV,PAGTOEM,
             CBCONTADOR,TIPOES,CLICONTADOR,FCONTADOR,HISTMOV,VALORMOV,TIPODOCORIGEM,NUMDOCORIGEM,
             USERBNCLANC,CMCONTADOR,CONTRAPARTIDA,ORIGEMCPART,EMPORIGEM)

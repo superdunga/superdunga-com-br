@@ -54,6 +54,9 @@ def executar():
         if Path(nome).resolve() != banco:
             raise RuntimeError('Destino inesperado')
         print('Copia:', nome, flush=True)
+        con.rollback()
+        from quitacao_contadores_lab import instalar
+        instalar(con, banco)
         for fase, tabelas, n in [('baixas', ['cr001','cr003','bnc001'],3),('taxa',['bnc001'],1)]:
             marcas = {}
             for t in tabelas:

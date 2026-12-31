@@ -36,6 +36,11 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
 $agenda = $instalado ? $pdo_master->query('SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1')->fetch(PDO::FETCH_ASSOC) : null;
 $ativa = ($agenda['ativa'] ?? '')==='S';
 $lab = $agenda && quitacaoLab($pdo_master);
+$agente = null;
+if ($agenda && !$lab && $pdo_master->query("SELECT 1 FROM information_schema.tables
+    WHERE table_schema=DATABASE() AND table_name='armazem_quitacao_agente'")->fetchColumn()) {
+    $agente=$pdo_master->query('SELECT ultimo_contato,versao,estado FROM armazem_quitacao_agente WHERE empresa_id=1')->fetch(PDO::FETCH_ASSOC);
+}
 $confirmadas = $lab && $ativa ? $pdo_master->query("SELECT q.id,q.CRCONTADOR,q.data_prevista,q.conta_credito,q.bruto,
     IF(q.taxa_id IS NULL,0,q.taxa) AS despesa FROM armazem_quitacao_recebimentos q
     LEFT JOIN armazem_quitacao_taxas t ON t.id=q.taxa_id
@@ -88,6 +93,19 @@ require '../../layout/header.php';
         <div class="col-md-4"><dt>Data prevista até</dt><dd><?= quitacaoAgendaAgora()->format('d/m/Y') ?></dd></div>
         <div class="col-md-4"><dt>Último início (Brasília)</dt><dd><?= $data($agenda['ultimo_inicio']) ?></dd></div>
     </dl>
+    <?php if (!$lab):
+        $contato=$agente['ultimo_contato'] ?? null;
+        $estado='Aguardando vínculo';
+        if ($agente) $estado='Aguardando primeiro contato';
+        if ($contato) {
+            $estado=$agente['estado']==='PRONTO'?'Conectado':'Falha na conferência do Firebird';
+            if ($contato < quitacaoAgendaAgora()->modify('-15 minutes')->format('Y-m-d H:i:s')) $estado='Contato atrasado';
+        }
+    ?>
+    <div class="border-top pt-2 mt-2"><strong>Agente SRVARM:</strong> <?= $h($estado) ?>
+        <?php if ($contato): ?> · v<?= $h($agente['versao']) ?> · Último contato (Brasília): <?= $data($contato) ?><?php endif; ?>
+    </div>
+    <?php endif; ?>
     <?php if ($ativa && !$agenda['ultimo_inicio']): ?><div class="text-muted">Aguardando a primeira execução do agendador.</div><?php endif; ?>
     <?php if ($atrasada): ?><div class="text-danger">Nenhuma execução iniciada nos últimos 15 minutos.</div><?php endif; ?>
 </section>
