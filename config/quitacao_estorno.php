@@ -5,17 +5,35 @@ function quitacaoLab(PDO $pdo): bool
         && preg_match('/^teste_quitacao_[a-f0-9]{12}$/D',(string)$pdo->query('SELECT DATABASE()')->fetchColumn());
 }
 
-// O chamador mantém a agenda bloqueada até registrar a mudança de estado.
-function quitacaoEstorno(PDO $pdo, int $id, string $acao, int $usuario=0, string $motivo='', string $recibo=''): array
+function quitacaoModoFinanceiro(array $agenda): bool
 {
-    if (!quitacaoLab($pdo) || $id<=0 || !in_array($acao,['solicitar','retirar','gravado','conflito'],true))
+    return in_array($agenda['modo'] ?? '', ['INDIVIDUAL','REAL'],true)
+        && (int)($agenda['usuario_lj'] ?? 0)>0 && (int)($agenda['cr_piloto'] ?? 0)>0;
+}
+
+function quitacaoAutorizarEnvio(array $agenda, int $versao, int $lj, array $partes): void
+{
+    if (!quitacaoModoFinanceiro($agenda) || $agenda['ativa']!=='S' || (int)$agenda['versao']!==$versao
+        || (int)$agenda['usuario_lj']!==$lj || !$partes) throw new DomainException('Autorização expirada.');
+    foreach ($partes as $p) {
+        if ((int)$p['empresa_id']!==1 || (int)$p['CMCONTADOR']!==14 || $p['origem']!=='CIELO_API_OUTROS'
+            || ($agenda['modo']==='INDIVIDUAL' && (int)$p['CRCONTADOR']!==(int)$agenda['cr_piloto']))
+            throw new DomainException('Título fora do piloto.');
+    }
+}
+
+function quitacaoEstorno(PDO $pdo, int $id, string $acao, int $usuario=0, string $motivo='', string $recibo='', int $versao=0, int $lj=0): array
+{
+    $lab=quitacaoLab($pdo);
+    if ((!$lab && $pdo->query('SELECT DATABASE()')->fetchColumn()!=='etelema_superdunga') || $id<=0 || !in_array($acao,['solicitar','retirar','gravado','conflito'],true))
         throw new DomainException('Estorno indisponível.');
     $pedido=$acao==='solicitar';
     if ($pedido && ($usuario<=0 || trim($motivo)==='' || strlen($motivo)>250))
         throw new DomainException('Informe o motivo do estorno.');
     $pdo->beginTransaction();
     try {
-        $ativa=$pdo->query('SELECT ativa FROM armazem_quitacao_agenda WHERE empresa_id=1 FOR UPDATE')->fetchColumn();
+        $agenda=$pdo->query('SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1 FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
+        $ativa=$agenda['ativa'] ?? 'N';
         $envio=$acao==='retirar';
         if ($acao==='gravado') {
             // A agenda serializa duas entregas do mesmo comprovante, inclusive após a incremental.
@@ -40,6 +58,9 @@ function quitacaoEstorno(PDO $pdo, int $id, string $acao, int $usuario=0, string
         $s->execute([$id,$anterior,quitacaoHoje()]);
         $q=$s->fetch(PDO::FETCH_ASSOC);
         if (!$q) throw new DomainException('Baixa indisponível para estorno.');
+        if (!$lab && ($pedido || $envio)) {
+            quitacaoAutorizarEnvio($agenda,$versao,$lj,[$q]);
+        }
         $tid=$q['taxa_id'];
         $detalhe=['usuario'=>$usuario,'motivo'=>$motivo,'qt'=>$q['qtcrcontador'],'mov'=>$q['movcontador']];
         if ($envio) $q['recibo']=$detalhe['recibo']=bin2hex(random_bytes(16));

@@ -4,15 +4,18 @@ require_once __DIR__.'/quitacao_revisao.php';
 require_once __DIR__.'/quitacao_estorno.php';
 
 // Reserva única antes da entrega. Não voltar a PREPARADA por timeout.
-function quitacaoRetirar(PDO $pdo, string $tipo, int $id): array
+function quitacaoRetirar(PDO $pdo, string $tipo, int $id, int $versao=0, int $lj=0): array
 {
     if (!in_array($tipo,['baixa','taxa'],true) || $id<=0) throw new DomainException('Operação inválida.');
     $tabela = $tipo==='taxa' ? 'armazem_quitacao_taxas' : 'armazem_quitacao_recebimentos';
     $pdo->beginTransaction();
     try {
-        if (!$pdo->query("SELECT 1 FROM armazem_quitacao_agenda WHERE empresa_id=1 AND ativa='S' FOR UPDATE")->fetchColumn()) {
+        $agenda=$pdo->query("SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1 AND ativa='S' FOR UPDATE")->fetch(PDO::FETCH_ASSOC);
+        if (!$agenda) {
             throw new DomainException('Piloto pausado.');
         }
+        $principal=$pdo->query('SELECT DATABASE()')->fetchColumn()==='etelema_superdunga';
+        if ($principal && !quitacaoModoFinanceiro($agenda)) throw new DomainException('Somente prévia.');
         $q = $pdo->prepare("SELECT * FROM $tabela WHERE empresa_id=1 AND id=? AND estado='PREPARADA'
             AND origem='CIELO_API_OUTROS' AND CMCONTADOR=14 AND data_prevista<=? FOR UPDATE");
         $q->execute([$id,quitacaoHoje()]);
@@ -47,6 +50,7 @@ function quitacaoRetirar(PDO $pdo, string $tipo, int $id): array
                 }
             }
         }
+        if ($principal) quitacaoAutorizarEnvio($agenda,$versao,$lj,$partes);
         $pdo->prepare("UPDATE $tabela SET estado='ENVIANDO' WHERE id=?")->execute([$id]);
         foreach ($partes as $p) quitacaoEvento($pdo,(int)$p['id'],'ENVIANDO',['tipo'=>$tipo,'id'=>$id]);
         $pdo->commit();

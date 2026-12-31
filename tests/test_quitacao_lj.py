@@ -126,8 +126,12 @@ def ensaio(pasta):
         php = Path(os.environ['SD_PHP'])
         cmd = [php,'-n','-d','extension_dir='+str(php.parent/'ext'),'-d','extension=php_pdo_mysql.dll']
         port = porta()
+        piloto=os.getenv('SD_QUIT_PILOTO')=='1'
+        if piloto:
+            rota=receptor/'receber_firebird.php'
+            rota.write_text(rota.read_text(encoding='utf8').replace('etelema_superdunga',nome),encoding='utf8')
         web = subprocess.Popen(cmd+['-S',f'127.0.0.1:{port}','-t',str(pasta/'modulos')],cwd=pasta,stderr=subprocess.DEVNULL,
-                               env=dict(os.environ,SD_QUIT_AMBIENTE='homologacao'))
+                               env=dict(os.environ,SD_QUIT_AMBIENTE='isolado' if piloto else 'homologacao'))
         aguardar(web,port)
         https,canal = iniciar(pasta,cmd)
         api = runpy.run_path(str(DOC/'armazem/htdocs/firebird_teste.py'))
@@ -185,7 +189,14 @@ def ensaio(pasta):
                     (%s,1,'CIELO_API_OUTROS',14,%s,%s,NULL,'APROVADA',%s,%s,%s,%s,29)""",
                     (rid,cr,r['DTVENC'][:10],valor,taxa,valor-taxa,inter))
                 sql.execute("UPDATE armazem_cr001 SET recebimento_id=%s,enviado_firebird='S' WHERE CRCONTADOR=%s",(rid,cr))
-                ids.append(site('preparar',rid))
+                if os.getenv('SD_QUIT_PILOTO')!='1':
+                    ids.append(site('preparar',rid))
+
+            if os.getenv('SD_QUIT_PILOTO')=='1':
+                from quitacao_piloto import testar
+                https.shutdown()
+                testar(pasta,cmd,sql,nome,ddl,con,banco,incremental,marcas,entregar)
+                return
 
             def enviar(req, assinar=True):
                 corpo=json.dumps(req).encode()

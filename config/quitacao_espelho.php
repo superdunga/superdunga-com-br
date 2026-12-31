@@ -1,5 +1,5 @@
 <?php
-// Somente homologação. O LJ pode reutilizar o maior contador após uma exclusão.
+// Não ressuscitar uma referência estornada quando o espelho recebe uma foto antiga.
 function quitacaoReferenciaRetirada(PDO $pdo, string $ref): bool
 {
     if (!preg_match('/^SD([QT]):([1-9][0-9]*)$/D',trim($ref),$m)) return false;
@@ -24,6 +24,10 @@ function quitacaoIgnorarAnterior(PDO $pdo, string $tabela, array $d): bool
         $chave=$tabela==='cr003'?'QTCRCONTADOR':'MOVCONTADOR';
         $id=$d[$chave];
         $ref=trim((string)($d[$campo] ?? ''));
+        if (!preg_match('/^SD[QT]:[1-9][0-9]*$/D',$ref)) {
+            // Com contadores compartilhados, os demais movimentos não reutilizam o ID.
+            if (getenv('SD_QUIT_AMBIENTE')!=='homologacao') return false;
+        }
         if (quitacaoReferenciaRetirada($pdo,$ref)) return true;
         $valor=$tabela==='bnc001'?',VALORMOV':'';
         $sql="SELECT REGSTAMP,$campo$valor FROM armazem_$tabela WHERE EMPRESA=1 AND $chave=?";

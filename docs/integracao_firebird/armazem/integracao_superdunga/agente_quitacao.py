@@ -106,15 +106,20 @@ class CanalQuitacao:
         finally:
             if con.main_transaction.active:
                 con.rollback()
+        return self._processar(con,arquivo,usuario,instalado,gravar)
+
+    def _processar(self, con, arquivo, usuario, instalado, gravador, limite=None):
         resultados = []
         if instalado:
             self._entregar_recibos(con)
         for ref in self.solicitar('listar')['pendentes']:
+            if limite is not None and time.monotonic()>=limite:
+                break
             if ref['tipo']=='estorno':
                 exigir(instalado,'Instale os comprovantes na cópia de homologação antes de retirar estornos')
             item = self.retirar(**ref)
             try:
-                resultados.append(gravar(con, arquivo, item, usuario))
+                resultados.append(gravador(con, arquivo, item, usuario))
             except (ValueError, fdb.DatabaseError) as erro:
                 # Nunca interpretar perda de conexão ou falha de commit como rollback.
                 if con.main_transaction.active:

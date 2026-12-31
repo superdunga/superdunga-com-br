@@ -1,7 +1,8 @@
-"""SRVARM E1. A agenda de produção admite apenas diagnóstico, nunca retirada."""
+"""SRVARM E1. Sem usuário local e autorização Master, apenas diagnóstico."""
 import ast
 import os
 import sys
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -9,28 +10,49 @@ import fdb
 
 from agente_quitacao import CanalQuitacao, assinar_windows
 from migrar_contadores_e1 import BANCO, diagnosticar, exigir, unico
+from quitacao_lj import _gravar_validado
+
+LIMITE_RETIRADA = time.monotonic()+90
 
 
 class CanalPrincipal(CanalQuitacao):
     canal = 'quitacao-srvarm-e1-v1'
 
     def __init__(self):
+        self.usuario = 0
+        self.agenda = 0
         super().__init__('https://www.superdunga.com.br',
                          assinar=lambda corpo: assinar_windows(corpo, producao=True))
 
-    def executar(self, *args, **kwargs):
-        raise RuntimeError('Retirada desabilitada em produção')
-
     def solicitar(self, acao, **campos):
-        exigir(acao == 'status', 'Ação financeira bloqueada')
-        return super().solicitar(acao, **campos)
+        exigir(acao == 'status' or (self.usuario > 0 and self.agenda > 0), 'Ação financeira bloqueada')
+        return super().solicitar(acao, cm=14, origem='CIELO_API_OUTROS', versao='1.1.0',
+                                 usuario_lj=self.usuario, agenda=self.agenda, **campos)
 
     def status(self, estado):
-        resposta = self.solicitar('status', cm=14, origem='CIELO_API_OUTROS',
-                                  versao='1.0.0', estado=estado)
-        exigir(resposta.get('modo') in ('PREVIA','PAUSADA') and resposta.get('pendentes') == [],
+        self.agenda = 0
+        resposta = self.solicitar('status', estado=estado)
+        exigir(resposta.get('modo') in ('PREVIA','PAUSADA','INDIVIDUAL','REAL') and resposta.get('pendentes') == [],
                'Resposta incompatível com a prévia')
+        if resposta['modo'] in ('INDIVIDUAL','REAL'):
+            exigir(estado=='PRONTO' and self.usuario>0 and type(resposta.get('agenda')) is int
+                   and resposta['agenda']>0,'Ativação inválida')
+            self.agenda=resposta['agenda']
         return resposta['modo']
+
+    def executar(self, con):
+        modo=self.status('PRONTO')
+        if not self.agenda:
+            print('SRVARM E1 | SD_QUIT_RECIBOS OK |',modo,'| ZERO ORDENS')
+            return
+        def gravar_e1(conexao, caminho, item, usuario):
+            exigir(caminho==BANCO and usuario==self.usuario and self.agenda>0,'Destino inválido')
+            return _gravar_validado(conexao,caminho,item,usuario,principal=True)
+        try:
+            resultados=self._processar(con,BANCO,self.usuario,True,gravar_e1,LIMITE_RETIRADA)
+            print('SRVARM E1 |',modo,'| operações:',len(resultados))
+        finally:
+            self.agenda=0
 
 
 def credencial():
@@ -51,7 +73,7 @@ def credencial():
 CRIACAO = '2024-03-04 17:56:15.1430 GMT'
 
 
-def conferir(con, banco, instalar=False):
+def conferir(con, banco, instalar=False, usuario=0):
     exigir(not con.main_transaction.active, 'Conexão exclusiva do agente exigida')
     try:
         con.begin(tpb=fdb.ISOLATION_LEVEL_READ_COMMITED_RO)
@@ -62,6 +84,8 @@ def conferir(con, banco, instalar=False):
         exigir(Path(nome).resolve() == banco and modo == 0 and versao.startswith('4.')
                and criacao == CRIACAO, 'Identidade ou modo inválido')
         estados = diagnosticar(c)
+        if usuario:
+            unico(c,"SELECT CODUSER FROM ZCONFIG005 WHERE EMPRESA=1 AND CODUSER=? AND DESATIVADO='0'",(usuario,))
         exigir(all(v[1] is not None for v in estados.values()),'Contadores ausentes')
         existe, = unico(c, "SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME='SD_QUIT_RECIBOS'")
         if not existe:
@@ -80,7 +104,7 @@ def conferir(con, banco, instalar=False):
                 sql = Path(__file__).with_name(nome_sql).read_text(encoding='utf8')
             con.execute_immediate(sql)
             con.commit()
-            return conferir(con,banco)
+            return conferir(con,banco,usuario=usuario)
         c.execute("""SELECT TRIM(r.RDB$FIELD_NAME),f.RDB$FIELD_TYPE,
             COALESCE(r.RDB$NULL_FLAG,0),f.RDB$CHARACTER_LENGTH
             FROM RDB$RELATION_FIELDS r JOIN RDB$FIELDS f ON f.RDB$FIELD_NAME=r.RDB$FIELD_SOURCE
@@ -111,7 +135,16 @@ def instalar_agenda():
     if not destino.exists():
         with origem.open('rb') as entrada, destino.open('xb') as saida:
             shutil.copyfileobj(entrada,saida)
-    exigir(destino.read_bytes()==origem.read_bytes(),'Pacote existente diferente, nada sobrescrito')
+    if destino.read_bytes()!=origem.read_bytes():
+        import hashlib
+        exigir(hashlib.sha256(destino.read_bytes()).hexdigest() ==
+               'c6108e7a63a037719b54390c47c34366a69d13c46fe54048e6fec2ac097b31b1',
+               'Versão instalada desconhecida')
+        temporario=destino.with_suffix('.novo')
+        with temporario.open('xb') as saida:
+            saida.write(origem.read_bytes())
+        exigir(temporario.read_bytes()==origem.read_bytes(),'Cópia divergente')
+        temporario.replace(destino)
     with ZipFile(origem) as pacote:
         script=pacote.read('instalar_quitacao_e1.ps1').decode('ascii')
     subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script], check=True)
@@ -123,22 +156,28 @@ def main():
            and BANCO.resolve()==BANCO and BANCO.stat().st_nlink==1,'Servidor ou usuário inesperado')
     exigir(sys.argv[1:] in ([],['--instalar']),'Opção inválida')
     canal = CanalPrincipal()
-    try:
-        with closing(fdb.connect(dsn='localhost/3050:'+str(BANCO),user='SYSDBA',
-                                 password=credencial(),charset='WIN1252',no_db_triggers=True)) as con:
-            conferir(con,BANCO,len(sys.argv)>1)
-    except Exception:
-        if len(sys.argv)>1:
-            raise
+    instalar=len(sys.argv)>1
+    with closing(fdb.connect(dsn='localhost/3050:'+str(BANCO),user='SYSDBA',
+                             password=credencial(),charset='WIN1252',no_db_triggers=True)) as con:
         try:
-            canal.status('FALHA_BANCO')
-        finally:
+            arquivo=Path(os.environ['LOCALAPPDATA'])/'SuperDunga-Quitacao-E1/usuario_lj.txt'
+            if not instalar and arquivo.exists():
+                codigo=arquivo.read_text(encoding='utf-8-sig').strip()
+                exigir(codigo.isascii() and codigo.isdecimal() and 0<int(codigo)<=2147483647,'Usuário inválido')
+                canal.usuario=int(codigo)
+            conferir(con,BANCO,instalar,canal.usuario)
+        except Exception:
+            if not instalar:
+                canal.usuario=0
+                canal.status('FALHA_BANCO')
             raise
+        if not instalar:
+            canal.executar(con)
+            return
     if len(sys.argv)>1:
         print('SRVARM E1 | SD_QUIT_RECIBOS OK | ZERO ORDENS')
         instalar_agenda()
         return
-    print('SRVARM E1 | SD_QUIT_RECIBOS OK |',canal.status('PRONTO'),'| ZERO ORDENS')
 
 
 if __name__ == '__main__':

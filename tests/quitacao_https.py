@@ -14,7 +14,7 @@ from agente_quitacao import CanalQuitacao, ROTA
 from test_rota_7dias import par_teste
 
 
-def iniciar(pasta, cmd, *, consulta=None, fluxo=None):
+def iniciar(pasta, cmd, *, consulta=None, fluxo=None, piloto=False):
     if fluxo and not consulta:
         raise ValueError('Fluxo exige origem dedicada')
     if consulta:
@@ -59,7 +59,7 @@ def iniciar(pasta, cmd, *, consulta=None, fluxo=None):
                     return Response(status=400)
             except ValueError:
                 return Response(status=400)
-        env = dict(os.environ, SD_QUIT_AMBIENTE='homologacao', SD_QUIT_E1_PUBLIC=publica,
+        env = dict(os.environ, SD_QUIT_AMBIENTE='isolado' if piloto else 'homologacao', SD_QUIT_E1_PUBLIC=publica,
                    HTTP_X_SD_QUITACAO=req.headers.get('X-SD-Quitacao',''), HTTPS='on',
                    SCRIPT_FILENAME=str(pasta/ROTA[1:]), REQUEST_METHOD=req.method,
                    REDIRECT_STATUS='200', CONTENT_TYPE='application/json', CONTENT_LENGTH=str(len(corpo)))
@@ -76,4 +76,6 @@ def iniciar(pasta, cmd, *, consulta=None, fluxo=None):
     Thread(target=srv.serve_forever, daemon=True).start()
     if consulta:
         return srv, crt
+    if piloto:
+        return srv, publica, assinar, str(crt)
     return srv, CanalQuitacao(f'https://127.0.0.1:{srv.server_port}', assinar, str(crt))

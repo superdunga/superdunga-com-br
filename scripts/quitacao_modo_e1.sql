@@ -1,0 +1,9 @@
+-- Aplicar depois de quitacao_agente_e1.sql. Nunca ativar ao migrar.
+ALTER TABLE armazem_quitacao_agente ADD COLUMN IF NOT EXISTS usuario_lj INT UNSIGNED DEFAULT NULL;
+ALTER TABLE armazem_quitacao_historico
+    ADD COLUMN IF NOT EXISTS usuario_lj INT UNSIGNED DEFAULT NULL,
+    ADD COLUMN IF NOT EXISTS cr_piloto BIGINT UNSIGNED DEFAULT NULL;
+ALTER TABLE armazem_quitacao_agenda
+    ADD COLUMN IF NOT EXISTS usuario_lj INT UNSIGNED DEFAULT NULL,
+    ADD COLUMN IF NOT EXISTS cr_piloto BIGINT UNSIGNED DEFAULT NULL,
+    ADD COLUMN IF NOT EXISTS modo VARCHAR(12) NOT NULL DEFAULT 'PREVIA';

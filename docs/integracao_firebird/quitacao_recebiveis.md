@@ -24,7 +24,7 @@ Empresa 1, CM 14, CIELO_API_OUTROS. O cron privado de exemplo usa */10 em
 todas as horas e todos os dias. A agenda inicia pausada. Para instalar,
 aplicar scripts/quitacao_recebiveis.sql no MariaDB, publicar o módulo e o
 script privado, configurar o cron e ativar a prévia no painel Master.
-Fora da base de homologação, cada ciclo registra apenas o resumo no histórico,
+No modo PREVIA, cada ciclo registra apenas o resumo no histórico,
 com zero ordens. Não chama confirmação, preparação ou agente. As prévias
 sucessivas podem incluir o mesmo título: não somar seus saldos entre ciclos.
 
@@ -91,7 +91,7 @@ Laboratório: disputa entre conexões Firebird na cópia, conflito autenticado,
 continuidade das demais ordens no próximo ciclo. Alterações posteriores e
 estorno em etapas simulados nos espelhos isolados, não na interface do LJ.
 
-## Estorno individual solicitado no painel (somente laboratório)
+## Estorno individual solicitado no painel (laboratório ou modo financeiro autorizado)
 
 Master, piloto ativo, ambiente homologacao e banco teste_quitacao_*.
 Confirmar CR e justificar. Somente baixas automáticas confirmadas e, quando
@@ -148,7 +148,7 @@ No empate de segundos da BNC001, o valor anterior da taxa (0,40) comprovado
 no evento não substituiu o valor ajustado (0,20).
 
 Limites: teste com INSERT SQL usando MAX+1 na cópia, não com a interface LJ.
-Proteção restrita ao receptor de laboratório. Não simula reaproveitamento
+Na versão 1.1 a proteção também abrange o espelho E1 do piloto. Não simula reaproveitamento
 durante o intervalo entre commit e aviso. A lista de ativos
 sozinha não identifica a versão de uma chave. Validar esses casos antes de ativar.
 
@@ -282,7 +282,7 @@ Teste: python -B tests/test_migrar_contadores_e1.py com SD_ARM_COPIA offline
 e SD_FBCLIENT do Firebird 4 com gfix.exe na mesma pasta. Cria arquivo
 descartável e usa modo exclusivo apenas nele.
 
-## Infraestrutura E1 em prévia
+## Infraestrutura E1 em prévia (versão 1.0.0)
 
 Aplicar scripts/quitacao_agente_e1.sql antes da publicação do painel.
 O receptor de produção só admite status assinado (RSA 3072/SHA256, canal
@@ -302,6 +302,33 @@ Sem argumentos, apenas leitura no Firebird e envio de estado. Confirmar o
 primeiro contato automático antes de considerar concluída a implantação.
 Para pausar o diagnóstico, desabilitar apenas SuperDunga - Quitacao E1 Previa.
 O cron de elegibilidade é independente. Nenhum usuário LJ de escrita configurado.
+
+## Versão 1.1.0: implantação sem ativação
+
+1. Manter a agenda em prévia. Após a estrutura 1.0 aplicar scripts/quitacao_modo_e1.sql
+   (MariaDB, idempotente). Não muda o cron nem o vínculo RSA. Verificar modo PREVIA.
+2. Publicar juntos os arquivos PHP de quitação, incluindo o receptor de espelhos.
+   O agente 1.0.0 continua restrito a status. Instalar o pacote 1.1.0 da mesma
+   forma descrita acima, com a tarefa ociosa. O instalador só substitui o pacote
+   anterior de hash conhecido. Não executar manualmente uma rodada financeira.
+3. Sem usuario_lj.txt o agente permanece em diagnóstico. Somente após aprovação,
+   provisionar em %LOCALAPPDATA%\SuperDunga-Quitacao-E1\usuario_lj.txt o código
+   numérico LJ do responsável, não uma senha. Não assumir o usuário dos ensaios.
+   Verificar ZCONFIG005 da empresa 1 e conferir versão, código e contato no painel.
+4. A ativação financeira é outra operação. O Master autoriza INDIVIDUAL com um CR
+   elegível. A agenda e o receptor restringem as retiradas ao título e à sua taxa.
+   Só liberar REAL após confirmação pela incremental, conferência operacional e
+   nova autorização explícita. REAL abrange também os antigos, nunca os futuros.
+5. Pausar impede novas retiradas, mas não desfaz transações em curso. Voltar
+   à prévia preserva as reservas e suspende o processamento financeiro. Não
+   reenfileirar ENVIANDO manualmente. Conferir o espelho e os eventos antes de
+   retomar. Cada mudança invalida a versão da agenda usada pelo agente anterior.
+   Não há transferência bancária ou conciliação de extrato nesta etapa.
+
+Ensaio: SD_QUIT_PILOTO=1 em tests/test_quitacao_lj.py usa apenas a cópia, CGI
+local com chave efêmera e MariaDB descartável. Verifica os dois modos financeiros,
+retorno à prévia, bloqueio de versão vencida, taxas, estorno e foto antiga.
+Separadamente, SD_QUIT_PILOTO=0 com SD_QUIT_ESTORNO=rede exercita recuperação.
 
 ## Limites
 

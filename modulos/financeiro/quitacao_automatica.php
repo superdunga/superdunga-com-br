@@ -17,10 +17,19 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     try {
         $versao = filter_var($_POST['versao'] ?? null,FILTER_VALIDATE_INT);
         if ($versao===false || !is_string($_POST['acao'] ?? null)) throw new DomainException('Solicitação inválida.');
-        if ($_POST['acao']==='estornar') {
+        if ($_POST['acao']==='modo') {
+            $modo=$_POST['modo'] ?? '';
+            if (!is_string($modo) || ($modo!=='PREVIA' && ($_POST['confirmar'] ?? '')!=='S'))
+                throw new DomainException('Confirme a autorização financeira.');
+            quitacaoModoAlterar($pdo_master,$versao,$modo,
+                (int)filter_var($_POST['lj'] ?? null,FILTER_VALIDATE_INT),
+                (int)filter_var($_POST['cr'] ?? null,FILTER_VALIDATE_INT));
+        } elseif ($_POST['acao']==='estornar') {
             if (!is_string($_POST['motivo'] ?? null) || ($_POST['confirmar'] ?? '')!=='S')
                 throw new DomainException('Confirme o estorno individual.');
-            quitacaoEstorno($pdo_master,$versao,'solicitar',(int)$_SESSION['usuario_id'],trim($_POST['motivo']));
+            quitacaoEstorno($pdo_master,$versao,'solicitar',(int)$_SESSION['usuario_id'],trim($_POST['motivo']),'',
+                (int)filter_var($_POST['agenda'] ?? null,FILTER_VALIDATE_INT),
+                (int)filter_var($_POST['lj'] ?? null,FILTER_VALIDATE_INT));
         } else {
             quitacaoAgendaAlterar($pdo_master,$_POST['acao'],$versao);
         }
@@ -39,9 +48,13 @@ $lab = $agenda && quitacaoLab($pdo_master);
 $agente = null;
 if ($agenda && !$lab && $pdo_master->query("SELECT 1 FROM information_schema.tables
     WHERE table_schema=DATABASE() AND table_name='armazem_quitacao_agente'")->fetchColumn()) {
-    $agente=$pdo_master->query('SELECT ultimo_contato,versao,estado FROM armazem_quitacao_agente WHERE empresa_id=1')->fetch(PDO::FETCH_ASSOC);
+    $usuario=isset($agenda['modo'])?',usuario_lj':'';
+    $agente=$pdo_master->query("SELECT ultimo_contato,versao,estado $usuario FROM armazem_quitacao_agente WHERE empresa_id=1")->fetch(PDO::FETCH_ASSOC);
 }
-$confirmadas = $lab && $ativa ? $pdo_master->query("SELECT q.id,q.CRCONTADOR,q.data_prevista,q.conta_credito,q.bruto,
+$financeiro=$agenda && quitacaoModoFinanceiro($agenda);
+$lj=(int)($agente['usuario_lj'] ?? 0);
+$modo=$agenda['modo'] ?? 'PREVIA';
+$confirmadas = ($lab || $financeiro) && $ativa ? $pdo_master->query("SELECT q.id,q.CRCONTADOR,q.data_prevista,q.conta_credito,q.bruto,
     IF(q.taxa_id IS NULL,0,q.taxa) AS despesa FROM armazem_quitacao_recebimentos q
     LEFT JOIN armazem_quitacao_taxas t ON t.id=q.taxa_id
     WHERE q.empresa_id=1 AND q.origem='CIELO_API_OUTROS' AND q.CMCONTADOR=14 AND q.estado='CONFIRMADA'
@@ -70,7 +83,12 @@ require '../../layout/header.php';
     <a class="btn btn-outline-secondary btn-sm" href="contas_receber.php">Voltar</a>
 </div>
 <?php if ($erro): ?><div class="alert alert-danger" role="alert"><?= $h($erro) ?></div><?php endif; ?>
+<?php if ($financeiro && !$lab): ?>
+<div class="alert alert-warning">Baixas reais <?= $ativa?'autorizadas':'pausadas' ?> ·
+<?= $modo==='INDIVIDUAL'?'Somente CR '.(int)$agenda['cr_piloto']:'Todos os títulos elegíveis' ?> · Usuário LJ <?= (int)$agenda['usuario_lj'] ?></div>
+<?php else: ?>
 <div class="alert alert-info"><?= $lab?'Homologação · Baixas e estornos na cópia do Firebird.':'Piloto em prévia · Sem geração de ordens ou baixas financeiras.' ?></div>
+<?php endif; ?>
 <?php if (!$agenda): ?>
 <div class="alert alert-warning">Agendamento indisponível. Instalação pendente.</div>
 <?php else: ?>
@@ -85,7 +103,7 @@ require '../../layout/header.php';
             <input type="hidden" name="versao" value="<?= (int)$agenda['versao'] ?>">
             <span class="badge text-bg-<?= $ativa?'success':'secondary' ?>"><?= $ativa?'Ativa':'Pausada' ?></span>
             <button type="submit" class="btn btn-<?= $ativa?'outline-danger':'primary' ?>" name="acao"
-                value="<?= $ativa?'pausar':'ativar' ?>"><?= $ativa?'Pausar':'Ativar' ?> <?= $lab?'preparação':'prévia' ?></button>
+                value="<?= $ativa?'pausar':'ativar' ?>"><?= $ativa?'Pausar':'Ativar' ?> <?= $financeiro?'baixas reais':($lab?'preparação':'prévia') ?></button>
         </form>
     </div>
     <dl class="row g-2 border-top mt-3 pt-2 mb-0">
@@ -104,7 +122,37 @@ require '../../layout/header.php';
     ?>
     <div class="border-top pt-2 mt-2"><strong>Agente SRVARM:</strong> <?= $h($estado) ?>
         <?php if ($contato): ?> · v<?= $h($agente['versao']) ?> · Último contato (Brasília): <?= $data($contato) ?><?php endif; ?>
+        · Usuário LJ: <?= $lj ?: 'não configurado' ?>
     </div>
+    <?php if ($financeiro): ?>
+    <form method="post" class="mt-3">
+        <input type="hidden" name="token" value="<?= $h($token) ?>">
+        <input type="hidden" name="versao" value="<?= (int)$agenda['versao'] ?>">
+        <input type="hidden" name="modo" value="PREVIA">
+        <button name="acao" value="modo" class="btn btn-outline-secondary">Voltar à prévia</button>
+    </form>
+    <?php endif; ?>
+    <?php if (isset($agenda['modo']) && $ativa && $modo!=='REAL' && quitacaoAgenteDisponivel($pdo_master,$lj)): ?>
+    <details class="mt-3"><summary>Autorização de baixas reais</summary>
+        <?php foreach ($modo==='INDIVIDUAL' ? ['REAL'] : ['INDIVIDUAL','REAL'] as $destino):
+            if ($destino==='REAL' && empty($agenda['cr_piloto'])) continue; ?>
+        <form method="post" class="d-flex flex-wrap gap-3 align-items-center mt-3">
+            <input type="hidden" name="token" value="<?= $h($token) ?>">
+            <input type="hidden" name="versao" value="<?= (int)$agenda['versao'] ?>">
+            <input type="hidden" name="lj" value="<?= $lj ?>">
+            <input type="hidden" name="modo" value="<?= $destino ?>">
+            <?php if ($destino==='INDIVIDUAL'): ?>
+            <label>CRCONTADOR <input class="form-control" type="number" min="1" name="cr" required></label>
+            <?php else: ?>
+            <input type="hidden" name="cr" value="<?= (int)$agenda['cr_piloto'] ?>">
+            <?php endif; ?>
+            <label><input type="checkbox" name="confirmar" required value="S"> Autorizo baixas e taxas reais
+                <?= $destino==='REAL'?'de todos os elegíveis, inclusive antigos':'somente do CR informado' ?> no LJ</label>
+            <button name="acao" value="modo" class="btn btn-danger"><?= $destino==='REAL'?'Liberar automação':'Autorizar um título' ?></button>
+        </form>
+        <?php endforeach; ?>
+    </details>
+    <?php endif; ?>
     <?php endif; ?>
     <?php if ($ativa && !$agenda['ultimo_inicio']): ?><div class="text-muted">Aguardando a primeira execução do agendador.</div><?php endif; ?>
     <?php if ($atrasada): ?><div class="text-danger">Nenhuma execução iniciada nos últimos 15 minutos.</div><?php endif; ?>
@@ -122,6 +170,8 @@ require '../../layout/header.php';
 <td><form method="post" class="d-flex flex-wrap gap-2 align-items-center">
 <input type="hidden" name="token" value="<?= $h($token) ?>">
 <input type="hidden" name="versao" value="<?= (int)$b['id'] ?>">
+<input type="hidden" name="agenda" value="<?= (int)$agenda['versao'] ?>">
+<input type="hidden" name="lj" value="<?= (int)($agenda['usuario_lj'] ?? 0) ?>">
 <input name="motivo" aria-label="Motivo do estorno" placeholder="Motivo do estorno" class="form-control form-control-sm w-auto" required maxlength="100">
 <label><input type="checkbox" name="confirmar" value="S" required> Confirmo o CR <?= (int)$b['CRCONTADOR'] ?></label>
 <button type="submit" class="btn btn-outline-danger btn-sm" name="acao" value="estornar">Solicitar estorno</button>
@@ -146,22 +196,23 @@ require '../../layout/header.php';
 <?php endforeach; ?>
 </tbody></table></div>
 <?php endif; ?>
-<h2 class="h5">Histórico de <?= $lab?'preparação':'prévias' ?></h2>
+<h2 class="h5">Histórico da quitação</h2>
 <div class="table-responsive">
 <table class="table table-hover align-middle bg-white">
-<thead><tr><th>Início (Brasília)</th><th>Evento</th><th>Responsável</th><th>Fim</th><th class="text-end"><?= $lab?'Preparadas':'Elegíveis' ?></th>
+<thead><tr><th>Início (Brasília)</th><th>Evento</th><th>Responsável</th><th>Fim</th><th class="text-end">Preparadas</th><th class="text-end">Elegíveis</th>
 <?php if (!$lab): ?><th class="text-end">Bruto</th><th class="text-end">Taxas</th><th class="text-end">Líquido</th><?php endif; ?></tr></thead>
 <tbody>
 <?php foreach ($historico as $linha): ?>
-<tr><td><?= $data($linha['inicio']) ?></td><td><?= $h($linha['evento']) ?></td>
+<tr><td><?= $data($linha['inicio']) ?></td><td><?= $h($linha['evento']) ?>
+<?php if (!empty($linha['cr_piloto'])): ?> · CR <?= (int)$linha['cr_piloto'] ?> · LJ <?= (int)$linha['usuario_lj'] ?><?php endif; ?></td>
 <td><?= $linha['usuario_id'] ? 'Master #'.(int)$linha['usuario_id'] : 'Agendador' ?></td>
 <td><?= $linha['fim'] ? $data($linha['fim']) : '-' ?></td>
-<td class="text-end"><?= $h($linha[$lab?'preparadas':'elegiveis'] ?? '-') ?></td>
+<td class="text-end"><?= $h($linha['preparadas'] ?? '-') ?></td><td class="text-end"><?= $h($linha['elegiveis'] ?? '-') ?></td>
 <?php if (!$lab): foreach (['bruto','taxas','liquido'] as $campo): ?>
 <td class="text-end text-nowrap"><?= isset($linha[$campo])?'R$ '.number_format((float)$linha[$campo],2,',','.'):'-' ?></td>
 <?php endforeach; endif; ?></tr>
 <?php endforeach; ?>
-<?php if (!$historico): ?><tr><td colspan="<?= $lab?5:8 ?>" class="text-center text-muted py-4">Nenhum evento registrado.</td></tr><?php endif; ?>
+<?php if (!$historico): ?><tr><td colspan="<?= $lab?6:9 ?>" class="text-center text-muted py-4">Nenhum evento registrado.</td></tr><?php endif; ?>
 </tbody></table></div>
 <?php endif; ?>
 <?php require '../../layout/footer.php'; ?>

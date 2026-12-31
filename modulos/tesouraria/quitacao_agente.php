@@ -27,13 +27,19 @@ $canal = $lab ? 'quitacao-srvarm-homologacao-v1' : 'quitacao-srvarm-e1-v1';
 if (($r['canal'] ?? '') !== $canal || ($r['empresa'] ?? null) !== 1
     || !is_int($r['ts'] ?? null) || abs(time()-$r['ts'])>90
     || !is_string($r['nonce'] ?? null) || !preg_match('/^[a-f0-9]{32}$/D',$r['nonce'])
-    || !in_array($r['acao'] ?? '', $lab ? ['listar','retirar','conflito','gravado'] : ['status'], true)) quitacaoResposta(400);
+    || !in_array($r['acao'] ?? '', $lab ? ['listar','retirar','conflito','gravado'] : ['status','listar','retirar','conflito','gravado'], true)) quitacaoResposta(400);
+$status=$r['acao']==='status';
+$legado=($r['versao'] ?? '')==='1.0.0';
+$lj=$r['usuario_lj'] ?? 0;
+$versao=$r['agenda'] ?? 0;
 if (!$lab && (($r['cm'] ?? null)!==14 || ($r['origem'] ?? '')!=='CIELO_API_OUTROS'
-    || ($r['versao'] ?? '')!=='1.0.0' || !in_array($r['estado'] ?? '', ['PRONTO','FALHA_BANCO'], true)
-    || count($r)!==9)) quitacaoResposta(400);
+    || ($legado ? (!$status || count($r)!==9) : ($r['versao'] ?? '')!=='1.1.0')
+    || !is_int($lj) || $lj<0 || $lj>2147483647 || !is_int($versao)
+    || ($status ? !in_array($r['estado'] ?? '', ['PRONTO','FALHA_BANCO'], true)
+                : ($lj===0 || $versao<=0)))) quitacaoResposta(400);
 if ($r['acao']==='gravado' && ($r['tipo'] ?? '')!=='estorno') quitacaoResposta(400);
 if ($r['acao']==='conflito' && !in_array($r['motivo'] ?? '',['VALIDACAO_LJ','RESERVA_LJ','DUPLICIDADE_LJ'],true)) quitacaoResposta(400);
-if ($lab && $r['acao']!=='listar' && (!is_int($r['id'] ?? null) || $r['id']<=0
+if (!$status && $r['acao']!=='listar' && (!is_int($r['id'] ?? null) || $r['id']<=0
     || !in_array($r['tipo'] ?? '', ['baixa','taxa','estorno'], true))) quitacaoResposta(400);
 
 try {
@@ -58,11 +64,23 @@ try {
 
     $resp = ['nonce'=>$r['nonce'], 'canal'=>$r['canal']];
     if (!$lab) {
-        // Nunca cair nas rotas de retirada, inclusive com ordens antigas ou agenda ativa.
-        $pdo_master->prepare('UPDATE armazem_quitacao_agente SET ultimo_contato=?,versao=?,estado=? WHERE empresa_id=1')
-            ->execute([quitacaoAgendaAgora()->format('Y-m-d H:i:s'),$r['versao'],$r['estado']]);
-        $ativa=$pdo_master->query('SELECT ativa FROM armazem_quitacao_agenda WHERE empresa_id=1')->fetchColumn();
-        quitacaoResposta(200,$resp+['modo'=>$ativa==='S'?'PREVIA':'PAUSADA','pendentes'=>[]]);
+        $a=$pdo_master->query('SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1')->fetch(PDO::FETCH_ASSOC);
+        if (!$a) quitacaoResposta(503);
+        $liberado=!$legado && $a['ativa']==='S' && quitacaoModoFinanceiro($a) && (int)$a['usuario_lj']===$lj;
+        if ($status) {
+            $campos=[quitacaoAgendaAgora()->format('Y-m-d H:i:s'),$r['versao'],$r['estado']];
+            $extra='';
+            if (isset($a['modo'])) {
+                $extra=',usuario_lj=?';
+                $campos[]=$legado ? null : $lj;
+            }
+            $pdo_master->prepare("UPDATE armazem_quitacao_agente SET ultimo_contato=?,versao=?,estado=? $extra WHERE empresa_id=1")
+                ->execute($campos);
+            $modo=$a['ativa']==='S'?'PREVIA':'PAUSADA';
+            if ($liberado && $r['estado']==='PRONTO') $modo=$a['modo'];
+            quitacaoResposta(200,$resp+['modo'=>$modo,'agenda'=>(int)$a['versao'],'pendentes'=>[]]);
+        }
+        if (!$liberado || (int)$a['versao']!==$versao || !quitacaoAgenteDisponivel($pdo_master,$lj)) quitacaoResposta(409);
     }
     if ($r['acao']==='listar') {
         $resp['pendentes'] = [];
@@ -80,14 +98,14 @@ try {
     } elseif ($r['tipo']==='estorno') {
         if ($r['acao']==='gravado' && !is_string($r['recibo'] ?? null)) quitacaoResposta(400);
         $item=quitacaoEstorno($pdo_master,$r['id'],$r['acao'],0,$r['acao']==='conflito'?$r['motivo']:'',
-            $r['acao']==='gravado'?$r['recibo']:'');
+            $r['acao']==='gravado'?$r['recibo']:'',$versao,$lj);
         if ($r['acao']==='gravado') $resp['recibo']=$r['recibo'];
         if ($r['acao']==='retirar') $resp['item']=$item;
     } elseif ($r['acao']==='conflito') {
         quitacaoConflito($pdo_master,$r['tipo'],$r['id'],$r['motivo']);
     } else {
         // A transação existente revalida agenda e dados e reserva apenas este ID.
-        $resp['item'] = quitacaoRetirar($pdo_master,$r['tipo'],$r['id']);
+        $resp['item'] = quitacaoRetirar($pdo_master,$r['tipo'],$r['id'],$versao,$lj);
     }
     quitacaoResposta(200,$resp);
 } catch (DomainException $e) {

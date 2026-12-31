@@ -2,7 +2,7 @@
 // Núcleo do piloto, sem agendamento ou envio ao LJ.
 function quitacaoHoje(): string
 {
-    return (new DateTimeImmutable('now', new DateTimeZone('America/Sao_Paulo')))->format('Y-m-d');
+    return (new DateTimeImmutable('now', new DateTimeZone('-03:00')))->format('Y-m-d');
 }
 
 function quitacaoCandidatos(PDO $pdo, int $id = 0, bool $bloquear = false, int $reserva = 0, bool $previaSemFila = false): array

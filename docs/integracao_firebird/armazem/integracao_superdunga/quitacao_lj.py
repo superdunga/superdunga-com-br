@@ -164,6 +164,11 @@ def gravar(con, arquivo, item, usuario):
     caminho = Path(arquivo).resolve()
     exigir(caminho.name.startswith('SD_QUIT_') and caminho.suffix.lower()=='.fdb'
            and not con.main_transaction.active and usuario > 0, "Ambiente inválido")
+    return _gravar_validado(con,caminho,item,usuario)
+
+
+def _gravar_validado(con, caminho, item, usuario, principal=False):
+    exigir(not con.main_transaction.active and usuario > 0, "Conexão ou usuário inválido")
     estorno = item['tipo']=='estorno'
     exigir(int(item['empresa_id']) == 1 and item['origem'] == 'CIELO_API_OUTROS'
            and int(item['CMCONTADOR']) == 14 and int(item['id']) > 0
@@ -182,6 +187,8 @@ def gravar(con, arquivo, item, usuario):
         c = con.cursor()
         banco, hoje = unico(c, 'SELECT MON$DATABASE_NAME,CURRENT_DATE FROM MON$DATABASE')
         exigir(Path(banco).resolve() == caminho and dia <= hoje, "Banco ou data inválida")
+        if principal:
+            unico(c,"SELECT CODUSER FROM ZCONFIG005 WHERE EMPRESA=1 AND CODUSER=? AND DESATIVADO='0'",(usuario,))
         unico(c, """SELECT CBCONTADOR FROM BNC002 WHERE EMPRESA=1 AND CBCONTADOR=?
             AND COALESCE(CONTABLOQUEADA,'N')='N' AND COALESCE(BLOQLANCAMENTOS,'N')='N'""", (conta,))
         unico(c, """SELECT ESCONTADOR FROM BNC005 WHERE EMPRESA=1 AND ESCONTADOR=?

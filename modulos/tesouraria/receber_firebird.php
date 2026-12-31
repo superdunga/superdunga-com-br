@@ -82,9 +82,14 @@ if (count($dados) === 0 && substr($tabela, -7) !== '_ativos') {
 
 $processados = 0;
 
-if (getenv('SD_QUIT_AMBIENTE')==='homologacao' &&
-    preg_match('/^teste_quitacao_[a-f0-9]{12}$/D',(string)$pdo_master->query('SELECT DATABASE()')->fetchColumn())) {
-    require_once __DIR__.'/../../config/quitacao_espelho.php';
+if (in_array($tabela,['cr001','cr003','cr003_ativos','bnc001'],true)
+    && ((int)($_GET['empresa'] ?? 0)===1 || (int)($dados[0]['EMPRESA'] ?? 0)===1)) {
+    $baseQuitacao=$pdo_master->query('SELECT DATABASE()')->fetchColumn();
+    if ((getenv('SD_QUIT_AMBIENTE')==='homologacao' && preg_match('/^teste_quitacao_[a-f0-9]{12}$/D',$baseQuitacao))
+        || ($baseQuitacao==='etelema_superdunga' && $pdo_master->query("SELECT 1 FROM armazem_quitacao_recebimentos
+            WHERE empresa_id=1 AND CMCONTADOR=14 AND origem='CIELO_API_OUTROS' LIMIT 1")->fetchColumn())) {
+        require_once __DIR__.'/../../config/quitacao_espelho.php';
+    }
 }
 
 if ($tabela === 'cr003' || $tabela === 'cr003_ativos') {
@@ -1492,7 +1497,16 @@ if (isset($configTabelasGenericas[$tabela])) {
 ===================================================== */
 if ($tabela === 'bnc001') {
 
-    $protegerBnc=function_exists('quitacaoIgnorarAnterior');
+    $protegerBnc=false;
+    if (function_exists('quitacaoIgnorarAnterior')) {
+        $protegerBnc=getenv('SD_QUIT_AMBIENTE')==='homologacao';
+        foreach ($dados as $movimento) {
+            if (preg_match('/^SD[QT]:[1-9][0-9]*$/D',trim((string)($movimento['HISTMOV'] ?? '')))) {
+                $protegerBnc=true;
+                break;
+            }
+        }
+    }
     if ($protegerBnc) $pdo_master->beginTransaction();
 
     $sql = "
@@ -1764,14 +1778,22 @@ elseif ($tabela === 'cr001') {
             }
         }
         $stmt = $pdo_master->prepare($sql);
-
+        $pilotoCr=[];
+        if (function_exists('quitacaoIgnorarAnterior')) {
+            foreach (array_chunk(array_column($dados,'CRCONTADOR'),1000) as $chaves) {
+                $lista=implode(',',array_map('intval',$chaves));
+                $pilotoCr+=array_flip($pdo_master->query("SELECT CRCONTADOR FROM armazem_quitacao_recebimentos
+                    WHERE empresa_id=1 AND CMCONTADOR=14 AND origem='CIELO_API_OUTROS'
+                    AND CRCONTADOR IN ($lista)")->fetchAll(PDO::FETCH_COLUMN));
+            }
+        }
         foreach ($dados as $d) {
 
             if (empty($d['CRCONTADOR'])) {
                 continue;
             }
 
-            if (function_exists('quitacaoIgnorarAnterior') && quitacaoIgnorarAnterior($pdo_master,'cr001',$d)) {
+            if (isset($pilotoCr[(int)$d['CRCONTADOR']]) && quitacaoIgnorarAnterior($pdo_master,'cr001',$d)) {
                 $processados++;
                 continue;
             }
