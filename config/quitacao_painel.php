@@ -1,12 +1,6 @@
 <?php
 require_once __DIR__.'/contas_recebiveis.php';
 
-// O agente financeiro atual não aceita outros escopos.
-function quitacaoEscopoPiloto(int $empresa, string $origem, string $cm): bool
-{
-    return $empresa===1 && $origem==='CIELO_API_OUTROS' && $cm==='14';
-}
-
 function quitacaoPainelDados(PDO $pdo, int $empresa, bool $instalado, string $origem, string $cm, array $entrada): array
 {
     $config = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables
@@ -27,7 +21,12 @@ function quitacaoPainelDados(PDO $pdo, int $empresa, bool $instalado, string $or
             $stmt = $pdo->prepare('SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=?');
             $stmt->execute([$empresa]);
             $agendaResumo = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($agendaResumo) $historicos[] = ['origem'=>'CIELO_API_OUTROS','CMCONTADOR'=>14];
+            if (!empty($agendaResumo['cr_piloto'])) {
+                $stmt=$pdo->prepare('SELECT origem,CMCONTADOR FROM armazem_quitacao_recebimentos
+                    WHERE empresa_id=1 AND CRCONTADOR=?');
+                $stmt->execute([$agendaResumo['cr_piloto']]);
+                $agendaResumo['individual']=$stmt->fetch(PDO::FETCH_ASSOC);
+            }
         }
         $mapa = [];
         foreach (array_merge($historicos,$pares) as $par) {

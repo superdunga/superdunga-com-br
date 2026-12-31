@@ -26,7 +26,7 @@ class CanalPrincipal(CanalQuitacao):
 
     def solicitar(self, acao, **campos):
         exigir(acao == 'status' or (self.usuario > 0 and self.agenda > 0), 'Ação financeira bloqueada')
-        return super().solicitar(acao, cm=14, origem='CIELO_API_OUTROS', versao='1.1.0',
+        return super().solicitar(acao, escopo='CONFIGURADAS', versao='1.2.0',
                                  usuario_lj=self.usuario, agenda=self.agenda, **campos)
 
     def status(self, estado):
@@ -137,8 +137,9 @@ def instalar_agenda():
             shutil.copyfileobj(entrada,saida)
     if destino.read_bytes()!=origem.read_bytes():
         import hashlib
-        exigir(hashlib.sha256(destino.read_bytes()).hexdigest() ==
+        exigir(hashlib.sha256(destino.read_bytes()).hexdigest() in (
                'c6108e7a63a037719b54390c47c34366a69d13c46fe54048e6fec2ac097b31b1',
+               '7f1cf3feeb2504dd17fce8cd44b7f4e7555d2c16dfe5829646afd9f0313298dd'),
                'Versão instalada desconhecida')
         temporario=destino.with_suffix('.novo')
         with temporario.open('xb') as saida:

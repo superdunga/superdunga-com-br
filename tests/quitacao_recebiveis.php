@@ -42,6 +42,10 @@ try {
     $p->exec("CREATE TABLE armazem_bnc002 (EMPRESA INT,CBCONTADOR INT,CONTABLOQUEADA CHAR(1),excluido_firebird CHAR(1))");
     $p->exec("CREATE TABLE conciliacao_recebimentos_desvinculos_firebird (empresa_id INT,crcontador INT,status VARCHAR(30))");
     $p->exec("INSERT INTO armazem_bnc002 VALUES (1,12,'N','N'),(1,29,'N','N'),(1,31,'S','N')");
+    $p->exec("CREATE TABLE armazem_conciliacao_config_contas (empresa_id INT,origem VARCHAR(64)
+        COLLATE utf8mb4_unicode_ci,CMCONTADOR INT,containterm INT,contabaixa INT,versao INT)");
+    $p->exec("INSERT INTO armazem_conciliacao_config_contas VALUES (1,'CIELO_API_OUTROS',14,12,29,1),
+        (4,'CIELO_API_OUTROS',14,NULL,55,1)");
     $hoje = quitacaoHoje();
     $amanha = (new DateTimeImmutable($hoje))->modify('+1 day')->format('Y-m-d');
     for ($i=1;$i<=20;$i++) {
@@ -76,17 +80,17 @@ try {
     foreach ([1,2,3,4,6] as $i) validarQuitacao(quitacaoPreparar($p,$i)>0,"reserva $i");
     validarQuitacao(quitacaoPreparar($p,1)===null && !quitacaoCandidatos($p),'idempotência');
     $dia = '2020-01-05';
-    validarQuitacao(quitacaoPrepararTaxas($p,12,$dia)===null,'sem taxa antecipada');
+    validarQuitacao(quitacaoPrepararTaxas($p,12,$dia,'CIELO_API_OUTROS',14)===null,'sem taxa antecipada');
     $q='armazem_quitacao_recebimentos';
     validarQuitacao((int)$p->query("SELECT COUNT(*) FROM $q WHERE conta_credito=IF(recebimento_id=4,29,12)")->fetchColumn()===5,
         'conta intermediária ou conta de baixa quando vazia');
     $p->exec("UPDATE $q SET estado='CONFIRMADA',qtcrcontador=id,movcontador=id WHERE recebimento_id<>3");
-    $a=quitacaoPrepararTaxas($p,12,$dia);
-    validarQuitacao($a && quitacaoPrepararTaxas($p,12,$dia)===null &&
+    $a=quitacaoPrepararTaxas($p,12,$dia,'CIELO_API_OUTROS',14);
+    validarQuitacao($a && quitacaoPrepararTaxas($p,12,$dia,'CIELO_API_OUTROS',14)===null &&
         $p->query("SELECT valor FROM armazem_quitacao_taxas WHERE id=$a AND tipoes=147")->fetchColumn()==='0.58',
         'taxa exata por data e intermediária, sem repetir');
     $p->exec("UPDATE $q SET estado='CONFIRMADA',qtcrcontador=id,movcontador=id WHERE recebimento_id=3");
-    validarQuitacao(quitacaoPrepararTaxas($p,12,$dia)>$a,'complemento tardio');
+    validarQuitacao(quitacaoPrepararTaxas($p,12,$dia,'CIELO_API_OUTROS',14)>$a,'complemento tardio');
     $p->exec("UPDATE $q SET estado='ESTORNADA' WHERE recebimento_id=1");
     validarQuitacao(quitacaoPreparar($p,1)===null,'não requitar após estorno registrado');
     validarQuitacao(quitacaoAgendaInstalada($p) && quitacaoAgendaExecutar($p)==='Inativa','desligada por padrão');
@@ -102,18 +106,11 @@ try {
     $_SESSION['nivel']='MASTER';
     $_SESSION['empresa_id']=4;
     validarQuitacao(!quitacaoAgendaMaster($p) && quitacaoPainelMaster($p),'Master da empresa 4 apenas consulta');
-    validarQuitacao(!quitacaoEscopoPiloto(4,'CIELO_API_OUTROS','14') && !quitacaoEscopoPiloto(1,'OUTRA','14')
-        && !quitacaoEscopoPiloto(1,'CIELO_API_OUTROS','15') && quitacaoEscopoPiloto(1,'CIELO_API_OUTROS','14'),
-        'ações somente no escopo do piloto');
     try {
         quitacaoAgendaAlterar($p,'ativar',0);
         throw new RuntimeException('Outra empresa ativou');
     } catch (DomainException $e) {}
     $p->exec("ALTER TABLE armazem_bnc002 ADD TITULAR VARCHAR(60), ADD DESCABREV VARCHAR(40)");
-    $p->exec("CREATE TABLE armazem_conciliacao_config_contas (empresa_id INT,origem VARCHAR(64)
-        COLLATE utf8mb4_unicode_ci,CMCONTADOR INT,containterm INT,contabaixa INT,versao INT)");
-    $p->exec("INSERT INTO armazem_conciliacao_config_contas VALUES (1,'CIELO_API_OUTROS',14,12,29,1),
-        (4,'CIELO_API_OUTROS',14,NULL,55,1)");
     $outra=quitacaoPainelDados($p,4,true,'','',[]);
     validarQuitacao(count($outra['pares'])===1 && (int)reset($outra['pares'])['contabaixa']===55 &&
         !$outra['agendaResumo'] && !$outra['ordens'] && !$outra['contas'],'contas e histórico isolados');
@@ -171,6 +168,58 @@ try {
     quitacaoAgendaAlterar($p,'pausar',1);
     validarQuitacao(quitacaoAgendaExecutar($p)==='Inativa' &&
         (int)$p->query('SELECT COUNT(*) FROM armazem_quitacao_historico')->fetchColumn()===5,'pausa e auditoria');
+
+    $pares=[
+        ['ALELO_EDI_COMERCIAL',15,33,30], ['BB_PIX_COMERCIAL',12,33,30,'PAGO'],
+        ['BB_PIX_OUTROS',7,12,29,'PAGO'], ['CIELO_API_COMERCIAL',2,33,30],
+        ['CIELO_API_COMERCIAL',3,33,30], ['CIELO_API_COMERCIAL',12,33,30,'PAGO'],
+        ['CIELO_API_OUTROS',6,12,29], ['CIELO_API_OUTROS',7,12,29,'PAGO'],
+        ['CIELO_API_OUTROS',14,12,29], ['PAGSEGURO_PIX',7,null,15,'LIQUIDADA'],
+        ['PLUXEE_COMERCIAL',15,33,30], ['SIPAG_PIX_COMERCIAL',12,null,22,'LIQUIDADA'],
+        ['SIPAG_PIX_OUTROS',7,null,18,'LIQUIDADA'], ['SIPAG_POS_COMERCIAL',2,33,22,'Transação Processada'],
+        ['SIPAG_POS_COMERCIAL',3,33,22,'Transação Processada'], ['SIPAG_POS_OUTROS',6,12,18,'Transação Processada'],
+        ['SIPAG_POS_OUTROS',14,12,18,'Transação Processada'], ['TICKET_COMERCIAL',15,33,30], ['VR_COMERCIAL',15,33,30]
+    ];
+    $p->exec("INSERT INTO armazem_bnc002 (EMPRESA,CBCONTADOR) VALUES (1,15),(1,18),(1,22),(1,30),(1,33)");
+    $p->exec("DELETE FROM armazem_conciliacao_config_contas WHERE empresa_id=1");
+    foreach ($pares as $i=>$par) {
+        list($origem,$cm,$inter,$baixa)=$par;
+        $p->prepare('INSERT INTO armazem_conciliacao_config_contas VALUES (1,?,?,?,?,1)')
+            ->execute([$origem,$cm,$inter,$baixa]);
+        $bb=strpos($origem,'BB_PIX_')===0;
+        $p->prepare("INSERT INTO $r VALUES (?,1,?,?,?,?,?,?,10,0.29,9.71,?,?)")
+            ->execute([1000+$i,$origem,$cm,2000+$i,$dia,$bb?$dia:null,$par[4]??'APROVADA',
+                $origem==='PLUXEE_COMERCIAL'?null:$inter,$origem==='PLUXEE_COMERCIAL'?null:$baixa]);
+        $p->prepare("INSERT INTO armazem_cr001 VALUES (1,?,?,?,?,?,'S',NOW(6),'AB',NULL,0,10,10,'N')")
+            ->execute([2000+$i,1000+$i,1000+$i,$cm,$dia]);
+    }
+    $p->exec("UPDATE $r SET status='PENDENTE' WHERE id=1000");
+    validarQuitacao(!quitacaoCandidatos($p,1000),'pendência não autoriza quitação');
+    $p->exec("UPDATE $r SET status='APROVADA' WHERE id=1000");
+    $antes=$contagens();
+    $candidatos=quitacaoCandidatos($p);
+    validarQuitacao(count($candidatos)===19 && $antes===$contagens(),'19 configurações em prévia sem gravação');
+    $agenda=['modo'=>'INDIVIDUAL','ativa'=>'S','versao'=>8,'usuario_lj'=>12,'cr_piloto'=>90114];
+    foreach ($candidatos as $i=>$candidato) {
+        list($origem,$cm,$inter,$baixa)=$pares[$i];
+        validarQuitacao($candidato['origem']===$origem && (int)$candidato['CMCONTADOR']===$cm
+            && (int)$candidato['conta_credito']===($inter??$baixa) && (int)$candidato['contabaixa']===$baixa,
+            "$origem CM $cm: conta correta");
+        try {
+            quitacaoAutorizarEnvio($agenda,8,12,[$candidato]);
+            throw new RuntimeException('Autorização individual ampliada');
+        } catch (DomainException $e) {}
+        $id=quitacaoPreparar($p,1000+$i);
+        $p->exec("UPDATE $q SET estado='CONFIRMADA',movcontador=5000+id,qtcrcontador=6000+id WHERE id=$id");
+    }
+    foreach ($pares as $par) {
+        list($origem,$cm,$inter,$baixa)=$par;
+        $tid=quitacaoPrepararTaxas($p,$inter??$baixa,$dia,$origem,$cm);
+        if (!$inter && $tid) throw new RuntimeException('Taxa indevida em conta direta');
+        if ($inter && (!$tid || $p->query("SELECT valor FROM armazem_quitacao_taxas WHERE id=$tid")->fetchColumn()!='0.29'))
+            throw new RuntimeException('Mistura de taxas');
+    }
+    validarQuitacao(!quitacaoCandidatos($p),'taxas separadas por origem e CM, sem duplicidade');
 } finally {
     $p->exec("DROP DATABASE $db");
 }

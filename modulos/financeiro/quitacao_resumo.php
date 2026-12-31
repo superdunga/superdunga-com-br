@@ -39,11 +39,13 @@ $f = $painel['filtros'];
 <thead><tr><th>Origem</th><th>CM</th><th>Intermediária</th><th>Baixa</th><th>Automação</th><th></th></tr></thead>
 <tbody>
 <?php foreach ($painel['pares'] as $par):
-    $piloto = quitacaoEscopoPiloto($empresaId,$par['origem'],(string)$par['CMCONTADOR']) && $painel['agendaResumo'];
+    $piloto = $empresaId===1 && !empty($par['versao']) && !empty($par['contabaixa']) && $painel['agendaResumo'];
     $resumo = $painel['agendaResumo'];
     $status = 'Não habilitada';
     if ($piloto) {
-        $status = $resumo['ativa']!=='S' ? 'Pausada' : (['INDIVIDUAL'=>'Individual · CR '.(int)($resumo['cr_piloto'] ?? 0),
+        $individual=$resumo['individual'] ?? [];
+        $doPar=($individual['origem'] ?? '')===$par['origem'] && ($individual['CMCONTADOR'] ?? 0)==$par['CMCONTADOR'];
+        $status = $resumo['ativa']!=='S' ? 'Pausada' : (['INDIVIDUAL'=>$doPar?'Individual · CR '.(int)$resumo['cr_piloto']:'Sem autorização',
             'REAL'=>'Geral','PREVIA'=>'Prévia'][$resumo['modo'] ?? 'PREVIA'] ?? 'Verificar');
     }
     $url = '?'.http_build_query(['origem'=>$par['origem'],'cm'=>$par['CMCONTADOR']]);
@@ -53,7 +55,7 @@ $f = $painel['filtros'];
     <td><?= !empty($par['containterm'])?$h($nomeConta($par['containterm'])):(!empty($par['contabaixa'])?'Direta':'-') ?></td>
     <td><?= !empty($par['contabaixa'])?$h($nomeConta($par['contabaixa'])):'Não configurada' ?></td>
     <td><span class="badge <?= $piloto?'text-bg-primary':'text-bg-secondary' ?>"><?= $h($status) ?></span></td>
-    <td class="text-end"><a href="<?= $h($url) ?><?= $piloto?'#agenda':'#ordens' ?>"><?= $piloto?'Ver agenda':'Ver ordens' ?></a></td>
+    <td class="text-end"><a href="<?= $piloto?'?#agenda':$h($url).'#ordens' ?>"><?= $piloto?'Ver agenda':'Ver ordens' ?></a></td>
 </tr>
 <?php endforeach; ?>
 <?php if (!$painel['pares']): ?><tr><td colspan="6">Nenhuma origem encontrada.</td></tr><?php endif; ?>

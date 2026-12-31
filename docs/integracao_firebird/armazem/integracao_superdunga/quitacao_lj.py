@@ -51,6 +51,11 @@ def bloquear_baixa(c, item):
               (int(item[campo]),))
 
 
+def mesmo_escopo(parte, ordem):
+    return (int(parte['empresa_id']) == 1 and parte['origem'] == ordem['origem']
+            and int(parte['CMCONTADOR']) == int(ordem['CMCONTADOR']))
+
+
 def verificar_credito(c, item, dia, conta):
     cr = int(item['CRCONTADOR'])
     qtd, = unico(c, """SELECT COUNT(*) FROM CR001 r
@@ -58,13 +63,13 @@ def verificar_credito(c, item, dia, conta):
         JOIN BNC001 m ON m.EMPRESA=r.EMPRESA AND m.TIPODOCORIGEM='RECEB'
         WHERE r.EMPRESA=1 AND r.CRCONTADOR=? AND r.STATUS='QT' AND r.VLRRESTANTE=0
         AND r.VLRPAGO=? AND r.VLRPARCELA=r.VLRPAGO AND r.DTPAGTO=?
-        AND r.CMCONTADOR=14 AND r.CHAVEINTEGRACAO=?
+        AND r.CMCONTADOR=? AND r.CHAVEINTEGRACAO=?
         AND b.QTCRCONTADOR=? AND b.CONTACAIXA=? AND b.DTREC=r.DTPAGTO
         AND b.VLRRECEBIDO=r.VLRPAGO AND COALESCE(b.QTCRESTORNO,0)=0 AND b.BAIXADOAPRAZO='N'
         AND m.MOVCONTADOR=? AND m.NUMDOCORIGEM=? AND m.VALORMOV=r.VLRPAGO
         AND m.CBCONTADOR=b.CONTACAIXA AND m.DTMOV=b.DTREC AND m.TIPOES=3 AND m.TIPOMOV='C'
-        AND m.HISTMOV=? AND b.OBSBAIXA=m.HISTMOV""",
-        (cr, moeda(item['bruto']), dia, str(item['recebimento_id']), int(item['qtcrcontador']),
+        AND m.CMCONTADOR=r.CMCONTADOR AND m.HISTMOV=? AND b.OBSBAIXA=m.HISTMOV""",
+        (cr, moeda(item['bruto']), dia, int(item['CMCONTADOR']), str(item['recebimento_id']), int(item['qtcrcontador']),
          conta, int(item['movcontador']), str(cr), 'SDQ:'+str(item['id'])))
     exigir(qtd == 1, "Baixa ausente, alterada ou estornada")
 
@@ -76,10 +81,10 @@ def baixar(c, item, dia, conta, usuario, referencia):
            moeda(item['taxa']) >= 0 and bruto - moeda(item['taxa']) == moeda(item['liquido']) > 0,
            "Valores inconsistentes")
     cliente, doc = unico(c, """SELECT CLICONTADOR,NUMDOCORIGEM FROM CR001
-        WHERE EMPRESA=1 AND CRCONTADOR=? AND CMCONTADOR=14 AND CHAVEINTEGRACAO=?
+        WHERE EMPRESA=1 AND CRCONTADOR=? AND CMCONTADOR=? AND CHAVEINTEGRACAO=?
         AND STATUS='AB' AND DTPAGTO IS NULL AND COALESCE(VLRPAGO,0)=0
         AND VLRRESTANTE=VLRPARCELA AND VLRPARCELA=? AND CAST(DTVENC AS DATE)=?
-        AND REGSTAMP=? WITH LOCK""", (cr, str(item['recebimento_id']), bruto, dia,
+        AND REGSTAMP=? WITH LOCK""", (cr, int(item['CMCONTADOR']), str(item['recebimento_id']), bruto, dia,
                             datetime.fromisoformat(item['regstamp'])))
     qtd, = unico(c, "SELECT COUNT(*) FROM CR003 WHERE EMPRESA=1 AND CRCONTADOR=?", (cr,))
     exigir(not qtd, "CR003 já existente")
@@ -115,21 +120,21 @@ def estornar(c, item, dia, conta, usuario):
         (qt,qt,dia))
     def movimento(numero, hist, tipo, sinal, valor):
         return unico(c,"""SELECT REGSTAMP FROM BNC001 WHERE EMPRESA=1 AND MOVCONTADOR=?
-            AND HISTMOV=? AND TIPOES=? AND TIPOMOV=? AND VALORMOV=? AND CMCONTADOR=14
+            AND HISTMOV=? AND TIPOES=? AND TIPOMOV=? AND VALORMOV=? AND CMCONTADOR=?
             AND CBCONTADOR=? AND DTMOV=? AND COALESCE(PROCESSADO,'N')='N'
-            AND CONTRAPARTIDA='N' AND DTPROCESSADO IS NULL WITH LOCK""",(numero,hist,tipo,sinal,valor,conta,dia))[0]
+            AND CONTRAPARTIDA='N' AND DTPROCESSADO IS NULL WITH LOCK""",(numero,hist,tipo,sinal,valor,int(item['CMCONTADOR']),conta,dia))[0]
     movimento(mov,'SDQ:'+str(item['id']),3,'C',moeda(item['bruto']))
     if item['taxa_id']:
         t=item['despesa']
         partes=item['outras']
-        exigir(t['id']==item['taxa_id'] and t['conta']==item['containterm'] and int(t['conta'])==conta
+        exigir(mesmo_escopo(t,item) and t['id']==item['taxa_id'] and t['conta']==item['containterm'] and int(t['conta'])==conta
                and int(t['tipoes'])==147 and t['data_prevista']==item['data_prevista']
                and moeda(item['taxa'])>0, "Taxa incompatível")
         saldo=moeda(t['valor'])-moeda(item['taxa'])
         exigir(len({p['id'] for p in partes})==len(partes) and saldo==sum(moeda(p['taxa']) for p in partes),
                "Saldo da taxa divergente")
         for p in partes:
-            exigir(p['taxa_id']==t['id'] and p['id']!=item['id'] and moeda(p['taxa'])>0, "Composição inválida")
+            exigir(mesmo_escopo(p,item) and p['taxa_id']==t['id'] and p['id']!=item['id'] and moeda(p['taxa'])>0, "Composição inválida")
             bloquear_baixa(c,p)
             verificar_credito(c,p,dia,conta)
         tm=int(t['movcontador'])
@@ -170,8 +175,8 @@ def gravar(con, arquivo, item, usuario):
 def _gravar_validado(con, caminho, item, usuario, principal=False):
     exigir(not con.main_transaction.active and usuario > 0, "Conexão ou usuário inválido")
     estorno = item['tipo']=='estorno'
-    exigir(int(item['empresa_id']) == 1 and item['origem'] == 'CIELO_API_OUTROS'
-           and int(item['CMCONTADOR']) == 14 and int(item['id']) > 0
+    exigir(int(item['empresa_id']) == 1 and isinstance(item['origem'], str) and item['origem'].strip()
+           and int(item['CMCONTADOR']) > 0 and int(item['id']) > 0
            and item['estado'] == ('ESTORNO_ENVIANDO' if estorno else 'ENVIANDO'), "Fora do piloto")
     taxa = item['tipo'] == 'taxa'
     exigir(taxa or estorno or item['tipo'] == 'baixa', "Operação inválida")
@@ -214,7 +219,7 @@ def _gravar_validado(con, caminho, item, usuario, principal=False):
             exigir(valor > 0 and int(item['tipoes']) == 147 and len({p['id'] for p in partes}) == len(partes)
                    and sum(moeda(p['taxa']) for p in partes) == valor, "Composição da taxa inválida")
             for p in sorted(partes,key=lambda parte:int(parte['CRCONTADOR'])):
-                exigir(p['taxa_id'] == item['id'] and p['data_prevista'] == item['data_prevista']
+                exigir(mesmo_escopo(p,item) and p['taxa_id'] == item['id'] and p['data_prevista'] == item['data_prevista']
                        and p['containterm'] == item['conta'] and p['estado'] == 'CONFIRMADA'
                        and moeda(p['taxa']) > 0, "Vínculo da taxa inválido")
                 bloquear_baixa(c,p)
@@ -229,8 +234,8 @@ def _gravar_validado(con, caminho, item, usuario, principal=False):
         c.execute("""INSERT INTO BNC001 (EMPRESA,MOVCONTADOR,DTMOV,DTLANC,TIPOMOV,PAGTOEM,
             CBCONTADOR,TIPOES,CLICONTADOR,FCONTADOR,HISTMOV,VALORMOV,TIPODOCORIGEM,NUMDOCORIGEM,
             USERBNCLANC,CMCONTADOR,CONTRAPARTIDA,ORIGEMCPART,EMPORIGEM)
-            VALUES (1,?,?,CURRENT_TIMESTAMP,?,'CC',?,?,?,0,?,?,?,?,?,14,'N',0,1)""",
-            (mov,dia,sinal,conta,tipo,cliente,referencia,valor,None if taxa else 'RECEB',origem,usuario))
+            VALUES (1,?,?,CURRENT_TIMESTAMP,?,'CC',?,?,?,0,?,?,?,?,?,?,'N',0,1)""",
+            (mov,dia,sinal,conta,tipo,cliente,referencia,valor,None if taxa else 'RECEB',origem,usuario,int(item['CMCONTADOR'])))
         if not taxa:
             verificar_credito(c, dict(item,qtcrcontador=qt,movcontador=mov), dia, conta)
             unico(c, """SELECT r.CRCONTADOR FROM CR001 r JOIN CR003 b

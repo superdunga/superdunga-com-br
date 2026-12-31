@@ -11,7 +11,7 @@ $empresaId = (int)$_SESSION['empresa_id'];
 $instalado = quitacaoAgendaInstalada($pdo_master);
 $origemFiltro = is_string($_GET['origem'] ?? '') ? ($_GET['origem'] ?? '') : '';
 $cmFiltro = is_string($_GET['cm'] ?? '') ? ($_GET['cm'] ?? '') : '';
-$abrirAgenda = quitacaoEscopoPiloto($empresaId,$origemFiltro,$cmFiltro) && quitacaoAgendaMaster($pdo_master);
+$abrirAgenda = $empresaId===1 && $origemFiltro==='' && $cmFiltro==='' && quitacaoAgendaMaster($pdo_master);
 $urlAgenda = 'quitacao_automatica.php?'.http_build_query(['origem'=>$origemFiltro,'cm'=>$cmFiltro]);
 $token = hash_hmac('sha256', $empresaId.':'.$origemFiltro.':'.$cmFiltro,
     $_SESSION['quitacao_token'] ?? ($_SESSION['quitacao_token'] = bin2hex(random_bytes(32))));
@@ -62,10 +62,11 @@ if ($agenda && !$lab && $pdo_master->query("SELECT 1 FROM information_schema.tab
 $financeiro=$agenda && quitacaoModoFinanceiro($agenda);
 $lj=(int)($agente['usuario_lj'] ?? 0);
 $modo=$agenda['modo'] ?? 'PREVIA';
-$confirmadas = ($lab || $financeiro) && $ativa ? $pdo_master->query("SELECT q.id,q.CRCONTADOR,q.data_prevista,q.conta_credito,q.bruto,
+$restricaoCR = $modo==='INDIVIDUAL' ? 'q.CRCONTADOR='.(int)$agenda['cr_piloto'] : '1=1';
+$confirmadas = ($lab || $financeiro) && $ativa ? $pdo_master->query("SELECT q.id,q.origem,q.CMCONTADOR,q.CRCONTADOR,q.data_prevista,q.conta_credito,q.bruto,
     IF(q.taxa_id IS NULL,0,q.taxa) AS despesa FROM armazem_quitacao_recebimentos q
     LEFT JOIN armazem_quitacao_taxas t ON t.id=q.taxa_id
-    WHERE q.empresa_id=1 AND q.origem='CIELO_API_OUTROS' AND q.CMCONTADOR=14 AND q.estado='CONFIRMADA'
+    WHERE q.empresa_id=1 AND ($restricaoCR) AND q.estado='CONFIRMADA'
     AND (t.estado='CONFIRMADA' OR (q.taxa_id IS NULL AND (q.containterm IS NULL OR q.taxa=0)))
     ORDER BY q.data_prevista DESC,q.id DESC")->fetchAll(PDO::FETCH_ASSOC) : [];
 $pendencias = $agenda ? quitacaoPendencias($pdo_master) : [];
@@ -105,7 +106,7 @@ require '../../layout/header.php';
 <section class="bg-white border rounded-2 p-3 mb-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
         <div>
-            <h2 class="h5 mb-1">Agenda · <?= $h($origemFiltro) ?> · CM <?= (int)$cmFiltro ?></h2>
+            <h2 class="h5 mb-1">Agenda da empresa · Todas as configurações</h2>
             <span class="text-muted">Empresa <?= $empresaId ?></span>
         </div>
         <form method="post" class="d-flex flex-wrap gap-3 align-items-center">
@@ -157,7 +158,7 @@ require '../../layout/header.php';
             <input type="hidden" name="cr" value="<?= (int)$agenda['cr_piloto'] ?>">
             <?php endif; ?>
             <label><input type="checkbox" name="confirmar" required value="S"> Autorizo baixas e taxas reais
-                <?= $destino==='REAL'?'de todos os elegíveis, inclusive antigos':'somente do CR informado' ?> no LJ</label>
+                <?= $destino==='REAL'?'de todos os elegíveis de todas as origens e CMs configurados, inclusive antigos':'somente do CR informado' ?> no LJ</label>
             <button name="acao" value="modo" class="btn btn-danger"><?= $destino==='REAL'?'Liberar automação':'Autorizar um título' ?></button>
         </form>
         <?php endforeach; ?>
@@ -171,10 +172,10 @@ require '../../layout/header.php';
 <details class="mb-4">
 <summary>Baixas disponíveis para estorno (<?= count($confirmadas) ?>)</summary>
 <div class="table-responsive"><table class="table align-middle bg-white">
-<thead><tr><th>CR</th><th>Data</th><th>Conta</th><th>Crédito</th><th>Taxa a retirar</th><th>Estorno individual</th></tr></thead>
+<thead><tr><th>Origem / CM</th><th>CR</th><th>Data</th><th>Conta</th><th>Crédito</th><th>Taxa a retirar</th><th>Estorno individual</th></tr></thead>
 <tbody>
 <?php foreach ($confirmadas as $b): ?>
-<tr><td><?= (int)$b['CRCONTADOR'] ?></td><td><?= date('d/m/Y',strtotime($b['data_prevista'])) ?></td>
+<tr><td><?= $h($b['origem']) ?> / <?= (int)$b['CMCONTADOR'] ?></td><td><?= (int)$b['CRCONTADOR'] ?></td><td><?= date('d/m/Y',strtotime($b['data_prevista'])) ?></td>
 <td><?= (int)$b['conta_credito'] ?></td><td>R$ <?= number_format((float)$b['bruto'],2,',','.') ?></td>
 <td>R$ <?= number_format((float)$b['despesa'],2,',','.') ?></td>
 <td><form method="post" class="d-flex flex-wrap gap-2 align-items-center">

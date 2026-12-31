@@ -16,7 +16,7 @@ function quitacaoAutorizarEnvio(array $agenda, int $versao, int $lj, array $part
     if (!quitacaoModoFinanceiro($agenda) || $agenda['ativa']!=='S' || (int)$agenda['versao']!==$versao
         || (int)$agenda['usuario_lj']!==$lj || !$partes) throw new DomainException('Autorização expirada.');
     foreach ($partes as $p) {
-        if ((int)$p['empresa_id']!==1 || (int)$p['CMCONTADOR']!==14 || $p['origem']!=='CIELO_API_OUTROS'
+        if ((int)$p['empresa_id']!==1 || (int)$p['CMCONTADOR']<=0 || empty($p['origem'])
             || ($agenda['modo']==='INDIVIDUAL' && (int)$p['CRCONTADOR']!==(int)$agenda['cr_piloto']))
             throw new DomainException('Título fora do piloto.');
     }
@@ -53,7 +53,7 @@ function quitacaoEstorno(PDO $pdo, int $id, string $acao, int $usuario=0, string
         $anterior=$pedido?'CONFIRMADA':($envio?'ESTORNO_PEDIDO':'ESTORNO_ENVIANDO');
         $s=$pdo->prepare("SELECT q.*,c.REGSTAMP AS versao_cr FROM armazem_quitacao_recebimentos q
             JOIN armazem_cr001 c ON c.EMPRESA=1 AND c.CRCONTADOR=q.CRCONTADOR
-            WHERE q.empresa_id=1 AND q.CMCONTADOR=14 AND q.origem='CIELO_API_OUTROS'
+            WHERE q.empresa_id=1
             AND q.id=? AND q.estado=? AND q.data_prevista<=? FOR UPDATE");
         $s->execute([$id,$anterior,quitacaoHoje()]);
         $q=$s->fetch(PDO::FETCH_ASSOC);
@@ -69,32 +69,35 @@ function quitacaoEstorno(PDO $pdo, int $id, string $acao, int $usuario=0, string
             $v=$pdo->prepare(quitacaoDivergenciasSql().' AND q.id=? FOR UPDATE');
             $v->execute([$id]);
             $r=$v->fetch(PDO::FETCH_ASSOC);
-            $livre=$pdo->prepare("SELECT id FROM armazem_conciliacao_recebimentos WHERE empresa_id=1
-                AND id=? AND CRCONTADOR=? AND data_recebimento IS NULL FOR UPDATE");
+            $semBaixa=quitacaoSemBaixaSql();
+            $livre=$pdo->prepare("SELECT id FROM armazem_conciliacao_recebimentos r WHERE empresa_id=1
+                AND id=? AND CRCONTADOR=? AND $semBaixa FOR UPDATE");
             $livre->execute([$q['recebimento_id'],$q['CRCONTADOR']]);
             if (!$r || $r['motivo']!==null || !$livre->fetchColumn() || (!$tid && $q['containterm'] && $q['taxa']>0))
                 throw new DomainException('Confira o título e a taxa antes de estornar.');
         }
         if ($tid) {
-            $t=$pdo->prepare("SELECT * FROM armazem_quitacao_taxas WHERE id=? AND empresa_id=1 AND CMCONTADOR=14
-                AND origem='CIELO_API_OUTROS' AND conta=? AND data_prevista=? AND tipoes=147 AND estado=? FOR UPDATE");
-            $t->execute([$tid,$q['conta_credito'],$q['data_prevista'],$anterior]);
+            $t=$pdo->prepare("SELECT * FROM armazem_quitacao_taxas WHERE id=? AND empresa_id=1 AND CMCONTADOR=?
+                AND origem=? AND conta=? AND data_prevista=? AND tipoes=147 AND estado=? FOR UPDATE");
+            $t->execute([$tid,$q['CMCONTADOR'],$q['origem'],$q['conta_credito'],$q['data_prevista'],$anterior]);
             $taxa=$t->fetch(PDO::FETCH_ASSOC);
             if (!$taxa) throw new DomainException('Taxa pendente ou em ajuste.');
             $q['despesa']=$taxa;
             $detalhe['taxa']=$taxa;
             if ($pedido || $envio) {
                 $s=$pdo->prepare("SELECT MOVCONTADOR FROM armazem_bnc001 WHERE EMPRESA=1 AND MOVCONTADOR=?
-                    AND HISTMOV=? AND TIPOES=147 AND TIPOMOV='D' AND CMCONTADOR=14 AND VALORMOV=?
+                    AND HISTMOV=? AND TIPOES=147 AND TIPOMOV='D' AND CMCONTADOR=? AND VALORMOV=?
                     AND CBCONTADOR=? AND DTMOV=? AND COALESCE(deletado,'N')='N' FOR UPDATE");
-                $s->execute([$taxa['movcontador'],'SDT:'.$tid,$taxa['valor'],$taxa['conta'],$taxa['data_prevista']]);
+                $s->execute([$taxa['movcontador'],'SDT:'.$tid,$q['CMCONTADOR'],$taxa['valor'],$taxa['conta'],$taxa['data_prevista']]);
                 if (!$s->fetchColumn()) throw new DomainException('Despesa divergente.');
                 $s=$pdo->prepare("SELECT * FROM armazem_quitacao_recebimentos WHERE taxa_id=? AND id<>?
                     AND estado<>'ESTORNADA_SD' FOR UPDATE");
                 $s->execute([$tid,$id]);
                 $q['outras']=$s->fetchAll(PDO::FETCH_ASSOC);
                 foreach ($q['outras'] as $parte) {
-                    if ($parte['estado']!=='CONFIRMADA') throw new DomainException('Taxa compartilhada em revisão.');
+                    if ($parte['estado']!=='CONFIRMADA' || $parte['origem']!==$q['origem']
+                        || $parte['CMCONTADOR']!=$q['CMCONTADOR'] || $parte['containterm']!=$taxa['conta']
+                        || $parte['data_prevista']!==$q['data_prevista']) throw new DomainException('Taxa compartilhada em revisão.');
                 }
             }
         }
@@ -153,13 +156,14 @@ function quitacaoRetornoEstornos(PDO $pdo): void
         JOIN armazem_cr001 c ON c.EMPRESA=1 AND c.CRCONTADOR=q.CRCONTADOR
         LEFT JOIN armazem_quitacao_taxas t ON t.id=q.taxa_id
         LEFT JOIN armazem_bnc001 m ON m.EMPRESA=1 AND m.MOVCONTADOR=t.movcontador
-        WHERE q.empresa_id=1 AND q.CMCONTADOR=14 AND q.origem='CIELO_API_OUTROS' AND q.estado='ESTORNO_RETORNO'
+        WHERE q.empresa_id=1 AND q.estado='ESTORNO_RETORNO'
         AND c.STATUS='AB' AND c.DTPAGTO IS NULL AND c.VLRRESTANTE=q.bruto AND COALESCE(c.VLRPAGO,0)=0
-        AND c.excluido_firebird='N' AND c.recebimento_id=q.recebimento_id AND c.CMCONTADOR=14
+        AND c.excluido_firebird='N' AND c.recebimento_id=q.recebimento_id AND c.CMCONTADOR=q.CMCONTADOR
         AND TRIM(c.CHAVEINTEGRACAO)=CAST(q.recebimento_id AS CHAR)
         AND NOT EXISTS (SELECT 1 FROM armazem_cr003 b WHERE b.EMPRESA=1 AND b.CRCONTADOR=q.CRCONTADOR AND b.excluido_firebird='N')
         AND (q.taxa_id IS NULL OR (t.estado='ESTORNO_RETORNO' AND m.HISTMOV=CONCAT('SDT:',t.id)
-            AND m.CBCONTADOR=t.conta AND m.TIPOES=147 AND m.TIPOMOV='D' AND m.DTMOV=t.data_prevista
+            AND t.empresa_id=q.empresa_id AND t.origem=q.origem AND t.CMCONTADOR=q.CMCONTADOR
+            AND m.CMCONTADOR=q.CMCONTADOR AND m.CBCONTADOR=t.conta AND m.TIPOES=147 AND m.TIPOMOV='D' AND m.DTMOV=t.data_prevista
             AND ((t.valor=q.taxa AND m.deletado='S') OR (m.VALORMOV=t.valor-q.taxa AND t.valor>q.taxa AND COALESCE(m.deletado,'N')='N'))))";
     foreach ($pdo->query($sql)->fetchAll(PDO::FETCH_COLUMN) as $id) {
         $pdo->beginTransaction();

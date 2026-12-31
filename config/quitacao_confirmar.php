@@ -17,7 +17,7 @@ function quitacaoRetirar(PDO $pdo, string $tipo, int $id, int $versao=0, int $lj
         $principal=$pdo->query('SELECT DATABASE()')->fetchColumn()==='etelema_superdunga';
         if ($principal && !quitacaoModoFinanceiro($agenda)) throw new DomainException('Somente prévia.');
         $q = $pdo->prepare("SELECT * FROM $tabela WHERE empresa_id=1 AND id=? AND estado='PREPARADA'
-            AND origem='CIELO_API_OUTROS' AND CMCONTADOR=14 AND data_prevista<=? FOR UPDATE");
+            AND data_prevista<=? FOR UPDATE");
         $q->execute([$id,quitacaoHoje()]);
         $item = $q->fetch(PDO::FETCH_ASSOC);
         if (!$item) throw new DomainException('Operação indisponível.');
@@ -44,7 +44,8 @@ function quitacaoRetirar(PDO $pdo, string $tipo, int $id, int $versao=0, int $lj
             $partes = $item['itens'] = $q->fetchAll(PDO::FETCH_ASSOC);
             if (!$partes) throw new DomainException('Taxa sem composição.');
             foreach ($partes as $p) {
-                if ($p['estado']!=='CONFIRMADA' || $p['containterm']!=$item['conta'] ||
+                if ($p['origem']!==$item['origem'] || $p['CMCONTADOR']!=$item['CMCONTADOR'] ||
+                    $p['estado']!=='CONFIRMADA' || $p['containterm']!=$item['conta'] ||
                     $p['data_prevista']!==$item['data_prevista'] || (int)$p['empresa_id']!==1) {
                     throw new DomainException('Composição alterada.');
                 }
@@ -71,14 +72,13 @@ function quitacaoConferirIncremental(PDO $pdo): int
     foreach (['baixa','taxa'] as $tipo) {
         $baixa = $tipo==='baixa';
         $tabela = $baixa ? 'armazem_quitacao_recebimentos' : 'armazem_quitacao_taxas';
-        $ids = $pdo->query("SELECT id FROM $tabela WHERE empresa_id=1 AND CMCONTADOR=14
-            AND origem='CIELO_API_OUTROS' AND estado='ENVIANDO'")->fetchAll(PDO::FETCH_COLUMN);
+        $ids = $pdo->query("SELECT id FROM $tabela WHERE empresa_id=1 AND estado='ENVIANDO'")->fetchAll(PDO::FETCH_COLUMN);
         if (!$ids) continue;
         $filtro = $baixa ? "
             JOIN armazem_cr001 c ON c.EMPRESA=1 AND c.CRCONTADOR=q.CRCONTADOR
             JOIN armazem_cr003 b ON b.EMPRESA=1 AND b.CRCONTADOR=c.CRCONTADOR
             WHERE c.STATUS='QT' AND c.VLRPAGO=q.bruto AND c.VLRRESTANTE=0 AND c.VLRPARCELA=q.bruto
-            AND c.REGSTAMP>q.regstamp AND c.DTPAGTO=q.data_prevista AND c.CMCONTADOR=14
+            AND c.REGSTAMP>q.regstamp AND c.DTPAGTO=q.data_prevista AND c.CMCONTADOR=q.CMCONTADOR
             AND c.recebimento_id=q.recebimento_id AND TRIM(c.CHAVEINTEGRACAO)=CAST(q.recebimento_id AS CHAR)
             AND c.excluido_firebird='N' AND b.excluido_firebird='N' AND b.BAIXADOAPRAZO='N'
             AND b.DTREC=q.data_prevista AND b.VLRRECEBIDO=q.bruto AND b.CONTACAIXA=q.conta_credito
@@ -92,7 +92,7 @@ function quitacaoConferirIncremental(PDO $pdo): int
         $stmt = $pdo->prepare("SELECT m.MOVCONTADOR AS mov $campos FROM $tabela q
             JOIN armazem_bnc001 m ON m.EMPRESA=q.empresa_id AND m.DTMOV=q.data_prevista
             $filtro AND q.id=? AND q.empresa_id=1 AND q.estado='ENVIANDO'
-            AND COALESCE(m.deletado,'N')='N' AND m.CMCONTADOR=14 FOR UPDATE");
+            AND COALESCE(m.deletado,'N')='N' AND m.CMCONTADOR=q.CMCONTADOR FOR UPDATE");
         foreach ($ids as $id) {
             $pdo->beginTransaction();
             try {
@@ -133,9 +133,9 @@ function quitacaoConferirIncremental(PDO $pdo): int
     }
     quitacaoRetornoEstornos($pdo);
     quitacaoRevisar($pdo);
-    $grupos = $pdo->query("SELECT DISTINCT containterm,data_prevista FROM armazem_quitacao_recebimentos
-        WHERE empresa_id=1 AND CMCONTADOR=14 AND origem='CIELO_API_OUTROS' AND estado='CONFIRMADA'
+    $grupos = $pdo->query("SELECT DISTINCT origem,CMCONTADOR,containterm,data_prevista FROM armazem_quitacao_recebimentos
+        WHERE empresa_id=1 AND estado='CONFIRMADA'
         AND containterm>0 AND taxa>0 AND taxa_id IS NULL")->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($grupos as $grupo) quitacaoPrepararTaxas($pdo,(int)$grupo['containterm'],$grupo['data_prevista']);
+    foreach ($grupos as $grupo) quitacaoPrepararTaxas($pdo,(int)$grupo['containterm'],$grupo['data_prevista'],$grupo['origem'],(int)$grupo['CMCONTADOR']);
     return $total;
 }

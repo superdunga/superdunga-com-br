@@ -87,7 +87,7 @@ if (in_array($tabela,['cr001','cr003','cr003_ativos','bnc001'],true)
     $baseQuitacao=$pdo_master->query('SELECT DATABASE()')->fetchColumn();
     if ((getenv('SD_QUIT_AMBIENTE')==='homologacao' && preg_match('/^teste_quitacao_[a-f0-9]{12}$/D',$baseQuitacao))
         || ($baseQuitacao==='etelema_superdunga' && $pdo_master->query("SELECT 1 FROM armazem_quitacao_recebimentos
-            WHERE empresa_id=1 AND CMCONTADOR=14 AND origem='CIELO_API_OUTROS' LIMIT 1")->fetchColumn())) {
+            WHERE empresa_id=1 LIMIT 1")->fetchColumn())) {
         require_once __DIR__.'/../../config/quitacao_espelho.php';
     }
 }
@@ -1783,7 +1783,7 @@ elseif ($tabela === 'cr001') {
             foreach (array_chunk(array_column($dados,'CRCONTADOR'),1000) as $chaves) {
                 $lista=implode(',',array_map('intval',$chaves));
                 $pilotoCr+=array_flip($pdo_master->query("SELECT CRCONTADOR FROM armazem_quitacao_recebimentos
-                    WHERE empresa_id=1 AND CMCONTADOR=14 AND origem='CIELO_API_OUTROS'
+                    WHERE empresa_id=1
                     AND CRCONTADOR IN ($lista)")->fetchAll(PDO::FETCH_COLUMN));
             }
         }

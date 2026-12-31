@@ -34,7 +34,7 @@ function quitacaoAgenteDisponivel(PDO $pdo, int $lj): bool
 {
     if ($lj<=0) return false;
     $q=$pdo->prepare("SELECT 1 FROM armazem_quitacao_agente WHERE empresa_id=1
-        AND estado='PRONTO' AND versao='1.1.0' AND usuario_lj=? AND ultimo_contato BETWEEN ? AND ?");
+        AND estado='PRONTO' AND versao='1.2.0' AND usuario_lj=? AND ultimo_contato BETWEEN ? AND ?");
     $agora=quitacaoAgendaAgora();
     $q->execute([$lj,$agora->modify('-15 minutes')->format('Y-m-d H:i:s'),$agora->format('Y-m-d H:i:s')]);
     return (bool)$q->fetchColumn();
@@ -67,7 +67,7 @@ function quitacaoModoAlterar(PDO $pdo, int $versao, string $modo, int $lj, int $
             } else {
                 $q=$pdo->prepare("SELECT 1 FROM armazem_quitacao_recebimentos q
                     LEFT JOIN armazem_quitacao_taxas t ON t.id=q.taxa_id
-                    WHERE q.empresa_id=1 AND q.CMCONTADOR=14 AND q.origem='CIELO_API_OUTROS'
+                    WHERE q.empresa_id=1
                     AND q.CRCONTADOR=? AND q.estado='CONFIRMADA' AND q.movcontador>0 AND q.qtcrcontador>0
                     AND (q.containterm IS NULL OR q.taxa=0 OR t.estado='CONFIRMADA')");
                 $q->execute([$cr]);

@@ -32,8 +32,10 @@ $status=$r['acao']==='status';
 $legado=($r['versao'] ?? '')==='1.0.0';
 $lj=$r['usuario_lj'] ?? 0;
 $versao=$r['agenda'] ?? 0;
-if (!$lab && (($r['cm'] ?? null)!==14 || ($r['origem'] ?? '')!=='CIELO_API_OUTROS'
-    || ($legado ? (!$status || count($r)!==9) : ($r['versao'] ?? '')!=='1.1.0')
+$generico=($r['versao'] ?? '')==='1.2.0' && ($r['escopo'] ?? '')==='CONFIGURADAS';
+$anterior=$status && ($legado ? count($r)===9 : ($r['versao'] ?? '')==='1.1.0')
+    && ($r['cm'] ?? null)===14 && ($r['origem'] ?? '')==='CIELO_API_OUTROS';
+if (!$lab && ((!$generico && !$anterior)
     || !is_int($lj) || $lj<0 || $lj>2147483647 || !is_int($versao)
     || ($status ? !in_array($r['estado'] ?? '', ['PRONTO','FALHA_BANCO'], true)
                 : ($lj===0 || $versao<=0)))) quitacaoResposta(400);
@@ -66,7 +68,7 @@ try {
     if (!$lab) {
         $a=$pdo_master->query('SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1')->fetch(PDO::FETCH_ASSOC);
         if (!$a) quitacaoResposta(503);
-        $liberado=!$legado && $a['ativa']==='S' && quitacaoModoFinanceiro($a) && (int)$a['usuario_lj']===$lj;
+        $liberado=$generico && $a['ativa']==='S' && quitacaoModoFinanceiro($a) && (int)$a['usuario_lj']===$lj;
         if ($status) {
             $campos=[quitacaoAgendaAgora()->format('Y-m-d H:i:s'),$r['versao'],$r['estado']];
             $extra='';
@@ -86,10 +88,16 @@ try {
         $resp['pendentes'] = [];
         if ($pdo_master->query("SELECT 1 FROM armazem_quitacao_agenda WHERE empresa_id=1 AND ativa='S'")->fetchColumn()) {
             foreach (['estorno'=>'armazem_quitacao_recebimentos','baixa'=>'armazem_quitacao_recebimentos','taxa'=>'armazem_quitacao_taxas'] as $tipo=>$tabela) {
-                $q = $pdo_master->prepare("SELECT id FROM $tabela WHERE empresa_id=1 AND CMCONTADOR=14
-                    AND origem='CIELO_API_OUTROS' AND estado=? AND data_prevista<=?
-                    ORDER BY data_prevista,id LIMIT 100");
-                $q->execute([$tipo==='estorno'?'ESTORNO_PEDIDO':'PREPARADA',quitacaoHoje()]);
+                $filtro='';
+                $params=[$tipo==='estorno'?'ESTORNO_PEDIDO':'PREPARADA',quitacaoHoje()];
+                if (!$lab && $a['modo']==='INDIVIDUAL') {
+                    $filtro=$tipo==='taxa' ? 'AND EXISTS (SELECT 1 FROM armazem_quitacao_recebimentos p
+                        WHERE p.empresa_id=1 AND p.taxa_id=q.id AND p.CRCONTADOR=?)' : 'AND q.CRCONTADOR=?';
+                    $params[]=$a['cr_piloto'];
+                }
+                $q = $pdo_master->prepare("SELECT q.id FROM $tabela q WHERE q.empresa_id=1
+                    AND q.estado=? AND q.data_prevista<=? $filtro ORDER BY q.data_prevista,q.id LIMIT 100");
+                $q->execute($params);
                 foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $id) {
                     $resp['pendentes'][] = ['tipo'=>$tipo,'id'=>(int)$id];
                 }

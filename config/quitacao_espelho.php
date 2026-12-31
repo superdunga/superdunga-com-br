@@ -17,7 +17,7 @@ function quitacaoIgnorarAnterior(PDO $pdo, string $tabela, array $d): bool
     if ($tabela==='cr001') {
         $sql="SELECT c.REGSTAMP FROM armazem_cr001 c
             JOIN armazem_quitacao_recebimentos q ON q.empresa_id=c.EMPRESA AND q.CRCONTADOR=c.CRCONTADOR
-            WHERE c.EMPRESA=1 AND c.CRCONTADOR=? AND q.CMCONTADOR=14 AND q.origem='CIELO_API_OUTROS'";
+            WHERE c.EMPRESA=1 AND c.CRCONTADOR=?";
         $id=$d['CRCONTADOR'];
     } else {
         $campo=$tabela==='cr003'?'OBSBAIXA':'HISTMOV';

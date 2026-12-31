@@ -1,7 +1,29 @@
 # Quitação de recebíveis: homologação do Armazém
 
-Escopo: servidor principal, empresa 1, CM 14, CIELO_API_OUTROS. Não instalar em produção.
+Escopo da versão 1.2.0: servidor principal, empresa 1, pares de origem e CM de
+armazem_conciliacao_config_contas. Os exemplos do piloto CM 14 abaixo são históricos.
 Sem transferências ou conciliação de extrato. Nenhum agente fiscal participa.
+
+## Versão 1.2.0: contas configuradas
+
+- A agenda é única por empresa. Os filtros são para consulta e não autorizam baixas.
+  INDIVIDUAL continua restrito ao CR autorizado, inclusive na retirada das taxas.
+  REAL abrange todas as configurações válidas, inclusive títulos antigos, nunca futuros.
+  Conferir o modo antes de publicar: não implantar sobre uma agenda em REAL.
+- O receptor e o agente devem ser atualizados juntos. O canal assinado exige empresa 1,
+  versão 1.2.0 e escopo CONFIGURADAS. As versões anteriores só comunicam status.
+  O CM do título deve coincidir na CR001, no recebível, na ordem e no movimento.
+- Preservar o par de contas gravado no recebível. Somente se ambas estiverem
+  nulas usar o par da configuração. Uma intermediária nula com baixa informada
+  significa crédito direto. Revalidar na retirada, sem modificar o recebível.
+- BB PIX chega como PAGO e com data de recebimento igual à prevista. O crédito do
+  extrato não comprova a baixa do CR no LJ. Cielo PIX usa PAGO, SIPAG e PagSeguro
+  PIX usam LIQUIDADA e SIPAG POS usa Transação Processada. Permanecem obrigatórios
+  o vínculo individual, título aberto, saldo integral, data vencida ou de hoje
+  e ausência de baixa, lançamento de origem, reserva ou desvínculo pendente.
+- tests/quitacao_recebiveis.php cobre as 19 configurações no MariaDB isolado.
+  SD_QUIT_PILOTO=1 testa na cópia descartável os CMs 14, 6 e 7 em três origens,
+  com conferência dos movimentos pelo espelho.
 
 ## Fluxo
 
@@ -10,7 +32,7 @@ Sem transferências ou conciliação de extrato. Nenhum agente fiscal participa.
 - quitacao_lj.gravar exige uma conexão dedicada à cópia SD_QUIT_*.fdb. Confere MON$DATABASE, data, chave, versão, conta e tipo. Usa bloqueios por registro sem espera. O identificador do usuário LJ é argumento obrigatório. O teste usa 6, não é uma configuração operacional.
 - Por título: uma transação com CR001, CR003 e BNC001. SDQ:<id> identifica o lançamento em OBSBAIXA e HISTMOV. A taxa não reduz o crédito bruto.
 - A agenda executa quitacaoConferirIncremental sobre o espelho antes de preparar outros títulos. Exige correspondência única dos três registros, não a resposta do agente. Se faltar evidência, mantém ENVIANDO. Nenhuma alteração nas cargas preexistentes.
-- As parcelas de taxa já confirmadas são reservadas por data e conta intermediária. Entradas tardias geram complemento. O gravador relê cada baixa antes da despesa tipo 147. A referência SDT:<id> identifica o movimento no espelho. Sem intermediária, não é gerada taxa nesta etapa.
+- As parcelas de taxa já confirmadas são reservadas por origem, CM, data prevista e conta intermediária. Entradas tardias geram complemento. O gravador relê cada baixa antes da despesa tipo 147. A referência SDT:<id> identifica o movimento no espelho. Sem intermediária, não é gerada taxa nesta etapa.
 
 ## Teste local
 

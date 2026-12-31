@@ -1,5 +1,30 @@
 <?php
-// Núcleo do piloto, sem agendamento ou envio ao LJ.
+// A data gravada pelo importador BB PIX é a do extrato, não uma baixa no LJ.
+function quitacaoStatusSql(): string
+{
+    return "((r.origem IN ('BB_PIX_COMERCIAL','BB_PIX_OUTROS') AND r.status='PAGO'
+                AND DATE(r.data_recebimento)=r.data_prevista)
+        OR (r.origem IN ('CIELO_API_COMERCIAL','CIELO_API_OUTROS') AND r.status='PAGO' AND r.CMCONTADOR IN (7,12))
+        OR (r.origem IN ('PAGSEGURO_PIX','SIPAG_PIX_COMERCIAL','SIPAG_PIX_OUTROS') AND r.status='LIQUIDADA')
+        OR (r.origem IN ('SIPAG_POS_COMERCIAL','SIPAG_POS_OUTROS') AND r.status='Transação Processada')
+        OR r.status IN ('APROVADA','APROVADO','PROCESSADA'))";
+}
+
+function quitacaoSemBaixaSql(): string
+{
+    return "(r.data_recebimento IS NULL OR (r.origem IN ('BB_PIX_COMERCIAL','BB_PIX_OUTROS')
+        AND r.status='PAGO' AND DATE(r.data_recebimento)=r.data_prevista))";
+}
+
+function quitacaoContasSql(): array
+{
+    // As contas do recebível formam um par. NULL na intermediária pode significar crédito direto.
+    $vazio = '(r.containterm IS NULL AND r.contabaixa IS NULL)';
+    return ["IF($vazio,cfg.containterm,r.containterm)", "IF($vazio,cfg.contabaixa,r.contabaixa)",
+        "JOIN armazem_conciliacao_config_contas cfg ON cfg.empresa_id=r.empresa_id
+        AND cfg.origem=CONVERT(r.origem USING utf8mb4) COLLATE utf8mb4_unicode_ci AND cfg.CMCONTADOR=r.CMCONTADOR"];
+}
+
 function quitacaoHoje(): string
 {
     return (new DateTimeImmutable('now', new DateTimeZone('-03:00')))->format('Y-m-d');
@@ -28,28 +53,32 @@ function quitacaoCandidatos(PDO $pdo, int $id = 0, bool $bloquear = false, int $
                 ON dup.CRCONTADOR=c.CRCONTADOR";
         $filtro = 'AND bm.cr IS NULL AND dup.CRCONTADOR IS NULL';
     }
+    list($inter,$baixa,$config) = quitacaoContasSql();
+    $status = quitacaoStatusSql();
+    $livre = quitacaoSemBaixaSql();
     $sql = "SELECT r.empresa_id, r.origem, r.CMCONTADOR, r.id AS recebimento_id,
-        c.CRCONTADOR, c.REGSTAMP AS regstamp, r.data_prevista, r.containterm, r.contabaixa,
+        c.CRCONTADOR, c.REGSTAMP AS regstamp, r.data_prevista, $inter AS containterm, $baixa AS contabaixa,
         r.valor_bruto AS bruto, r.valor_desconto AS taxa, r.valor_liquido AS liquido,
-        COALESCE(r.containterm,r.contabaixa) AS conta_credito
+        COALESCE($inter,$baixa) AS conta_credito
         FROM armazem_conciliacao_recebimentos r
         JOIN armazem_cr001 c ON c.EMPRESA=r.empresa_id AND c.CRCONTADOR=r.CRCONTADOR
         AND c.recebimento_id=r.id AND TRIM(c.CHAVEINTEGRACAO)=CAST(r.id AS CHAR)
         AND c.CMCONTADOR=r.CMCONTADOR AND DATE(c.DTVENC)=r.data_prevista
+        $config
         $joins
-        WHERE r.empresa_id=1 AND r.origem='CIELO_API_OUTROS' AND r.CMCONTADOR=14
+        WHERE r.empresa_id=1 AND r.CMCONTADOR>0 AND cfg.contabaixa>0 AND cfg.versao>0
+        AND (cfg.containterm IS NULL OR (cfg.containterm>0 AND cfg.containterm<>cfg.contabaixa))
         AND r.CRCONTADOR>0 AND r.data_prevista BETWEEN '1000-01-01' AND ?
-        AND r.data_recebimento IS NULL AND r.status='APROVADA'
+        AND $livre AND $status
         AND r.valor_bruto>0 AND r.valor_desconto>=0 AND r.valor_liquido>0
         AND r.valor_bruto-r.valor_desconto=r.valor_liquido
         AND c.enviado_firebird='S' AND c.REGSTAMP IS NOT NULL
         AND c.STATUS='AB' AND c.DTPAGTO IS NULL AND COALESCE(c.VLRPAGO,0)=0
         AND c.VLRRESTANTE=c.VLRPARCELA AND c.VLRPARCELA=r.valor_bruto
         AND COALESCE(c.excluido_firebird,'N')='N'
-        AND r.contabaixa>0 AND (r.containterm IS NULL OR
-            (r.containterm>0 AND r.containterm<>r.contabaixa))
+        AND $baixa>0 AND ($inter IS NULL OR ($inter>0 AND $inter<>$baixa))
         AND EXISTS (SELECT 1 FROM armazem_bnc002 a WHERE a.EMPRESA=1
-            AND a.CBCONTADOR=COALESCE(r.containterm,r.contabaixa)
+            AND a.CBCONTADOR=COALESCE($inter,$baixa)
             AND COALESCE(a.CONTABLOQUEADA,'N')='N' AND COALESCE(a.excluido_firebird,'N')='N')
         $filtro
         AND NOT EXISTS (SELECT 1 FROM armazem_cr001 x
@@ -118,7 +147,7 @@ function quitacaoPreparar(PDO $pdo, int $recebimento, ?int $versaoAgenda = null)
 }
 
 // Somente baixas confirmadas, nunca previsões. Chegadas tardias geram complemento.
-function quitacaoPrepararTaxas(PDO $pdo, int $conta, string $data): ?int
+function quitacaoPrepararTaxas(PDO $pdo, int $conta, string $data, string $origem, int $cm): ?int
 {
     if ($conta<=0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/D',$data) || $data>quitacaoHoje()) {
         throw new DomainException('Conta ou data inválida.');
@@ -126,11 +155,11 @@ function quitacaoPrepararTaxas(PDO $pdo, int $conta, string $data): ?int
     $pdo->beginTransaction();
     try {
         $stmt = $pdo->prepare("SELECT id,taxa FROM armazem_quitacao_recebimentos
-            WHERE empresa_id=1 AND origem='CIELO_API_OUTROS' AND CMCONTADOR=14
+            WHERE empresa_id=1 AND origem=? AND CMCONTADOR=?
             AND containterm=? AND data_prevista=? AND estado='CONFIRMADA'
             AND qtcrcontador>0 AND movcontador>0 AND taxa>0 AND taxa_id IS NULL
             ORDER BY id FOR UPDATE");
-        $stmt->execute([$conta,$data]);
+        $stmt->execute([$origem,$cm,$conta,$data]);
         $itens = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
         if (!$itens) {
             $pdo->rollBack();
@@ -139,8 +168,8 @@ function quitacaoPrepararTaxas(PDO $pdo, int $conta, string $data): ?int
         $ids = implode(',',array_map('intval',array_keys($itens)));
         $pdo->prepare("INSERT INTO armazem_quitacao_taxas
             (empresa_id,origem,CMCONTADOR,conta,data_prevista,tipoes,valor)
-            SELECT 1,'CIELO_API_OUTROS',14,?,?,147,SUM(taxa)
-            FROM armazem_quitacao_recebimentos WHERE id IN ($ids)")->execute([$conta,$data]);
+            SELECT 1,?,?,?,?,147,SUM(taxa)
+            FROM armazem_quitacao_recebimentos WHERE id IN ($ids)")->execute([$origem,$cm,$conta,$data]);
         $id = (int)$pdo->lastInsertId();
         $pdo->prepare("UPDATE armazem_quitacao_recebimentos SET taxa_id=? WHERE id IN ($ids)")->execute([$id]);
         foreach ($itens as $item=>$valor) {

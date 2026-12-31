@@ -108,6 +108,9 @@ def ensaio(pasta):
             origem VARCHAR(64),CMCONTADOR INT,CRCONTADOR INT,data_prevista DATE,data_recebimento DATE,
             status VARCHAR(30),valor_bruto DECIMAL(14,2),valor_desconto DECIMAL(14,2),
             valor_liquido DECIMAL(14,2),containterm INT,contabaixa INT)""")
+        sql.execute("""CREATE TABLE armazem_conciliacao_config_contas (empresa_id INT, origem VARCHAR(64)
+            COLLATE utf8mb4_unicode_ci, CMCONTADOR INT, containterm INT, contabaixa INT, versao INT)""")
+        sql.execute("INSERT INTO armazem_conciliacao_config_contas VALUES (1,'CIELO_API_OUTROS',14,12,29,1)")
         sql.execute("CREATE TABLE armazem_bnc002 (EMPRESA INT,CBCONTADOR INT,CONTABLOQUEADA CHAR(1),excluido_firebird CHAR(1))")
         sql.execute("INSERT INTO armazem_bnc002 VALUES (1,12,'N','N'),(1,29,'N','N')")
         sql.execute("CREATE TABLE conciliacao_recebimentos_desvinculos_firebird (empresa_id INT,crcontador INT,status VARCHAR(30))")
@@ -168,6 +171,14 @@ def ensaio(pasta):
             con.execute_immediate((ARM/'quitacao_recibos_lab.sql').read_text())
             con.commit()
             c=con.cursor()
+            if piloto:
+                # Somente no arquivo descartável: um cartão de outra origem e um PIX direto.
+                c.execute("UPDATE CR001 SET CMCONTADOR=6 WHERE EMPRESA=1 AND CRCONTADOR=89463")
+                c.execute("UPDATE CR001 SET CMCONTADOR=7 WHERE EMPRESA=1 AND CRCONTADOR=89467")
+                con.commit()
+                sql.execute("""INSERT INTO armazem_conciliacao_config_contas VALUES
+                    (1,'SIPAG_POS_OUTROS',6,12,18,1),(1,'PAGSEGURO_PIX',7,NULL,15,1)""")
+                sql.execute("INSERT INTO armazem_bnc002 VALUES (1,15,'N','N'),(1,18,'N','N')")
             marcas={}
             for tabela in ('cr001','bnc001','cr003'):
                 c.execute('SELECT MAX(REGSTAMP) FROM '+tabela)
@@ -192,7 +203,11 @@ def ensaio(pasta):
                 if os.getenv('SD_QUIT_PILOTO')!='1':
                     ids.append(site('preparar',rid))
 
-            if os.getenv('SD_QUIT_PILOTO')=='1':
+            if piloto:
+                sql.execute("""UPDATE armazem_conciliacao_recebimentos SET origem='SIPAG_POS_OUTROS',
+                    CMCONTADOR=6,contabaixa=18,status='Transação Processada' WHERE CRCONTADOR=89463""")
+                sql.execute("""UPDATE armazem_conciliacao_recebimentos SET origem='PAGSEGURO_PIX',
+                    CMCONTADOR=7,contabaixa=15,status='LIQUIDADA' WHERE CRCONTADOR=89467""")
                 from quitacao_piloto import testar
                 https.shutdown()
                 testar(pasta,cmd,sql,nome,ddl,con,banco,incremental,marcas,entregar)

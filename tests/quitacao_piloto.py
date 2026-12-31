@@ -77,6 +77,9 @@ def testar(pasta,cmd,sql,nome,ddl,con,banco,incremental,marcas,entregar):
             incremental('bnc001',marcas['bnc001'])
             assert ciclo()=='CONCLUÍDA: 0'
             assert valor("SELECT COUNT(*) FROM armazem_quitacao_recebimentos WHERE estado='CONFIRMADA'")==3
+            sql.execute("""SELECT q.CRCONTADOR,m.CMCONTADOR,m.CBCONTADOR FROM armazem_quitacao_recebimentos q
+                JOIN armazem_bnc001 m ON m.EMPRESA=q.empresa_id AND m.MOVCONTADOR=q.movcontador ORDER BY 1""")
+            assert sql.fetchall()==((89441,14,12),(89463,6,12),(89467,7,15))
             assert str(valor("SELECT SUM(valor) FROM armazem_quitacao_taxas WHERE estado='CONFIRMADA'"))=='0.40'
             assert php("quitacaoEstorno($p,1,'solicitar',77,'Teste em cópia','',$v,6);echo 'OK';")=='OK'
             canal.executar(con)
