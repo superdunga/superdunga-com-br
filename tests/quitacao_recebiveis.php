@@ -1,6 +1,7 @@
 <?php
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__.'/../config/quitacao_agenda.php';
+require __DIR__.'/../config/quitacao_painel.php';
 
 function validarQuitacao($ok, $nome) {
     if (!$ok) throw new RuntimeException($nome);
@@ -100,7 +101,44 @@ try {
     } catch (DomainException $e) {}
     $_SESSION['nivel']='MASTER';
     $_SESSION['empresa_id']=4;
-    validarQuitacao(!quitacaoAgendaMaster($p) && !moduloPermitido($p,4,'financeiro_quitacao_automatica'),'somente empresa 1');
+    validarQuitacao(!quitacaoAgendaMaster($p) && quitacaoPainelMaster($p),'Master da empresa 4 apenas consulta');
+    validarQuitacao(!quitacaoEscopoPiloto(4,'CIELO_API_OUTROS','14') && !quitacaoEscopoPiloto(1,'OUTRA','14')
+        && !quitacaoEscopoPiloto(1,'CIELO_API_OUTROS','15') && quitacaoEscopoPiloto(1,'CIELO_API_OUTROS','14'),
+        'ações somente no escopo do piloto');
+    try {
+        quitacaoAgendaAlterar($p,'ativar',0);
+        throw new RuntimeException('Outra empresa ativou');
+    } catch (DomainException $e) {}
+    $p->exec("ALTER TABLE armazem_bnc002 ADD TITULAR VARCHAR(60), ADD DESCABREV VARCHAR(40)");
+    $p->exec("CREATE TABLE armazem_conciliacao_config_contas (empresa_id INT,origem VARCHAR(64)
+        COLLATE utf8mb4_unicode_ci,CMCONTADOR INT,containterm INT,contabaixa INT,versao INT)");
+    $p->exec("INSERT INTO armazem_conciliacao_config_contas VALUES (1,'CIELO_API_OUTROS',14,12,29,1),
+        (4,'CIELO_API_OUTROS',14,NULL,55,1)");
+    $outra=quitacaoPainelDados($p,4,true,'','',[]);
+    validarQuitacao(count($outra['pares'])===1 && (int)reset($outra['pares'])['contabaixa']===55 &&
+        !$outra['agendaResumo'] && !$outra['ordens'] && !$outra['contas'],'contas e histórico isolados');
+    $resumo=quitacaoPainelDados($p,1,true,'CIELO_API_OUTROS','14',
+        ['de'=>'2020-01-05','ate'=>'2020-01-05','estado'=>'CONFIRMADA']);
+    validarQuitacao(count($resumo['pares'])===1 && count($resumo['ordens'])===3 &&
+        (float)$resumo['totais']['bruto']===30.0 && (float)$resumo['totais']['taxa']===0.87 &&
+        (float)$resumo['totais']['liquido']===29.13 && (int)$resumo['ordens'][0]['conta_credito']===29,
+        'filtros e totais das ordens confirmadas');
+    $render = static function ($pdo_master,$empresaId,$painel) {
+        $instalado=true;
+        $h=static function ($v) {return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');};
+        ob_start();
+        require __DIR__.'/../modulos/financeiro/quitacao_resumo.php';
+        return ob_get_clean();
+    };
+    $html=$render($p,4,$outra);
+    validarQuitacao(strpos($html,'Direta')!==false && strpos($html,'Ver agenda')===false &&
+        strpos($html,'Nenhuma ordem encontrada')!==false,'empresa 4 sem controles do piloto');
+    $_SESSION['empresa_id']=1;
+    $html=$render($p,1,$resumo);
+    validarQuitacao(strpos($html,'Ver agenda')!==false && strpos($html,'R$ 29,13')!==false &&
+        strpos($html,'R$ 0,87')!==false,'renderização do histórico e acesso à agenda');
+    validarQuitacao(!quitacaoPainelDados($p,1,true,'OUTRA','14',[])['ordens'] &&
+        quitacaoPainelDados($p,1,true,'','',['de'=>'2026-02-30'])['erroFiltro'],'origem sem ordens e data inválida');
     $_SESSION['empresa_id']=1;
     quitacaoAgendaAlterar($p,'ativar',0);
     $p->exec($sql);

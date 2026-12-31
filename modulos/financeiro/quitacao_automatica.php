@@ -2,15 +2,22 @@
 require '../../config/auth.php';
 require '../../config/conexao.php';
 require_once '../../config/quitacao_agenda.php';
-if (!quitacaoAgendaMaster($pdo_master)) {
+require_once '../../config/quitacao_painel.php';
+if (!quitacaoPainelMaster($pdo_master)) {
     renderizarAcessoNegadoModulo();
     exit;
 }
+$empresaId = (int)$_SESSION['empresa_id'];
 $instalado = quitacaoAgendaInstalada($pdo_master);
-$token = $_SESSION['quitacao_token'] ?? ($_SESSION['quitacao_token'] = bin2hex(random_bytes(32)));
+$origemFiltro = is_string($_GET['origem'] ?? '') ? ($_GET['origem'] ?? '') : '';
+$cmFiltro = is_string($_GET['cm'] ?? '') ? ($_GET['cm'] ?? '') : '';
+$abrirAgenda = quitacaoEscopoPiloto($empresaId,$origemFiltro,$cmFiltro) && quitacaoAgendaMaster($pdo_master);
+$urlAgenda = 'quitacao_automatica.php?'.http_build_query(['origem'=>$origemFiltro,'cm'=>$cmFiltro]);
+$token = hash_hmac('sha256', $empresaId.':'.$origemFiltro.':'.$cmFiltro,
+    $_SESSION['quitacao_token'] ?? ($_SESSION['quitacao_token'] = bin2hex(random_bytes(32))));
 $erro = null;
 if ($_SERVER['REQUEST_METHOD']==='POST') {
-    if (!$instalado || !is_string($_POST['token'] ?? null) || !hash_equals($token,$_POST['token'])) {
+    if (!$abrirAgenda || !$instalado || !is_string($_POST['token'] ?? null) || !hash_equals($token,$_POST['token'])) {
         http_response_code(403);
         exit('Reabra a configuração.');
     }
@@ -33,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         } else {
             quitacaoAgendaAlterar($pdo_master,$_POST['acao'],$versao);
         }
-        header('Location: quitacao_automatica.php',true,303);
+        header('Location: '.$urlAgenda,true,303);
         exit;
     } catch (DomainException $e) {
         $erro = $e->getMessage();
@@ -42,7 +49,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         $erro = 'Não foi possível salvar. Confira o histórico.';
     }
 }
-$agenda = $instalado ? $pdo_master->query('SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1')->fetch(PDO::FETCH_ASSOC) : null;
+$painel = quitacaoPainelDados($pdo_master,$empresaId,$instalado,$origemFiltro,$cmFiltro,$_GET);
+$agenda = $instalado && $abrirAgenda ? $pdo_master->query('SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1')->fetch(PDO::FETCH_ASSOC) : null;
 $ativa = ($agenda['ativa'] ?? '')==='S';
 $lab = $agenda && quitacaoLab($pdo_master);
 $agente = null;
@@ -83,6 +91,8 @@ require '../../layout/header.php';
     <a class="btn btn-outline-secondary btn-sm" href="contas_receber.php">Voltar</a>
 </div>
 <?php if ($erro): ?><div class="alert alert-danger" role="alert"><?= $h($erro) ?></div><?php endif; ?>
+<?php require __DIR__.'/quitacao_resumo.php'; ?>
+<?php if ($abrirAgenda): ?>
 <?php if ($financeiro && !$lab): ?>
 <div class="alert alert-warning">Baixas reais <?= $ativa?'autorizadas':'pausadas' ?> ·
 <?= $modo==='INDIVIDUAL'?'Somente CR '.(int)$agenda['cr_piloto']:'Todos os títulos elegíveis' ?> · Usuário LJ <?= (int)$agenda['usuario_lj'] ?></div>
@@ -95,8 +105,8 @@ require '../../layout/header.php';
 <section class="bg-white border rounded-2 p-3 mb-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
         <div>
-            <h2 class="h5 mb-1">Cielo Outros · CM 14</h2>
-            <span class="text-muted">Empresa 1 · CIELO_API_OUTROS</span>
+            <h2 class="h5 mb-1">Agenda · <?= $h($origemFiltro) ?> · CM <?= (int)$cmFiltro ?></h2>
+            <span class="text-muted">Empresa <?= $empresaId ?></span>
         </div>
         <form method="post" class="d-flex flex-wrap gap-3 align-items-center">
             <input type="hidden" name="token" value="<?= $h($token) ?>">
@@ -196,7 +206,7 @@ require '../../layout/header.php';
 <?php endforeach; ?>
 </tbody></table></div>
 <?php endif; ?>
-<h2 class="h5">Histórico da quitação</h2>
+<h2 class="h5">Últimos eventos da agenda</h2>
 <div class="table-responsive">
 <table class="table table-hover align-middle bg-white">
 <thead><tr><th>Início (Brasília)</th><th>Evento</th><th>Responsável</th><th>Fim</th><th class="text-end">Preparadas</th><th class="text-end">Elegíveis</th>
@@ -214,5 +224,6 @@ require '../../layout/header.php';
 <?php endforeach; ?>
 <?php if (!$historico): ?><tr><td colspan="<?= $lab?6:9 ?>" class="text-center text-muted py-4">Nenhum evento registrado.</td></tr><?php endif; ?>
 </tbody></table></div>
+<?php endif; ?>
 <?php endif; ?>
 <?php require '../../layout/footer.php'; ?>

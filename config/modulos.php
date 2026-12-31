@@ -133,7 +133,7 @@ function moduloAceitaPerfil(string $codigo, string $perfil): bool
 
 function moduloDisponivelNaEmpresa(string $codigo, int $empresa): bool
 {
-    if ($codigo === 'financeiro_quitacao_automatica') return $empresa === 1;
+    if ($codigo === 'financeiro_quitacao_automatica') return $empresa > 0;
     if (in_array($codigo, ['fechamento_ticket_comercial', 'fechamento_vr_comercial', 'fechamento_pluxee_comercial'], true)) return $empresa === 1;
     if (empty(sistemaModuloDefinicao($codigo)['piloto_ivb'])) {
         return true;

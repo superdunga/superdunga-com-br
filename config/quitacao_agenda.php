@@ -18,11 +18,16 @@ function quitacaoAgendaInstalada(PDO $pdo): bool
             AND table_name='armazem_quitacao_historico' AND column_name IN ('elegiveis','bruto','taxas','liquido')")->fetchColumn()===4;
 }
 
+function quitacaoPainelMaster(PDO $pdo): bool
+{
+    $empresa = (int)($_SESSION['empresa_id'] ?? 0);
+    return ($_SESSION['nivel'] ?? '')==='MASTER' && (int)($_SESSION['usuario_id'] ?? 0)>0
+        && $empresa > 0 && moduloPermitido($pdo,$empresa,'financeiro_quitacao_automatica');
+}
+
 function quitacaoAgendaMaster(PDO $pdo): bool
 {
-    return ($_SESSION['nivel'] ?? '')==='MASTER' && (int)($_SESSION['usuario_id'] ?? 0)>0
-        && (int)($_SESSION['empresa_id'] ?? 0)===1
-        && moduloPermitido($pdo,1,'financeiro_quitacao_automatica');
+    return (int)($_SESSION['empresa_id'] ?? 0)===1 && quitacaoPainelMaster($pdo);
 }
 
 function quitacaoAgenteDisponivel(PDO $pdo, int $lj): bool

@@ -33,7 +33,7 @@ $opcoes = [
     ],
     [
         'titulo' => 'Quitação automática de recebíveis',
-        'descricao' => 'Agendamento e histórico de preparação das baixas da Cielo Outros.',
+        'descricao' => 'Contas, agendamento e histórico de baixas por origem e CM.',
         'href' => 'quitacao_automatica.php',
         'modulo' => 'financeiro_quitacao_automatica',
         'icone' => 'QA',
