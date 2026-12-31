@@ -67,6 +67,18 @@ def testar(pasta,cmd,sql,nome,ddl,con,banco,incremental,marcas,entregar):
             assert ciclo()=='CONCLUÍDA: 0'
             assert modo('REAL')=='OK'
             assert ciclo()=='CONCLUÍDA: 2'
+            assert canal.status('PRONTO')=='REAL'
+            baixas=canal.solicitar('listar')['pendentes']
+            assert len(baixas)==2 and all(x['tipo']=='baixa' for x in baixas)
+            sql.executemany("""INSERT INTO armazem_quitacao_taxas
+                (id,empresa_id,origem,CMCONTADOR,conta,data_prevista,valor)
+                VALUES (%s,1,'TESTE',6,12,'2020-01-01',0.10)""", [(i,) for i in range(1000,1100)])
+            taxas=[dict(tipo='taxa',id=i) for i in range(1000,1100)]
+            esperado=[taxas[0],baixas[0],taxas[1],baixas[1]]+taxas[2:]
+            for _ in range(2):
+                assert canal.solicitar('listar')['pendentes']==esperado
+            sql.execute("DELETE FROM armazem_quitacao_taxas WHERE origem='TESTE'")
+            print('OK: taxas e baixas alternadas, fila desigual e listagem repetida sem duplicação')
             canal.executar(con)
             for tabela in ('cr001','cr003','bnc001'):
                 retorno=incremental(tabela,marcas[tabela])

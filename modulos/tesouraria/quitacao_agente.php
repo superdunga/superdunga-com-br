@@ -87,6 +87,7 @@ try {
     if ($r['acao']==='listar') {
         $resp['pendentes'] = [];
         if ($pdo_master->query("SELECT 1 FROM armazem_quitacao_agenda WHERE empresa_id=1 AND ativa='S'")->fetchColumn()) {
+            $filas=[];
             foreach (['estorno'=>'armazem_quitacao_recebimentos','baixa'=>'armazem_quitacao_recebimentos','taxa'=>'armazem_quitacao_taxas'] as $tipo=>$tabela) {
                 $filtro='';
                 $params=[$tipo==='estorno'?'ESTORNO_PEDIDO':'PREPARADA',quitacaoHoje()];
@@ -98,8 +99,18 @@ try {
                 $q = $pdo_master->prepare("SELECT q.id FROM $tabela q WHERE q.empresa_id=1
                     AND q.estado=? AND q.data_prevista<=? $filtro ORDER BY q.data_prevista,q.id LIMIT 100");
                 $q->execute($params);
-                foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $id) {
-                    $resp['pendentes'][] = ['tipo'=>$tipo,'id'=>(int)$id];
+                $filas[$tipo]=$q->fetchAll(PDO::FETCH_COLUMN);
+            }
+            foreach ($filas['estorno'] as $id) {
+                $resp['pendentes'][]=['tipo'=>'estorno','id'=>(int)$id];
+            }
+            // O agente pode encerrar a rodada em 90 s. Alternar sem mudar a ordem dentro de cada fila.
+            $total=max(count($filas['taxa']),count($filas['baixa']));
+            for ($i=0; $i<$total; $i++) {
+                foreach (['taxa','baixa'] as $tipo) {
+                    if (isset($filas[$tipo][$i])) {
+                        $resp['pendentes'][]=['tipo'=>$tipo,'id'=>(int)$filas[$tipo][$i]];
+                    }
                 }
             }
         }
