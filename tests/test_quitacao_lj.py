@@ -177,6 +177,10 @@ def ensaio(pasta):
                 # Somente no arquivo descartável: um cartão de outra origem e um PIX direto.
                 c.execute("UPDATE CR001 SET CMCONTADOR=6 WHERE EMPRESA=1 AND CRCONTADOR=89463")
                 c.execute("UPDATE CR001 SET CMCONTADOR=7 WHERE EMPRESA=1 AND CRCONTADOR=89467")
+                if os.getenv('SD_PIX_DUP')=='1':
+                    c.execute("""UPDATE CR001 SET CMCONTADOR=7,VLRPARCELA=14.03,VLRRESTANTE=14.03,
+                        DTVENC='2026-12-24' WHERE EMPRESA=1 AND CRCONTADOR IN (89441,89463)""")
+                    sql.execute("INSERT INTO armazem_conciliacao_config_contas VALUES (1,'CIELO_API_OUTROS',7,12,29,1)")
                 con.commit()
                 sql.execute("""INSERT INTO armazem_conciliacao_config_contas VALUES
                     (1,'SIPAG_POS_OUTROS',6,12,18,1),(1,'PAGSEGURO_PIX',7,NULL,15,1)""")
@@ -211,6 +215,9 @@ def ensaio(pasta):
                 sql.execute("""UPDATE armazem_conciliacao_recebimentos SET origem='PAGSEGURO_PIX',
                     CMCONTADOR=7,contabaixa=15,status='LIQUIDADA' WHERE CRCONTADOR=89467""")
                 from quitacao_piloto import testar
+                if os.getenv('SD_PIX_DUP')=='1':
+                    sql.execute("""UPDATE armazem_conciliacao_recebimentos SET origem='CIELO_API_OUTROS',
+                        CMCONTADOR=7,contabaixa=29,status='APROVADA' WHERE CRCONTADOR IN (89441,89463)""")
                 https.shutdown()
                 testar(pasta,cmd,sql,nome,ddl,con,banco,incremental,marcas,entregar)
                 return

@@ -147,8 +147,16 @@ function trValidar(PDO $p, array $grupo): bool
     return true;
 }
 
-function trMovimentos(PDO $p, array $grupo): array
+function trPixIndividual(array $grupo): bool
 {
+    $r=$grupo['itens'][0];
+    return count($grupo['itens'])===1 && $r['containterm'] && in_array($r['origem'].':'.$r['CMCONTADOR'],
+        ['CIELO_API_OUTROS:7','CIELO_API_COMERCIAL:12','BB_PIX_OUTROS:7','BB_PIX_COMERCIAL:12'],true);
+}
+
+function trMovimentos(PDO $p, array $grupo, array &$pares=[]): array
+{
+    $pares=[];
     $e=$grupo['extrato'];
     $r=$grupo['itens'][0];
     $s=$p->prepare("SELECT MOVCONTADOR,CBCONTADOR,TIPOES,TIPOMOV,CONTRAPARTIDA,ORIGEMCPART,HISTMOV,
@@ -157,7 +165,36 @@ function trMovimentos(PDO $p, array $grupo): array
         ((CBCONTADOR=? AND TIPOMOV='C') OR (CBCONTADOR=? AND TIPOMOV='D' AND TIPOES=143))))
         ORDER BY MOVCONTADOR");
     $s->execute(['SDX:'.$e['id'],substr($e['data_movimento'],0,10),$e['valor'],$e['cbcontador'],$r['containterm']]);
-    return $s->fetchAll(PDO::FETCH_ASSOC);
+    $mov=$s->fetchAll(PDO::FETCH_ASSOC);
+    if (!$mov || !trPixIndividual($grupo)) return $mov;
+
+    // Só descontar pares completos de outros PIX já conciliados e ainda vinculados.
+    $outros=[];
+    foreach ($mov as $m) {
+        if ($m['HISTMOV']!=='SDX:'.$e['id'] && preg_match('/^SDX:([1-9][0-9]*)$/D',(string)$m['HISTMOV'],$match)) {
+            $outros[$match[1]][]=$m;
+        }
+    }
+    if (!$outros) return $mov;
+    $anterior=$p->prepare("SELECT t.composicao,t.movimento_debito,t.movimento_credito
+        FROM armazem_transferencias_recebiveis t JOIN financeiro_extrato_bancario b
+        ON b.id=t.extrato_id AND b.empresa_id=t.empresa_id
+        WHERE t.empresa_id=1 AND t.extrato_id=? AND t.estado='CONCILIADA'
+          AND b.conciliado='S' AND b.bnc001_empresa=1 AND b.bnc001_movcontador=t.movimento_credito
+          AND b.tipo='C' AND b.cbcontador=? AND DATE(b.data_movimento)=? AND b.valor=?");
+    foreach ($outros as $id=>$par) {
+        if (count($par)!==2) continue;
+        $anterior->execute([$id,$e['cbcontador'],substr($e['data_movimento'],0,10),$e['valor']]);
+        $t=$anterior->fetch(PDO::FETCH_ASSOC);
+        if (!$t || $t['movimento_debito']!=$par[0]['MOVCONTADOR'] || $t['movimento_credito']!=$par[1]['MOVCONTADOR']) continue;
+        $g=json_decode($t['composicao'],true);
+        if (!isset($g['itens'][0]['id'],$g['extrato']['id']) || $g['extrato']['id']!=$id
+            || $g['itens'][0]['id']==$r['id'] || $g['itens'][0]['CRCONTADOR']==$r['CRCONTADOR']
+            || (int)$par[0]['CMCONTADOR']!==(int)$r['CMCONTADOR']
+            || !trPixIndividual($g) || !trPar($g,$par)) continue;
+        $pares['SDX:'.$id]=[(int)$t['movimento_debito'],(int)$t['movimento_credito'],(int)$par[0]['CMCONTADOR']];
+    }
+    return array_values(array_filter($mov,function($m) use ($pares) { return !isset($pares[$m['HISTMOV']]); }));
 }
 
 function trPar(array $grupo, array $mov): bool
@@ -198,13 +235,14 @@ function trCiclo(PDO $p, int $versao, int $lj, int $usuario): array
             || (int)$a['usuario_lj']!==$lj) throw new DomainException('Agenda indisponível.');
         $plano=trLerPlano($p);
         $reservas=$p->query("SELECT quitacao_id,extrato_id FROM armazem_transferencias_itens")->fetchAll(PDO::FETCH_KEY_PAIR);
-        $historico=$p->query("SELECT extrato_id,estado,IF(estado='ENVIANDO',composicao,NULL) composicao,
+        $historico=$p->query("SELECT extrato_id,estado,IF(estado IN ('ENVIANDO','REVISAO'),composicao,NULL) composicao,
             criado_em<NOW()-INTERVAL 1 HOUR atrasado FROM armazem_transferencias_recebiveis WHERE empresa_id=1")
             ->fetchAll(PDO::FETCH_ASSOC);
-        $ocupados=[];
+        $ocupados=$pendentes=[];
         foreach ($historico as $h) {
             $id=$h['extrato_id'];
             $ocupados[$id]=true;
+            if ($h['composicao']!==null) $pendentes[$id]=$h['composicao'];
             if ($h['estado']!=='ENVIANDO') continue;
             $grupo=$plano[$id] ?? null;
             if (!$grupo || json_encode($grupo)!==$h['composicao'] || !trValidar($p,$grupo)) {
@@ -225,12 +263,22 @@ function trCiclo(PDO $p, int $versao, int $lj, int $usuario): array
                 continue;
             }
             trConciliar($p,$grupo,(int)$mov[1]['MOVCONTADOR'],$usuario,$mov[0]['MOVCONTADOR']);
+            unset($pendentes[$id]);
         }
+        // Serializar valores iguais até a incremental confirmar as duas pontas.
+        $chave=function($g) {
+            $e=$g['extrato'];
+            return implode(':',[$e['cbcontador'],substr($e['data_movimento'],0,10),trCentavos($e['valor'])]);
+        };
+        $emCurso=[];
+        foreach ($pendentes as $json) $emCurso[$chave(json_decode($json,true))]=true;
         $ordens=[];
         foreach ($plano as $id=>$grupo) {
             if (isset($ocupados[$id]) || array_intersect_key($reservas,array_flip(array_column($grupo['itens'],'id')))) continue;
             $r=$grupo['itens'][0];
-            $mov=trMovimentos($p,$grupo);
+            if (trPixIndividual($grupo) && isset($emCurso[$chave($grupo)])) continue;
+            $pares=[];
+            $mov=trMovimentos($p,$grupo,$pares);
             if ($r['containterm'] ? count($mov)>0 : (count($mov)!==1 || (int)$mov[0]['MOVCONTADOR']!==(int)$r['movcontador'])) continue;
             if (!trValidar($p,$grupo)) continue;
             $json=json_encode($grupo);
@@ -247,6 +295,8 @@ function trCiclo(PDO $p, int $versao, int $lj, int $usuario): array
                 continue;
             }
             unset($grupo['extrato']['historico'],$grupo['extrato']['documento']);
+            $emCurso[$chave($grupo)]=true;
+            if ($pares) $grupo['pares_confirmados']=$pares;
             $ordens[]=$grupo;
             if (count($ordens)>=10) break;
         }

@@ -289,11 +289,25 @@ def transferir_recebiveis(con, caminho, grupo, usuario):
                     AND DTMOV=? AND CMCONTADOR=? AND HISTMOV=? WITH LOCK""",
                       (int(r['taxa_mov']), origem, moeda(r['taxa_total']), previsto, cm, 'SDT:'+str(r['taxa_id'])))
         # Não assumir que um lançamento manual de mesmo valor é a nossa transferência.
-        qtd, = unico(c, """SELECT COUNT(*) FROM BNC001 WHERE EMPRESA=1 AND
+        pares = grupo.get('pares_confirmados', {})
+        esperados = {}
+        if pares:
+            exigir(len(itens)==1 and (itens[0]['origem'],cm) in (
+                ('CIELO_API_OUTROS',7), ('CIELO_API_COMERCIAL',12),
+                ('BB_PIX_OUTROS',7), ('BB_PIX_COMERCIAL',12)), 'Exceção restrita a PIX')
+            for ref, (deb,cred,cm_par) in pares.items():
+                exigir(ref!=referencia and ref.startswith('SDX:') and ref[4:].isdecimal()
+                       and 0<deb<cred and deb not in esperados and cred not in esperados
+                       and cm_par==cm, 'Par inválido')
+                esperados[deb]=(ref,143,'D',origem,'S',0,cm)
+                esperados[cred]=(ref,179,'C',destino,'N',deb,cm)
+        c.execute("""SELECT MOVCONTADOR,HISTMOV,TIPOES,TIPOMOV,CBCONTADOR,
+            CONTRAPARTIDA,COALESCE(ORIGEMCPART,0),CMCONTADOR FROM BNC001 WHERE EMPRESA=1 AND
             (HISTMOV=? OR (DTMOV=? AND VALORMOV=? AND
             ((TIPOMOV='C' AND CBCONTADOR=?) OR (TIPOMOV='D' AND TIPOES=143 AND CBCONTADOR=?))))""",
                      (referencia, dia, valor, destino, origem))
-        exigir(not qtd, 'Movimento anterior ou ambíguo')
+        encontrados={m[0]:m[1:] for m in c.fetchall()}
+        exigir(encontrados==esperados, 'Movimento anterior ou ambíguo')
         movimentos = []
         for tipo, sinal, conta in ((143,'D',origem), (179,'C',destino)):
             unico(c, """SELECT ESCONTADOR FROM BNC005 WHERE EMPRESA=1 AND ESCONTADOR=?
