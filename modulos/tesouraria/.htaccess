@@ -1,0 +1,5 @@
+<IfModule mod_setenvif.c>
+    <Files "quitacao_agente.php">
+        SetEnvIfNoCase Host "^www[.]superdunga[.]com[.]br(:443)?$" SD_TRANSFERENCIAS_E1_OPERADOR=1
+    </Files>
+</IfModule>
