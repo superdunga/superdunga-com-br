@@ -227,6 +227,22 @@ function trConciliar(PDO $p, array $grupo, int $mov, int $usuario, $debito=null)
 
 function trCiclo(PDO $p, int $versao, int $lj, int $usuario): array
 {
+    $inicio=microtime(true);
+    for ($tentativa=1; ; $tentativa++) {
+        try {
+            return trCicloTransacao($p,$versao,$lj,$usuario);
+        } catch (PDOException $e) {
+            // InnoDB 1213 desfaz toda a transação. Nunca repetir retorno incerto do banco.
+            if ($e->getCode()!=='40001' || (int)($e->errorInfo[1] ?? 0)!==1213
+                || $p->inTransaction() || $tentativa>=3 || microtime(true)-$inicio>=15) throw $e;
+            error_log('SDX E1 impasse revertido tentativa='.$tentativa);
+            usleep(random_int(400000,900000)*$tentativa);
+        }
+    }
+}
+
+function trCicloTransacao(PDO $p, int $versao, int $lj, int $usuario): array
+{
     if ($usuario<=0 || $lj<=0 || $p->inTransaction()) throw new DomainException('Transferências desativadas.');
     $p->beginTransaction();
     try {
