@@ -86,8 +86,16 @@ try {
         if (!$liberado || (int)$a['versao']!==$versao || !quitacaoAgenteDisponivel($pdo_master,$lj)) quitacaoResposta(409);
     }
     if ($r['acao']==='transferencias') {
-        require_once __DIR__.'/../../config/transferencias_recebiveis.php';
-        $resp['ordens']=trCiclo($pdo_master,$versao,$lj,(int)getenv('SD_TRANSFERENCIAS_E1_OPERADOR'));
+        try {
+            require_once __DIR__.'/../../config/transferencias_recebiveis.php';
+            $resp['ordens']=trCiclo($pdo_master,$versao,$lj,(int)getenv('SD_TRANSFERENCIAS_E1_OPERADOR'));
+            error_log('SDX E1 ordens='.count($resp['ordens']));
+        } catch (Throwable $falha) {
+            error_log(sprintf('SDX E1 falha=%s codigo=%s driver=%d arquivo=%s linha=%d',
+                get_class($falha),$falha->getCode(),(int)($falha->errorInfo[1] ?? 0),
+                basename($falha->getFile()),$falha->getLine()));
+            throw $falha;
+        }
     } elseif ($r['acao']==='listar') {
         $resp['pendentes'] = [];
         if ($pdo_master->query("SELECT 1 FROM armazem_quitacao_agenda WHERE empresa_id=1 AND ativa='S'")->fetchColumn()) {
