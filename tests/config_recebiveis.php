@@ -2,6 +2,7 @@
 // Apenas CLI em instancia de teste local. Banco descartavel com nome aleatorio.
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__.'/../config/contas_recebiveis.php';
+require __DIR__.'/../config/regras_creditos_recebiveis.php';
 require __DIR__.'/../config/modulos.php';
 
 function conferirContas($ok, $nome) {
@@ -79,6 +80,37 @@ try {
     $n = contasRecebiveisSalvar($pdo,1,77,['origem'=>'SIPAG_POS_OUTROS','escopo'=>'abertos']+$d);
     conferirContas($n===2 && $ler("SELECT contabaixa FROM $r WHERE status='LIQUIDADA'")===18,
         'SIPAG processada em aberto e liquidada preservada');
+    $pdo->exec("INSERT INTO armazem_conciliacao_config_contas VALUES (1,'PLUXEE_COMERCIAL',15,33,30,1)");
+    $sql = file_get_contents(__DIR__.'/../scripts/config_recebiveis_regras.sql');
+    $pdo->exec($sql);
+    conferirContas(!isset(regrasCreditosListar($pdo,1)['SIPAG_POS_OUTROS'][14]),
+        'não associa padrão inicial a outra conta de baixa');
+    $pdo->exec("UPDATE armazem_conciliacao_config_contas
+        SET contabaixa=IF(origem='SIPAG_POS_OUTROS',18,29),containterm=12
+        WHERE empresa_id=1 AND origem IN ('SIPAG_POS_OUTROS','CIELO_API_OUTROS') AND CMCONTADOR=14");
+    $pdo->exec($sql);
+    $reg = regrasCreditosListar($pdo,1);
+    conferirContas($ler("SELECT COUNT(*) FROM armazem_conciliacao_config_regras")===19
+        && !regrasCreditosListar($pdo,4) && !$reg['PLUXEE_COMERCIAL'][15]['ativa']
+        && $reg['CIELO_API_COMERCIAL'][3]['agrupamento']==='bandeira'
+        && $reg['CIELO_API_OUTROS'][14]['agrupamento']==='data'
+        && $reg['BB_PIX_OUTROS'][7]['criterio']==='documento', '19 regras da empresa 1');
+    $dados = ['origem'=>'CIELO_API_OUTROS','cm'=>7,'versao'=>1,'revisao'=>1,'criterio'=>'pix_cnpj',
+        'ativa'=>1,'minuto_min'=>5,'minuto_max'=>7,'padroes'=>'26.732.639/0001-55','agrupamento'=>'individual'];
+    regrasCreditosSalvar($pdo,1,77,$dados);
+    $pdo->exec($sql);
+    $atual = regrasCreditosListar($pdo,1)['CIELO_API_OUTROS'][7];
+    conferirContas($atual['padroes']==='26732639000155' && (int)$atual['revisao']===2
+        && (int)$atual['usuario_id']===77,'histórico e reinstalação sem sobrescrever');
+    foreach ([[1,[]],[4,[]],[1,['revisao'=>2,'minuto_max'=>4]],[1,['revisao'=>2,'padroes'=>'']],
+        [1,['revisao'=>2,'agrupamento'=>'data']],[1,['revisao'=>2,'versao'=>9]]] as list($emp,$alt)) {
+        try {
+            regrasCreditosSalvar($pdo,$emp,77,$alt+$dados);
+            throw new RuntimeException('Regra inválida aceita');
+        } catch (DomainException $e) {}
+    }
+    conferirContas($ler("SELECT COUNT(*) FROM armazem_conciliacao_config_regras")===20,
+        'bloqueia edição concorrente, conta desatualizada, empresa e parâmetros inválidos');
 } finally {
     $pdo->exec("DROP DATABASE $db");
 }

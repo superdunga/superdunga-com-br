@@ -3,6 +3,7 @@ require '../../config/auth.php';
 require '../../config/conexao.php';
 require_once '../../config/modulos.php';
 require_once '../../config/contas_recebiveis.php';
+require_once '../../config/regras_creditos_recebiveis.php';
 
 $empresaId = (int)($_SESSION['empresa_id'] ?? 0);
 if ($empresaId <= 0 || !moduloPermitido($pdo_master, $empresaId, 'financeiro_config_recebiveis')) {
@@ -14,6 +15,8 @@ $instalado = (int)$pdo_master->query("SELECT COUNT(*) FROM information_schema.ta
     ('armazem_conciliacao_config_contas','armazem_conciliacao_config_historico')")->fetchColumn() === 2;
 $token = hash_hmac('sha256', (string)$empresaId, $_SESSION['recebiveis_chave'] ??
     ($_SESSION['recebiveis_chave'] = bin2hex(random_bytes(32))));
+$temRegras = $instalado && (bool)$pdo_master->query("SELECT 1 FROM information_schema.tables
+    WHERE table_schema=DATABASE() AND table_name='armazem_conciliacao_config_regras'")->fetchColumn();
 $erro = null;
 $aviso = $_SESSION['contas_aviso'][$empresaId] ?? null;
 unset($_SESSION['contas_aviso'][$empresaId]);
@@ -23,9 +26,17 @@ if ($instalado && $_SERVER['REQUEST_METHOD'] === 'POST') {
         exit('Sessão ou empresa alterada. Reabra a configuração.');
     }
     try {
-        $total = contasRecebiveisSalvar($pdo_master, $empresaId, (int)$_SESSION['usuario_id'], $_POST);
-        $_SESSION['contas_aviso'][$empresaId] = 'Configuração salva. ' . ($_POST['escopo']==='novos'
-            ? 'Válida para novos recebimentos.' : "Recebimentos em aberto atualizados: $total.");
+        $acao = $_POST['acao'] ?? 'contas';
+        if ($acao === 'regras' && $temRegras) {
+            regrasCreditosSalvar($pdo_master, $empresaId, (int)$_SESSION['usuario_id'], $_POST);
+            $_SESSION['contas_aviso'][$empresaId] = 'Regras de identificação salvas.';
+        } elseif ($acao === 'contas') {
+            $total = contasRecebiveisSalvar($pdo_master, $empresaId, (int)$_SESSION['usuario_id'], $_POST);
+            $_SESSION['contas_aviso'][$empresaId] = 'Configuração salva. ' . ($_POST['escopo']==='novos'
+                ? 'Válida para novos recebimentos.' : "Recebimentos em aberto atualizados: $total.");
+        } else {
+            throw new DomainException('Ação indisponível.');
+        }
         header('Location: config_recebiveis.php', true, 303);
         exit;
     } catch (DomainException $e) {
@@ -38,6 +49,7 @@ if ($instalado && $_SERVER['REQUEST_METHOD'] === 'POST') {
 $contas = contasRecebiveisDisponiveis($pdo_master, $empresaId);
 if ($instalado) {
     $linhas = contasRecebiveisListar($pdo_master, $empresaId);
+    $regras = $temRegras ? regrasCreditosListar($pdo_master, $empresaId) : [];
     $stmt = $pdo_master->prepare("SELECT * FROM armazem_conciliacao_config_historico WHERE empresa_id=? ORDER BY id DESC LIMIT 100");
     $stmt->execute([$empresaId]);
     $historico = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -66,7 +78,7 @@ require '../../layout/header.php';
 <div role="alert" class="alert <?= $erro ? 'alert-danger' : 'alert-success' ?>"><?= $h($erro ?: $aviso) ?></div>
 <?php endif; ?>
 <form id="filtrosContas" class="row g-2 align-items-end mb-3">
-    <label class="col-md-5">Origem ou conta
+    <label class="col-md-5">Origem, conta ou histórico
         <input type="search" id="buscaConta" class="form-control" placeholder="Pesquisar">
     </label>
     <label class="col-4 col-md-2">CM
@@ -83,7 +95,9 @@ require '../../layout/header.php';
 </form>
 <div class="table-responsive">
 <table class="table table-hover align-middle bg-white">
-    <thead class="table-dark"><tr><th>Origem</th><th>CM</th><th>Conta intermediária</th><th>Conta de baixa</th><th class="text-end"><?= $instalado ? 'Ações' : 'Recebimentos' ?></th></tr></thead>
+    <thead class="table-dark"><tr><th>Origem</th><th>CM</th><th>Conta intermediária</th><th>Conta de baixa</th>
+        <?php if ($temRegras): ?><th>Identificação / Agrupamento</th><?php endif; ?>
+        <th class="text-end"><?= $instalado ? 'Ações' : 'Recebimentos' ?></th></tr></thead>
     <tbody id="mapaContas">
     <?php foreach ($linhas as $l):
         $pendente = $l['contabaixa'] === null;
@@ -92,12 +106,29 @@ require '../../layout/header.php';
             <td class="fw-semibold"><?= $h($l['origem']) ?></td><td><?= (int)$l['CMCONTADOR'] ?></td>
             <td><?= $pendente ? '-' : $h($nomeConta($l['containterm'])) ?></td>
             <td><?= $pendente ? '<span class="badge text-bg-warning">Pendente</span>' : $h($nomeConta($l['contabaixa'])) ?></td>
+            <?php if ($temRegras):
+                $regra = $regras[$l['origem']][$l['CMCONTADOR']] ?? [];
+                $revisar = $regra && (int)$regra['contabaixa'] !== (int)$l['contabaixa'];
+                $ativa = !$revisar && !empty($regra['ativa']);
+                $situacao = $revisar ? 'Revisar conta' : ($ativa ? 'Ativa' :
+                    (empty($regra['padroes']) && ($regra['criterio'] ?? '') !== 'documento' ? 'Pendente' : 'Inativa')); ?>
+            <td data-padroes="<?= $h($regra['padroes'] ?? '') ?>">
+                <span class="badge <?= $ativa ? 'text-bg-success' : 'text-bg-secondary' ?>"><?= $situacao ?></span>
+                <small><?= $h(RECEBIVEIS_CRITERIOS[$regra['criterio'] ?? ''] ?? '') ?></small>
+                <small class="d-block text-muted"><?= $h(RECEBIVEIS_GRUPOS[$regra['agrupamento'] ?? ''] ?? '') ?></small>
+            </td>
+            <?php endif; ?>
             <?php if (!$instalado): ?>
             <td class="text-end"><?= number_format($l['quantidade'], 0, ',', '.') ?></td>
             <?php else: ?>
             <td class="text-end"><button type="button" class="btn btn-sm btn-outline-primary"
                 data-bs-toggle="modal" data-bs-target="#editarConta" data-registro="<?= $h(json_encode($l)) ?>">
-                <?= $pendente ? 'Configurar' : 'Editar' ?></button></td>
+                <?= $pendente ? 'Configurar' : 'Editar' ?></button>
+                <?php if ($temRegras && !$pendente): ?>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editarRegra"
+                    data-registro="<?= $h(json_encode($l)) ?>" data-regra="<?= $h(json_encode($regra)) ?>">Regras</button>
+                <?php endif; ?>
+            </td>
             <?php endif; ?>
         </tr>
     <?php endforeach; ?>
@@ -105,6 +136,7 @@ require '../../layout/header.php';
 </table>
 </div>
 <p id="quantidadeContas" class="small text-muted" aria-live="polite"></p>
+<?php if ($temRegras) require __DIR__.'/config_recebiveis_regras.php'; ?>
 <?php if ($instalado): ?>
 <details class="border-top py-3">
     <summary class="fw-semibold">Histórico de alterações (últimas 100)</summary>
@@ -159,7 +191,7 @@ require '../../layout/header.php';
         const modo = document.getElementById('modoFiltro').value;
         let n = 0;
         document.querySelectorAll('#mapaContas tr').forEach(function (linha) {
-            const texto = linha.textContent.toLowerCase();
+            const texto = (linha.textContent + ' ' + (linha.querySelector('[data-padroes]')?.dataset.padroes || '')).toLowerCase();
             linha.hidden = !!((cm && linha.dataset.cm !== cm) || (modo && linha.dataset.modo !== modo)
                 || !busca.every(function (parte) { return texto.includes(parte); }));
             if (!linha.hidden) n++;
