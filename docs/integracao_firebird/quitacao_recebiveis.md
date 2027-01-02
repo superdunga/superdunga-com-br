@@ -352,6 +352,29 @@ local com chave efêmera e MariaDB descartável. Verifica os dois modos financei
 retorno à prévia, bloqueio de versão vencida, taxas, estorno e foto antiga.
 Separadamente, SD_QUIT_PILOTO=0 com SD_QUIT_ESTORNO=rede exercita recuperação.
 
+## Etapa 2: transferências E1 (desativada por padrão)
+
+O agente principal usa o canal autenticado existente após a fila normal. Não há outro cron.
+Requer scripts/transferencias_recebiveis_e1.sql, regras e contas vigentes, PHP com mbstring,
+agente com suporte a transferências, agenda REAL e SD_TRANSFERENCIAS_E1_OPERADOR no
+ambiente do receptor PHP (ID positivo do operador SuperDunga autorizado para auditoria,
+distinto do usuário LJ). Não definir no ambiente produtivo durante a homologação.
+
+Somente créditos livres da empresa 1. Exigir correspondência única nos dois sentidos,
+valor exato, composição completa e baixas e taxas confirmadas. Para PIX por CNPJ comparar
+minutos de captura com o histórico do BB, admitindo escrituração até sete dias depois.
+Sem intermediária, conciliar somente um movimento individual sem taxa. As reservas usam
+extrato_id e quitacao_id únicos. Até dez transferências por chamada; o débito 143 e o
+crédito 179 são atômicos e identificados por SDX:<extrato_id> e ORIGEMCPART.
+Somente outro ciclo com o par espelhado pode conciliar o 179. A mesma rotina de
+conciliação manual registra auto_recebiveis. Composição alterada, par inválido ou
+retorno incompleto por mais de uma hora exigem revisão, sem reenvio automático.
+Não excluir reservas nem liberar estorno de baixa já reservada sem revisar as duas pontas.
+
+Ensaio isolado: SD_QUIT_PILOTO=1 e SD_TESTE_TRANSFERENCIAS=1 em tests/test_quitacao_lj.py.
+Usar MariaDB descartável em loopback:33791 e SD_ARM_COPIA offline. Sem a segunda
+variável, o ensaio original continua incluindo os estornos.
+
 ## Limites
 
 Antes de ativar em produção: validar a chave da conta executora, identidade fixa do banco e usuário técnico aprovado, concorrência com gravação real pelo LJ, escala e retorno de estornos reais. Não restaurar nem renumerar IDs da fila separadamente dos lançamentos LJ.

@@ -10,7 +10,7 @@ import fdb
 
 from agente_quitacao import CanalQuitacao, assinar_windows
 from migrar_contadores_e1 import BANCO, diagnosticar, exigir, unico
-from quitacao_lj import _gravar_validado
+from quitacao_lj import _gravar_validado, transferir_recebiveis
 
 LIMITE_RETIRADA = time.monotonic()+90
 
@@ -38,6 +38,7 @@ class CanalPrincipal(CanalQuitacao):
             exigir(estado=='PRONTO' and self.usuario>0 and type(resposta.get('agenda')) is int
                    and resposta['agenda']>0,'Ativação inválida')
             self.agenda=resposta['agenda']
+        self.transferencias = resposta['modo']=='REAL' and resposta.get('transferencias') is True
         return resposta['modo']
 
     def executar(self, con):
@@ -51,6 +52,15 @@ class CanalPrincipal(CanalQuitacao):
         try:
             resultados=self._processar(con,BANCO,self.usuario,True,gravar_e1,LIMITE_RETIRADA)
             print('SRVARM E1 |',modo,'| operações:',len(resultados))
+            if self.transferencias and time.monotonic()<LIMITE_RETIRADA:
+                ordens=self.solicitar('transferencias')['ordens']
+                for grupo in ordens:
+                    try:
+                        transferir_recebiveis(con,BANCO,grupo,self.usuario)
+                    except (ValueError, fdb.DatabaseError) as erro:
+                        print('Revisar extrato',grupo['extrato']['id'],type(erro).__name__)
+                        if con.main_transaction.active:
+                            raise
         finally:
             self.agenda=0
 
@@ -138,6 +148,7 @@ def instalar_agenda():
     if destino.read_bytes()!=origem.read_bytes():
         import hashlib
         exigir(hashlib.sha256(destino.read_bytes()).hexdigest() in (
+               '749018afef2dfd17228f130e1668405dadb5340c340f2bd25f937b488f4b7850',
                'c6108e7a63a037719b54390c47c34366a69d13c46fe54048e6fec2ac097b31b1',
                '7f1cf3feeb2504dd17fce8cd44b7f4e7555d2c16dfe5829646afd9f0313298dd'),
                'Versão instalada desconhecida')

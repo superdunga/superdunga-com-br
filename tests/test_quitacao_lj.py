@@ -128,6 +128,8 @@ def ensaio(pasta):
             ";charset=utf8mb4','root','',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);")
         php = Path(os.environ['SD_PHP'])
         cmd = [php,'-n','-d','extension_dir='+str(php.parent/'ext'),'-d','extension=php_pdo_mysql.dll']
+        if os.getenv('SD_TESTE_TRANSFERENCIAS')=='1':
+            cmd+=['-d','extension=php_mbstring.dll']
         port = porta()
         piloto=os.getenv('SD_QUIT_PILOTO')=='1'
         if piloto:

@@ -35,6 +35,12 @@ function quitacaoEstorno(PDO $pdo, int $id, string $acao, int $usuario=0, string
         $agenda=$pdo->query('SELECT * FROM armazem_quitacao_agenda WHERE empresa_id=1 FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
         $ativa=$agenda['ativa'] ?? 'N';
         $envio=$acao==='retirar';
+        if (($envio || $pedido) && $pdo->query("SELECT 1 FROM information_schema.tables
+            WHERE table_schema=DATABASE() AND table_name='armazem_transferencias_itens'")->fetchColumn()) {
+            $vinculo=$pdo->prepare("SELECT 1 FROM armazem_transferencias_itens WHERE quitacao_id=?");
+            $vinculo->execute([$id]);
+            if ($vinculo->fetchColumn()) throw new DomainException('Revise a transferência antes de estornar.');
+        }
         if ($acao==='gravado') {
             // A agenda serializa duas entregas do mesmo comprovante, inclusive após a incremental.
             $eventos=$pdo->prepare("SELECT tipo,detalhes FROM armazem_quitacao_eventos WHERE quitacao_id=?

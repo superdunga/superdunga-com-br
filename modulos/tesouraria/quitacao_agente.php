@@ -27,7 +27,7 @@ $canal = $lab ? 'quitacao-srvarm-homologacao-v1' : 'quitacao-srvarm-e1-v1';
 if (($r['canal'] ?? '') !== $canal || ($r['empresa'] ?? null) !== 1
     || !is_int($r['ts'] ?? null) || abs(time()-$r['ts'])>90
     || !is_string($r['nonce'] ?? null) || !preg_match('/^[a-f0-9]{32}$/D',$r['nonce'])
-    || !in_array($r['acao'] ?? '', $lab ? ['listar','retirar','conflito','gravado'] : ['status','listar','retirar','conflito','gravado'], true)) quitacaoResposta(400);
+    || !in_array($r['acao'] ?? '', $lab ? ['listar','retirar','conflito','gravado'] : ['status','listar','retirar','conflito','gravado','transferencias'], true)) quitacaoResposta(400);
 $status=$r['acao']==='status';
 $legado=($r['versao'] ?? '')==='1.0.0';
 $lj=$r['usuario_lj'] ?? 0;
@@ -41,7 +41,7 @@ if (!$lab && ((!$generico && !$anterior)
                 : ($lj===0 || $versao<=0)))) quitacaoResposta(400);
 if ($r['acao']==='gravado' && ($r['tipo'] ?? '')!=='estorno') quitacaoResposta(400);
 if ($r['acao']==='conflito' && !in_array($r['motivo'] ?? '',['VALIDACAO_LJ','RESERVA_LJ','DUPLICIDADE_LJ'],true)) quitacaoResposta(400);
-if (!$status && $r['acao']!=='listar' && (!is_int($r['id'] ?? null) || $r['id']<=0
+if (!$status && !in_array($r['acao'],['listar','transferencias'],true) && (!is_int($r['id'] ?? null) || $r['id']<=0
     || !in_array($r['tipo'] ?? '', ['baixa','taxa','estorno'], true))) quitacaoResposta(400);
 
 try {
@@ -80,11 +80,15 @@ try {
                 ->execute($campos);
             $modo=$a['ativa']==='S'?'PREVIA':'PAUSADA';
             if ($liberado && $r['estado']==='PRONTO') $modo=$a['modo'];
+            if ($modo==='REAL' && (int)getenv('SD_TRANSFERENCIAS_E1_OPERADOR')>0) $resp['transferencias']=true;
             quitacaoResposta(200,$resp+['modo'=>$modo,'agenda'=>(int)$a['versao'],'pendentes'=>[]]);
         }
         if (!$liberado || (int)$a['versao']!==$versao || !quitacaoAgenteDisponivel($pdo_master,$lj)) quitacaoResposta(409);
     }
-    if ($r['acao']==='listar') {
+    if ($r['acao']==='transferencias') {
+        require_once __DIR__.'/../../config/transferencias_recebiveis.php';
+        $resp['ordens']=trCiclo($pdo_master,$versao,$lj,(int)getenv('SD_TRANSFERENCIAS_E1_OPERADOR'));
+    } elseif ($r['acao']==='listar') {
         $resp['pendentes'] = [];
         if ($pdo_master->query("SELECT 1 FROM armazem_quitacao_agenda WHERE empresa_id=1 AND ativa='S'")->fetchColumn()) {
             $filas=[];

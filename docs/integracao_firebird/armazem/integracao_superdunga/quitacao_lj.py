@@ -251,3 +251,70 @@ def _gravar_validado(con, caminho, item, usuario, principal=False):
         if con.main_transaction.active:
             con.rollback()
         raise
+
+def transferir_recebiveis(con, caminho, grupo, usuario):
+    e, itens = grupo['extrato'], grupo['itens']
+    dia = date.fromisoformat(e['data_movimento'][:10])
+    destino, origem = int(e['cbcontador']), int(itens[0]['containterm'])
+    cm = int(itens[0]['CMCONTADOR'])
+    valor = moeda(e['valor'])
+    referencia = 'SDX:' + str(int(e['id']))
+    exigir(not con.main_transaction.active and usuario > 0 and int(e['id']) > 0 and valor > 0
+           and origem > 0 and destino > 0 and origem != destino and cm > 0, 'Transferência inválida')
+    exigir(len({int(r['CRCONTADOR']) for r in itens}) == len(itens)
+           and sum(moeda(r['liquido']) for r in itens) == valor, 'Composição inválida')
+    tpb = fdb.TPB()
+    tpb.isolation_level = (fdb.isc_tpb_read_committed, fdb.isc_tpb_rec_version)
+    tpb.lock_resolution = fdb.isc_tpb_nowait
+    con.begin(tpb=tpb)
+    try:
+        c = con.cursor()
+        nome, hoje = unico(c, 'SELECT MON$DATABASE_NAME,CURRENT_DATE FROM MON$DATABASE')
+        exigir(Path(nome).resolve() == caminho and dia <= hoje, 'Destino ou data inválida')
+        unico(c, "SELECT CODUSER FROM ZCONFIG005 WHERE EMPRESA=1 AND CODUSER=? AND DESATIVADO='0'", (usuario,))
+        for conta in (origem, destino):
+            unico(c, """SELECT CBCONTADOR FROM BNC002 WHERE EMPRESA=1 AND CBCONTADOR=?
+                AND COALESCE(CONTABLOQUEADA,'N')='N' AND COALESCE(BLOQLANCAMENTOS,'N')='N'""", (conta,))
+        for r in itens:
+            previsto = date.fromisoformat(r['data_prevista'])
+            exigir(int(r['containterm']) == origem and int(r['contabaixa']) == destino
+                   and int(r['CMCONTADOR']) == cm and r['origem'] == itens[0]['origem']
+                   and previsto <= hoje and moeda(r['taxa']) >= 0 and moeda(r['liquido']) > 0
+                   and moeda(r['bruto']) - moeda(r['taxa']) == moeda(r['liquido']), 'Baixa incompatível')
+            bloquear_baixa(c, r)
+            verificar_credito(c, r, previsto, origem)
+            if moeda(r['taxa']):
+                unico(c, """SELECT MOVCONTADOR FROM BNC001 WHERE EMPRESA=1 AND MOVCONTADOR=?
+                    AND TIPOES=147 AND TIPOMOV='D' AND CBCONTADOR=? AND VALORMOV=?
+                    AND DTMOV=? AND CMCONTADOR=? AND HISTMOV=? WITH LOCK""",
+                      (int(r['taxa_mov']), origem, moeda(r['taxa_total']), previsto, cm, 'SDT:'+str(r['taxa_id'])))
+        # Não assumir que um lançamento manual de mesmo valor é a nossa transferência.
+        qtd, = unico(c, """SELECT COUNT(*) FROM BNC001 WHERE EMPRESA=1 AND
+            (HISTMOV=? OR (DTMOV=? AND VALORMOV=? AND
+            ((TIPOMOV='C' AND CBCONTADOR=?) OR (TIPOMOV='D' AND TIPOES=143 AND CBCONTADOR=?))))""",
+                     (referencia, dia, valor, destino, origem))
+        exigir(not qtd, 'Movimento anterior ou ambíguo')
+        movimentos = []
+        for tipo, sinal, conta in ((143,'D',origem), (179,'C',destino)):
+            unico(c, """SELECT ESCONTADOR FROM BNC005 WHERE EMPRESA=1 AND ESCONTADOR=?
+                AND TIPOMOV=? AND COALESCE(DESATIVARTIPOMOV,'N')='N'""", (tipo,sinal))
+            mov = proximo(c, 'BNC001')
+            vinculo = movimentos[0] if movimentos else None
+            c.execute("""INSERT INTO BNC001 (EMPRESA,MOVCONTADOR,DTMOV,DTLANC,TIPOMOV,PAGTOEM,
+                CBCONTADOR,TIPOES,CLICONTADOR,FCONTADOR,HISTMOV,VALORMOV,USERBNCLANC,
+                CMCONTADOR,CONTRAPARTIDA,ORIGEMCPART,EMPORIGEM)
+                VALUES (1,?,?,CURRENT_TIMESTAMP,?,'CC',?,?,0,0,?,?,?,?,?,?,1)""",
+                      (mov,dia,sinal,conta,tipo,referencia,valor,usuario,cm,'N' if vinculo else 'S',vinculo))
+            unico(c, """SELECT MOVCONTADOR FROM BNC001 WHERE EMPRESA=1 AND MOVCONTADOR=?
+                AND HISTMOV=? AND TIPOES=? AND TIPOMOV=? AND VALORMOV=? AND CBCONTADOR=?
+                AND DTMOV=? AND REGSTAMP IS NOT NULL AND COALESCE(ORIGEMCPART,0)=?""",
+                  (mov,referencia,tipo,sinal,valor,conta,dia,vinculo or 0))
+            movimentos.append(mov)
+        exigir(unico(c,"SELECT COUNT(*) FROM BNC001 WHERE EMPRESA=1 AND ORIGEMCPART=?",
+                     (movimentos[0],))[0] == 1, 'Contrapartida inesperada')
+        con.commit()
+        return movimentos
+    except Exception:
+        if con.main_transaction.active:
+            con.rollback()
+        raise

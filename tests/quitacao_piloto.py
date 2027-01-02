@@ -1,5 +1,8 @@
 """Fluxo definitivo com CGI, chaves efêmeras, Firebird e MariaDB descartáveis."""
 import re
+import os
+import shutil
+from pathlib import Path
 import subprocess
 from unittest.mock import patch
 
@@ -93,6 +96,77 @@ def testar(pasta,cmd,sql,nome,ddl,con,banco,incremental,marcas,entregar):
                 JOIN armazem_bnc001 m ON m.EMPRESA=q.empresa_id AND m.MOVCONTADOR=q.movcontador ORDER BY 1""")
             assert sql.fetchall()==((89441,14,12),(89463,6,12),(89467,7,15))
             assert str(valor("SELECT SUM(valor) FROM armazem_quitacao_taxas WHERE estado='CONFIRMADA'"))=='0.40'
+            if os.getenv('SD_TESTE_TRANSFERENCIAS')=='1':
+                for arq in ('transferencias_recebiveis.php','conciliar_extrato_movimento.php','regras_creditos_recebiveis.php'):
+                    shutil.copyfile(Path(__file__).resolve().parents[1]/'config'/arq,pasta/'config'/arq)
+                sql.execute("""INSERT INTO armazem_conciliacao_config_contas VALUES
+                    (1,'CIELO_API_COMERCIAL',2,33,30,1),(1,'CIELO_API_COMERCIAL',3,33,30,1),
+                    (1,'CIELO_API_COMERCIAL',12,33,30,1),(1,'CIELO_API_OUTROS',7,12,29,1),
+                    (1,'CIELO_API_OUTROS',6,12,29,1),(1,'ALELO_EDI_COMERCIAL',15,33,30,1),
+                    (1,'BB_PIX_COMERCIAL',12,33,30,1),(1,'BB_PIX_OUTROS',7,12,29,1),
+                    (1,'SIPAG_PIX_COMERCIAL',12,NULL,22,1),(1,'SIPAG_PIX_OUTROS',7,NULL,18,1)""")
+                ddl('scripts/config_recebiveis_regras.sql')
+                shutil.copyfile(Path(__file__).with_name('transferencias_regras.php'),pasta/'regras.php')
+                assert php("require 'regras.php';")=='12 OK'
+                print('OK: 12 regras ativas, data de captura, bandeiras, grupo parcial e duplicidade')
+                ddl('scripts/transferencias_recebiveis_e1.sql')
+                sql.execute("""ALTER TABLE armazem_conciliacao_recebimentos ADD bandeira VARCHAR(30),
+                    ADD data_venda DATETIME, ADD id_transacao VARCHAR(50)""")
+                sql.execute("""CREATE TABLE financeiro_extrato_bancario(id INT PRIMARY KEY,empresa_id INT,
+                    cbcontador INT,data_movimento DATETIME,historico VARCHAR(100),documento VARCHAR(50),
+                    valor DECIMAL(16,4),tipo CHAR(1) DEFAULT 'C',conciliado CHAR(1) DEFAULT 'N',
+                    bnc001_empresa INT,bnc001_movcontador INT,recebimento_id INT)""")
+                sql.execute("""CREATE TABLE financeiro_extrato_conciliacoes_log(empresa_id INT,
+                    cbcontador INT,extrato_id INT,movcontador INT,tipo_match VARCHAR(30),usuario_id INT)""")
+                sql.execute("""INSERT INTO financeiro_extrato_bancario
+                    (id,empresa_id,cbcontador,data_movimento,historico,valor) VALUES
+                    (101,1,29,'2026-12-24','Cielo Vendas Crédito',13.83),
+                    (102,1,15,'2026-12-24','Pix recebido - teste',5.27),
+                    (103,1,29,'2026-12-24','Cielo Vendas Crédito',13.83),
+                    (104,2,29,'2026-12-24','Cielo Vendas Crédito',13.83)""")
+                with patch.dict(os.environ,SD_TRANSFERENCIAS_E1_OPERADOR='77'):
+                    canal.executar(con)
+                    assert valor("SELECT COUNT(*) FROM armazem_transferencias_recebiveis")==1
+                    assert valor("SELECT conciliado FROM financeiro_extrato_bancario WHERE id=102")=='S'
+                    sql.execute("UPDATE financeiro_extrato_bancario SET valor=13.82 WHERE id=103")
+                    assert php("require 'config/transferencias_recebiveis.php';echo json_encode(array_keys(trLerPlano($p)));")=='[101]'
+                    import json
+                    import quitacao_lj
+                    grupo=json.loads(php("require 'config/transferencias_recebiveis.php';echo json_encode(trLerPlano($p)[101]);"))
+                    original=quitacao_lj.proximo
+                    def falha_credito(cursor,tabela):
+                        cursor.execute("SELECT COUNT(*) FROM BNC001 WHERE HISTMOV='SDX:101'")
+                        if cursor.fetchone()[0]:
+                            raise ValueError('Falha simulada no 179')
+                        return original(cursor,tabela)
+                    with patch.object(quitacao_lj,'proximo',falha_credito):
+                        try:
+                            quitacao_lj.transferir_recebiveis(con,banco,grupo,6)
+                            raise AssertionError('Falha não detectada')
+                        except ValueError as exc:
+                            assert 'Falha simulada' in str(exc)
+                    cursor=con.cursor()
+                    cursor.execute("SELECT COUNT(*) FROM BNC001 WHERE HISTMOV='SDX:101'")
+                    assert cursor.fetchone()[0]==0
+                    con.rollback()
+                    print('OK: falha no 179 reverteu o 143')
+                    canal.executar(con)
+                    assert valor("SELECT estado FROM armazem_transferencias_recebiveis WHERE extrato_id=101")=='ENVIANDO'
+                    canal.executar(con)
+                    assert valor("SELECT conciliado FROM financeiro_extrato_bancario WHERE id=101")=='N'
+                    incremental('bnc001',marcas['bnc001'])
+                    canal.executar(con)
+                    canal.executar(con)
+                    sql.execute("SELECT TIPOES,CBCONTADOR,VALORMOV,MOVCONTADOR,ORIGEMCPART FROM armazem_bnc001 WHERE HISTMOV='SDX:101' ORDER BY MOVCONTADOR")
+                    par=sql.fetchall()
+                    print('Par recebido:',par)
+                    assert len(par)==2 and par[1][4]==par[0][3] and [m[:2] for m in par]==[(143,12),(179,29)]
+                    assert valor("SELECT bnc001_movcontador FROM financeiro_extrato_bancario WHERE id=101")==par[1][3]
+                    assert valor("SELECT COUNT(*) FROM financeiro_extrato_conciliacoes_log")==2
+                    assert valor("SELECT COUNT(*) FROM financeiro_extrato_bancario WHERE conciliado='S'")==2
+                    assert php("quitacaoEstorno($p,1,'solicitar',77,'Bloqueio','',$v,6);echo 'OK';")=='NEGADO'
+                    print('OK: transferencia, PIX direto, ambiguidades, incremental, repeticao e isolamento')
+                return
             assert php("quitacaoEstorno($p,1,'solicitar',77,'Teste em cópia','',$v,6);echo 'OK';")=='OK'
             canal.executar(con)
             incremental('cr001',marcas['cr001'],[89441])
